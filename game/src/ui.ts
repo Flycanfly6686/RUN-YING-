@@ -59,6 +59,7 @@ export class UI {
   constructor(root: HTMLElement) {
     this.hud = el('div', 'hud hidden');
     this.hud.innerHTML = `
+      <div class="hidevignette"></div>
       <div class="hud-tl">
         <div class="bar hp"><span class="lbl">血量</span><div class="track"><div class="fill"></div></div><span class="num">100</span></div>
         <div class="bar armor"><span class="lbl">護甲</span><div class="track"><div class="fill"></div></div><span class="num">0</span></div>
@@ -77,7 +78,7 @@ export class UI {
       <div class="ammo hidden"><span class="wname">訂書機</span><b class="clip">12</b><span class="res">／24</span></div>
       <div class="paypop"></div>
       <div class="dmg"></div>
-      <div class="hidevignette"></div>
+      <div class="alertbar"><span></span></div>
       <div class="bossbar hidden"><div class="boss-name"></div><div class="boss-track"><div class="boss-fill"></div></div></div>
       <div class="floorcard"><div class="fc-floor"></div><div class="fc-name"></div></div>`;
     root.appendChild(this.hud);
@@ -512,6 +513,13 @@ export class UI {
         <p>感謝試玩！</p>
       </div></div>`);
     this.menu(s.querySelector('.win-body')!, [{ label: '回主選單', action: onMenu }]);
+  }
+
+  /** 被追的警示（畫面邊緣變紅＋文字）；null 關掉 */
+  alert(text: string | null): void {
+    const a = this.hud.querySelector<HTMLElement>('.alertbar')!;
+    a.classList.toggle('on', !!text);
+    if (text) a.querySelector('span')!.textContent = text;
   }
 
   /** 躲在置物櫃裡：畫面變暗、只剩縫隙 */

@@ -218,6 +218,10 @@ export abstract class Game {
     this.arrow.renderOrder = 999;
     this.arrow.visible = false;
     this.scene.add(this.arrow);
+    // 上一局留下來的介面狀態
+    ui.alert(null);
+    ui.bossBar(null);
+    ui.setHiding(false);
   }
 
   // ───────────────────── 每層樓的掛鉤 ─────────────────────

@@ -1122,3 +1122,29 @@ body.touch-mode .ammo {
 .hud.hiding .hidevignette {
   opacity: 0.92;
 }
+
+/* ── 被追的警示 ── */
+.alertbar {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.4s;
+  box-shadow: inset 0 0 80px 20px rgba(200, 30, 30, 0.55);
+}
+.alertbar span {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #ff6a5a;
+  letter-spacing: 4px;
+  text-shadow: 0 0 8px #000, 0 2px 0 #000;
+}
+.alertbar.on {
+  opacity: 1;
+  animation: alertpulse 1s ease-in-out infinite;
+}
+@keyframes alertpulse {
+  50% { opacity: 0.6; }
+}
