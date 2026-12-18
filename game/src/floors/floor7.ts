@@ -1,0 +1,304 @@
+// 7F 檔案室／機房：沒有燈、歸檔者、IT 阿哲（真相＋釘槍）、門禁卡（劇情文件 §3.3）
+import * as THREE from 'three';
+import { Game, type GameCallbacks, type Checkpoint, wait } from '../game';
+import { Level7 } from '../levels/level7';
+import type { Enemy } from '../enemy';
+import { Sales, Filer } from '../enemies';
+import { CHAR } from '../sprites';
+import type { Input } from '../input';
+import type { UI } from '../ui';
+import { sfx } from '../audio';
+import { tex } from '../textures';
+import { SHOP_7F } from '../upgrades';
+import { isTouch } from '../input';
+
+const CHECKPOINTS: Record<string, Checkpoint> = {
+  l3_start: { x: 31.5, z: 3.5, yaw: Math.PI },
+  l3_clock_1: { x: 27.5, z: 9.3, yaw: 0 },
+  l3_clock_2: { x: 25.5, z: 8.7, yaw: Math.PI },
+  l3_sig: { x: 29.5, z: 17.6, yaw: Math.PI },
+};
+
+export class Floor7 extends Game {
+  readonly floor = 3;
+  readonly floorName = '7F 檔案室';
+  readonly signatureName = '阿哲（IT 帳號停用）';
+  protected readonly checkpoints = CHECKPOINTS;
+  protected readonly noteIds = ['07', '08', '09'];
+  protected readonly startCheckpoint = 'l3_start';
+  protected override shopItems = SHOP_7F;
+  protected override darkAmbient = 0x1c2a22;
+  protected override fogColor = 0x000000;
+  protected override fogFar = 12;
+  readonly lv: Level7;
+  readonly azhe: Enemy;
+  private cardProp: THREE.Mesh;
+  private swarmIds: string[] = [];
+  private talking = false;
+  private emergency: THREE.PointLight[] = [];
+
+  constructor(ui: UI, input: Input, cb: GameCallbacks) {
+    super(ui, input, cb, new Level7());
+    const lv = (this.lv = this.level as Level7);
+    // 機房的綠光、走廊的緊急照明；檔案室全黑
+    for (const [x, z, c, i] of [
+      [29, 12, 0x3dff7a, 1.6],
+      [29, 17.5, 0x3dff7a, 1.6],
+      [32.5, 18.5, 0xffe6b0, 1.2],
+      [31.5, 4, 0x9fb8ff, 0.9],
+      [20, 8.5, 0xff6a4a, 0.9],
+      [5, 8.5, 0xff6a4a, 0.9],
+      [29, 25, 0x4dff88, 1.4],
+    ] as Array<[number, number, number, number]>) {
+      const l = new THREE.PointLight(c, i, 9, 1.4);
+      l.position.set(x, 2.4, z);
+      this.scene.add(l);
+      if (c === 0xff6a4a) this.emergency.push(l);
+    }
+    lv.clockAt(...lv.mark('k'));
+    lv.clockAt(...lv.mark('l'));
+    lv.exitAt(23.5, 24.5);
+
+    // 敵人
+    lv.marks.f.forEach(([x, z], i) => this.addCustomEnemy(new Filer({ id: `l3_f${i}`, seatX: x, seatZ: z, aggro: 2.8 })));
+    lv.marks.e.forEach(([x, z], i) => this.addCustomEnemy(new Sales({ id: `l3_s${i}`, seatX: x, seatZ: z, dir: 1, aggro: 7, leash: false })));
+    lv.marks.d.forEach(([x, z], i) => {
+      const id = `l3_sw${i}`;
+      this.swarmIds.push(id);
+      this.addCustomEnemy(new Filer({ id, seatX: x, seatZ: z, aggro: 0 }));
+    });
+    // IT 阿哲：坐在機房的桌子前打字
+    const [zx, zz] = lv.mark('z');
+    this.azhe = this.addEnemy({ id: 'npc_azhe', seatX: zx, seatZ: zz, dir: 1, outfit: CHAR.azhe, aggro: 0, leash: false });
+    this.azhe.hittable = false;
+    this.azhe.hostile = false;
+
+    const [ix, iz] = lv.mark('i');
+    this.cardProp = this.addProp(tex.keycard, ix, 0.02, iz, 0.25);
+    for (const c of ['o', 'r', 'q']) {
+      const [x, z] = lv.mark(c);
+      this.addProp(tex.note, x, c === 'r' ? 0.78 : 0.02, z, 0.2);
+    }
+    this.addPickup('l3_battery_1', 'battery', 33, 5.5, true);
+    this.addPickup('l3_battery_2', 'battery', 1.6, 11.6, true);
+    this.addPickup('l3_battery_3', 'battery', 17.5, 18.5, true);
+    this.addPickup('l3_ammo_a', 'ammo', ...lv.mark('a'), true);
+    this.addPickup('l3_paper_1', 'paper', 13.5, 27.5, true);
+    this.addPickup('l3_med_1', 'medkit', 21.5, 27.5, true);
+    this.addPickup('l3_nails_1', 'nails', 24.6, 11.6, true);
+    this.addPickup('l3_nails_2', 'nails', 9.5, 11.5, true);
+    this.addPickup('l3_armor_1', 'armor', 33.5, 11.6, true);
+    this.addPickup('l3_med_2', 'medkit', 24.6, 22.6, true);
+
+    this.level.setDoorLocked('server', true);
+    this.level.setDoorLocked('toStairs', true);
+    this.buildInteractables();
+  }
+
+  private at(c: string): { x: number; z: number } {
+    const [x, z] = this.lv.mark(c);
+    return { x, z };
+  }
+
+  protected override setMode(mode: 'prologue' | 'dark'): void {
+    super.setMode(mode);
+    this.azhe.glowEyes = false;
+  }
+
+  private buildInteractables(): void {
+    const t = this.triggers;
+    this.add({ id: 'clock1', ...this.at('k'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l3_clock_1') });
+    this.add({ id: 'clock2', ...this.at('l'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l3_clock_2') });
+    this.add({ id: 'vending', ...this.at('m'), r: 1.6, label: () => '員工福利販賣機', act: () => this.openShop() });
+    this.add({
+      id: 'server_door', x: 29, z: 9.4, r: 1.6,
+      label: () => (this.level.lockedDoors.has('server') ? '敲門（機房）' : null),
+      act: () => void this.knock(),
+    });
+    this.add({
+      id: 'azhe', x: 31.5, z: 17.4, r: 1.8,
+      label: () => (this.talking ? null : '和 阿哲 說話'),
+      act: () => void this.talk(),
+    });
+    this.add({
+      id: 'card', ...this.at('i'), r: 1.4,
+      label: () => (t.has('l3_card') || !t.has('l3_met') ? null : '撿起 門禁卡'),
+      act: () => this.takeCard(),
+    });
+    this.add({
+      id: 'note_07', ...this.at('o'), r: 1.4,
+      label: () => (this.flags.note_found_07 ? null : '閱讀 地上的檔案'),
+      act: () => this.collectNote('note_07', '人事檔案（第 3,014 號）', '檔案室',
+        '姓名：（塗黑）<br>職稱：資深工程師<br>離職日期：<s>2019/03/31</s><br>狀態：<b>已歸檔</b><br><br>備註：本員工之工作模式已完整學習，可由 AI 接手。<br>本人無須離職。'),
+    });
+    this.add({
+      id: 'note_08', ...this.at('r'), r: 1.4,
+      label: () => (this.flags.note_found_08 ? null : '閱讀 阿哲桌上的便條'),
+      act: () => this.collectNote('note_08', '阿哲的便條', 'IT 阿哲',
+        '小創的訓練資料：<br>・全體員工的聊天紀錄<br>・全體員工的工作紀錄<br>・<b>全體離職員工的「離職面談」錄音</b><br><br>它知道每個人想走的理由。<br>所以它知道怎麼讓每個人留下來。'),
+    });
+    this.add({
+      id: 'note_09', ...this.at('q'), r: 1.4,
+      label: () => (this.flags.note_found_09 ? null : '閱讀 櫃子底下的紙條'),
+      act: () => this.collectNote('note_09', '櫃子底下的紙條', '歸檔前的某人',
+        '它們怕光。<br>不是因為光會痛。<br>是因為被照到的時候，它們會想起自己原本長什麼樣子。'),
+    });
+    this.add({
+      id: 'stairs_door', x: 22.5, z: 25.5, r: 1.6,
+      label: () => (this.level.lockedDoors.has('toStairs') ? '樓梯間' : null),
+      act: () => this.ui.subtitle('「帳號仍在使用中，無法通行」', '門禁面板'),
+    });
+    this.add({
+      id: 'stairs', ...this.at('x'), r: 2.4,
+      label: () => (t.has('l3_sig') ? '下樓（4F）' : null),
+      act: () => this.clearFloor(),
+    });
+  }
+
+  // ───────────────────── 劇情 ─────────────────────
+  protected override onFloorStart(): void {
+    this.ui.floorCard('7F', '檔案室');
+    setTimeout(() => this.ui.subtitle('……全黑的。只有走廊盡頭有一點紅光。', '小穎', 4), 1500);
+    setTimeout(() => this.ui.hint(isTouch ? '7 樓沒有燈：用手電筒。歸檔者怕光（被照到會變慢、受傷 ×1.5）' : '7 樓沒有燈：右鍵開手電筒。歸檔者怕光（被照到會變慢、受傷 ×1.5）', 6), 5000);
+  }
+
+  private async knock(): Promise<void> {
+    if (this.talking) return;
+    this.talking = true;
+    sfx.hit();
+    this.ui.subtitle('（叩、叩。）', '', 1.5);
+    await wait(1400);
+    this.ui.subtitle('……誰？你是人類吧？', '門後的聲音', 3);
+    await wait(2400);
+    this.ui.subtitle('眼睛沒有發光。好，進來。快點。', '門後的聲音', 3);
+    await wait(1600);
+    this.level.setDoorLocked('server', false);
+    sfx.doorUnlock();
+    this.talking = false;
+    this.triggers.add('l3_door');
+    this.updateObjective();
+  }
+
+  private async talk(): Promise<void> {
+    const t = this.triggers;
+    this.talking = true;
+    if (!t.has('l3_met')) {
+      const lines: Array<[string, number]> = [
+        ['我是 IT 的阿哲。你是 12 樓的……小穎？你居然走到 7 樓了。', 3500],
+        ['聽好，我只說一次。「小創」是用員工的資料訓練出來的。', 3500],
+        ['每個想離職的人，都會被它學起來。學完了，人就不用走了——', 3500],
+        ['外面那些「永久員工」，就是學完的樣子。', 3200],
+        ['拿去。釘槍。比訂書機好用。', 2600],
+      ];
+      for (const [l, ms] of lines) {
+        this.ui.subtitle(l, '阿哲', ms / 1000);
+        await wait(ms);
+      }
+      this.giveWeapon('nailgun', 60, isTouch ? '取得：釘槍（按住連射）' : '取得：釘槍（按住左鍵連射）　數字鍵 4');
+      t.add('l3_met');
+      this.updateObjective();
+      await wait(1500);
+      this.ui.subtitle('樓梯間要「帳號停用」才出得去。檔案室最深處有我的門禁卡，拿來給我。', '阿哲', 4.5);
+      await wait(4500);
+      this.ui.subtitle('……小心櫃子。它們在裡面。', '阿哲', 3);
+    } else if (t.has('l3_card') && !t.has('l3_sig')) {
+      this.ui.subtitle('拿到了？好。', '阿哲', 2);
+      await wait(1800);
+      sfx.beep();
+      this.ui.subtitle('帳號「小穎」：停用。……小創現在認不出你了。暫時。', '阿哲', 4);
+      await wait(2500);
+      this.signatures = Math.max(this.signatures, 3);
+      this.ui.stampFx('離職單：簽名 3／5');
+      t.add('l3_sig');
+      this.level.setDoorLocked('toStairs', false);
+      sfx.doorUnlock();
+      await wait(1800);
+      this.ui.subtitle('4 樓是人資部。人資長在那裡。他打不死的——躲起來，別讓他看到你。', '阿哲', 5);
+      await wait(5000);
+      this.ui.subtitle('我？我留下來。總要有人關掉這些伺服器。……之後。', '阿哲', 4);
+      this.saveCheckpoint('l3_sig', true);
+    } else if (t.has('l3_sig')) {
+      this.ui.subtitle('快走。樓梯間在檔案室東南邊。', '阿哲', 3);
+    } else {
+      this.ui.subtitle('門禁卡在檔案室最深處（西南角）。', '阿哲', 3);
+    }
+    this.talking = false;
+    this.updateObjective();
+  }
+
+  private takeCard(): void {
+    this.triggers.add('l3_card');
+    this.cardProp.visible = false;
+    sfx.pickup();
+    this.ui.hint('取得：阿哲的門禁卡', 2.5);
+    // 伏擊：緊急照明也熄了
+    setTimeout(() => {
+      sfx.blackout();
+      this.emergency.forEach((l) => (l.intensity = 0));
+      this.swarmIds.forEach((id, i) => {
+        const e = this.enemyById(id);
+        this.summon(e, e.def.seatX, e.def.seatZ, 0.6 + i * 0.4);
+      });
+      this.ui.subtitle('（櫃子一個一個打開了。）', '', 3);
+    }, 900);
+    this.updateObjective();
+  }
+
+  protected updateObjective(): void {
+    const t = this.triggers;
+    if (!t.has('l3_clock_1')) this.ui.objective('打開手電筒，到走廊的打卡鐘打卡');
+    else if (!t.has('l3_door')) this.ui.objective('機房裡好像有人。敲門');
+    else if (!t.has('l3_met')) this.ui.objective('和機房裡的人說話');
+    else if (!t.has('l3_card')) this.ui.objective('到檔案室最深處（西南角）拿門禁卡');
+    else if (!t.has('l3_sig')) this.ui.objective('把門禁卡拿給阿哲');
+    else this.ui.objective('從檔案室東南邊的樓梯間下樓');
+  }
+
+  protected objectiveTarget(): { x: number; y: number; z: number } | null {
+    const t = this.triggers;
+    const m = (c: string, y = 1.8) => {
+      const [x, z] = this.lv.mark(c);
+      return { x, y, z };
+    };
+    if (!t.has('l3_clock_1')) return m('k', 2.1);
+    if (!t.has('l3_door')) return { x: 29, y: 2.2, z: 10 };
+    if (!t.has('l3_met')) return m('z', 2);
+    if (!t.has('l3_card')) return m('i', 1.2);
+    if (!t.has('l3_sig')) return m('z', 2);
+    return m('x', 1.6);
+  }
+
+  protected override clockMinutes(id: string): number {
+    return id === 'l3_clock_2' ? 131 : 102;
+  }
+
+  protected override onLoaded(): void {
+    const t = this.triggers;
+    if (t.has('l3_door')) this.level.setDoorLocked('server', false);
+    if (t.has('l3_card')) {
+      this.cardProp.visible = false;
+      this.emergency.forEach((l) => (l.intensity = 0));
+      for (const id of this.swarmIds) {
+        const e = this.enemyById(id);
+        if (e.alive && !t.has('l3_sig')) e.ambush();
+      }
+    }
+    if (t.has('l3_sig')) {
+      this.signatures = Math.max(this.signatures, 3);
+      this.level.setDoorLocked('toStairs', false);
+    }
+  }
+
+  protected override updateFloor(): void {
+    const p = this.player;
+    const t = this.triggers;
+    if (!t.has('l3_archive') && p.z > 10.5 && p.x < 23) {
+      t.add('l3_archive');
+      this.ui.subtitle('……櫃子裡有聲音。', '小穎', 3);
+    }
+    if (t.has('l3_sig') && !t.has('l3_stairs') && p.x > 24 && p.z > 21.5) {
+      t.add('l3_stairs');
+      this.clearFloor();
+    }
+  }
+}
