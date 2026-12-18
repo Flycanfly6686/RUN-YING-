@@ -64,6 +64,7 @@ export class UI {
         <div class="bar armor"><span class="lbl">護甲</span><div class="track"><div class="fill"></div></div><span class="num">0</span></div>
         <div class="bar battery"><span class="lbl">電量</span><div class="track"><div class="fill"></div></div><span class="num">100%</span></div>
         <div class="stamps"><span class="lbl">離職單</span><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="pay hidden">加班費 <b>0</b></div>
           <div class="tasks hidden"><div class="tasks-head"></div><div class="task-done"></div><div class="task-now"><span class="task-text"></span><span class="task-dist"></span></div></div>
       </div>
       <div class="crosshair"></div>
@@ -74,9 +75,9 @@ export class UI {
       <div class="toast"><div class="toast-app">📱 <b></b></div><div class="toast-body"></div></div>
       <div class="stampfx">✓ 已打卡</div>
       <div class="ammo hidden"><span class="wname">訂書機</span><b class="clip">12</b><span class="res">／24</span></div>
-      <div class="pay hidden">加班費 <b>0</b></div>
       <div class="paypop"></div>
       <div class="dmg"></div>
+      <div class="hidevignette"></div>
       <div class="bossbar hidden"><div class="boss-name"></div><div class="boss-track"><div class="boss-fill"></div></div></div>
       <div class="floorcard"><div class="fc-floor"></div><div class="fc-name"></div></div>`;
     root.appendChild(this.hud);
@@ -511,6 +512,12 @@ export class UI {
         <p>感謝試玩！</p>
       </div></div>`);
     this.menu(s.querySelector('.win-body')!, [{ label: '回主選單', action: onMenu }]);
+  }
+
+  /** 躲在置物櫃裡：畫面變暗、只剩縫隙 */
+  setHiding(on: boolean): void {
+    this.hud.classList.toggle('hiding', on);
+    if (on) this.hint(isTouch ? '躲起來了。按「互動」出來' : '躲起來了。按 E 出來', 3);
   }
 
   /** 頭目血條；name 為 null 時隱藏 */

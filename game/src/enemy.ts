@@ -4,6 +4,8 @@ import { getFrames, SPR_H, SPR_W } from './sprites';
 import type { Level } from './level';
 import { sfx } from './audio';
 
+export type ProjKind = 'card' | 'slide' | 'contract';
+
 export type EnemyState =
   | 'seated'
   | 'rising'
@@ -52,11 +54,17 @@ export interface EnemyHost {
   hostile: boolean;
   flashlightOn?: boolean;
   /** 丟東西（業務的名片等） */
-  shoot?(x: number, y: number, z: number, dmg: number, speed: number, cause: string): void;
+  shoot?(x: number, y: number, z: number, dmg: number, speed: number, cause: string, kind?: ProjKind): void;
+  /** 往某個水平角度丟（扇形攻擊） */
+  shootDir?(x: number, y: number, z: number, angle: number, dmg: number, speed: number, cause: string, kind?: ProjKind): void;
   /** 玩家躲起來或在煙裡（人資長看不到） */
   playerHidden?(): boolean;
   /** 人資長抓到玩家 */
   catchPlayer?(): void;
+  /** 定身玩家（歸檔者） */
+  rootPlayer?(sec: number): void;
+  /** 玩家在發光（手電筒開著） */
+  playerLit?: boolean;
   /** 頭目叫人等額外能力 */
   [k: string]: unknown;
 }
@@ -91,6 +99,8 @@ export class Enemy {
   isBoss = false;
   /** 坐著時會發出打字聲 */
   types = true;
+  /** 待機時站著（業務、人資長）：用站姿 */
+  standIdle = false;
   /** 玩家被它打死時的死因 */
   deathCause = '被永久員工「協助加班」';
 
@@ -219,7 +229,12 @@ export class Enemy {
     const dist = this.distTo(p);
     switch (this.state) {
       case 'seated':
-        if (host.hostile && this.def.aggro > 0 && dist < this.def.aggro) this.rise();
+        if (host.hostile && this.def.aggro > 0 && dist < this.def.aggro) {
+          if (this.standIdle && host.level.lineOfSight(this.x, this.z, p.x, p.z)) {
+            this.state = 'chase';
+            sfx.rise();
+          } else if (!this.standIdle) this.rise();
+        }
         break;
       case 'rising':
         this.timer -= dt;
@@ -329,6 +344,11 @@ export class Enemy {
     const step = Math.floor(this.anim * 6) % 2 === 0;
     switch (this.state) {
       case 'seated':
+        if (this.standIdle) {
+          map = front ? f.front.stand0 : f.back.stand0;
+          if (front) glow = f.frontGlow.stand0;
+          break;
+        }
         map = front ? f.front[step ? 'sit0' : 'sit1'] : f.back[Math.floor(this.anim * 9) % 2 ? 'sit0' : 'sit1'];
         if (front) glow = f.frontGlow.sit0;
         break;

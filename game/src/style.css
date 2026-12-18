@@ -1106,3 +1106,19 @@ body.touch-mode .ammo {
 @keyframes endline {
   to { opacity: 1; }
 }
+
+/* ── 躲在置物櫃裡 ── */
+.hidevignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s;
+  background:
+    linear-gradient(#000 0 40%, transparent 40% 60%, #000 60%),
+    repeating-linear-gradient(#000 0 6px, transparent 6px 12px);
+  mix-blend-mode: normal;
+}
+.hud.hiding .hidevignette {
+  opacity: 0.92;
+}

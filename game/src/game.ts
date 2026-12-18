@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import type { Level } from './level';
 import { Player, PLAYER, type WeaponId } from './player';
-import { Enemy, type EnemyDef, type EnemyHost } from './enemy';
+import { Enemy, type EnemyDef, type EnemyHost, type ProjKind } from './enemy';
 import { type Input, isTouch } from './input';
 import type { UI } from './ui';
 import { sfx } from './audio';
@@ -12,6 +12,7 @@ import { tex } from './textures';
 import { type SaveData, SAVE_VERSION, writeSave, readSave, profile, saveProfile } from './save';
 import { PAY, type Upgrade } from './upgrades';
 import { WEAPONS, WEAPON_ORDER, usesClip } from './weapons';
+import { HRChief } from './enemies';
 
 type ShopState = 'buy' | 'owned' | 'poor' | 'soldout';
 
@@ -255,7 +256,7 @@ export abstract class Game {
   }
   /** 人資長看不到玩家（例如在煙裡或躲起來） */
   hiddenFromHR(): boolean {
-    return this.inSmoke(this.player.x, this.player.z);
+    return this.player.hiding || this.inSmoke(this.player.x, this.player.z);
   }
 
   // ───────────────────── 建立物件 ─────────────────────
@@ -545,7 +546,7 @@ export abstract class Game {
     for (const e of this.enemies) {
       if (!e.alive || !e.mesh.visible || !e.hittable) continue;
       // 敵人當成直立圓柱
-      const top = e.state === 'seated' ? 1.25 : e.height;
+      const top = e.state === 'seated' && !e.standIdle ? 1.25 : e.height;
       const ox = o.x - e.x;
       const oz = o.z - e.z;
       const a = d.x * d.x + d.z * d.z;
@@ -621,6 +622,7 @@ export abstract class Game {
       if (hit.enemy) hits.set(hit.enemy, (hits.get(hit.enemy) ?? 0) + spec.damage);
       else if (!hit.hitOther) this.spawnImpact(o.x + d.x * (hit.t - 0.02), o.y + d.y * (hit.t - 0.02), o.z + d.z * (hit.t - 0.02));
     }
+    this.makeNoise(p.x, p.z, spec.id === 'nailgun' ? 12 : 16);
     if (hits.size) setTimeout(() => sfx.hit(), 40);
     for (const [e, dmg] of hits) this.damageEnemy(e, dmg);
     if (p.clip === 0 && p.reserve > 0) {
@@ -670,6 +672,50 @@ export abstract class Game {
       this.damageEnemy(e, Math.round(WEAPONS.toner.damage * (1 - dd / 4)));
     }
     this.spawnSmoke(x, z);
+    // 爆炸聲會把人資長引過去；在煙裡的看不到
+    for (const e of this.enemies) if (e instanceof HRChief && Math.hypot(e.x - x, e.z - z) < 3.5) e.blind(5);
+    this.makeNoise(x, z, 22);
+  }
+
+  /** 聲音：人資長會過來查看 */
+  protected makeNoise(x: number, z: number, range: number): void {
+    for (const e of this.enemies) if (e instanceof HRChief) e.hear(x, z, range);
+  }
+
+  // ───────────────────── 躲藏（置物櫃） ─────────────────────
+  protected hideSpot: { x: number; z: number } | null = null;
+
+  protected addLockers(list: Array<{ x: number; z: number; fx: number; fz: number }>): void {
+    list.forEach((l, i) =>
+      this.add({
+        id: `locker_${i}`,
+        x: l.x + l.fx * 0.6,
+        z: l.z + l.fz * 0.6,
+        r: 1.4,
+        label: () => (this.player.hiding ? null : '躲進置物櫃'),
+        act: () => this.enterHide(l),
+      }),
+    );
+  }
+
+  protected enterHide(l: { x: number; z: number; fx: number; fz: number }): void {
+    const p = this.player;
+    p.hiding = true;
+    this.hideSpot = { x: p.x, z: p.z };
+    p.x = l.x + l.fx * 0.55;
+    p.z = l.z + l.fz * 0.55;
+    p.yaw = Math.atan2(-l.fx, -l.fz) + Math.PI;
+    p.flashlightOn = false;
+    sfx.doorUnlock();
+    this.ui.setHiding(true);
+    this.input.clear();
+  }
+
+  protected exitHide(): void {
+    const p = this.player;
+    p.hiding = false;
+    sfx.doorUnlock();
+    this.ui.setHiding(false);
   }
 
   protected spawnSmoke(x: number, z: number): void {
@@ -693,11 +739,19 @@ export abstract class Game {
   }
 
   /** 敵人丟東西（業務的名片、林經理的光束） */
-  shootAt(fromX: number, fromY: number, fromZ: number, dmg: number, speed: number, cause: string, texture: THREE.Texture = tex.card): void {
+  shootAt(fromX: number, fromY: number, fromZ: number, dmg: number, speed: number, cause: string, kind: ProjKind = 'card'): void {
     const p = this.player;
-    const dx = p.x - fromX;
-    const dz = p.z - fromZ;
-    const dy = PLAYER.eye - 0.3 - fromY;
+    this.shootVec(fromX, fromY, fromZ, p.x - fromX, PLAYER.eye - 0.3 - fromY, p.z - fromZ, dmg, speed, cause, kind);
+  }
+
+  shootDir(fromX: number, fromY: number, fromZ: number, angle: number, dmg: number, speed: number, cause: string, kind: ProjKind = 'card'): void {
+    const p = this.player;
+    const dist = Math.max(1, Math.hypot(p.x - fromX, p.z - fromZ));
+    this.shootVec(fromX, fromY, fromZ, Math.sin(angle) * dist, PLAYER.eye - 0.3 - fromY, Math.cos(angle) * dist, dmg, speed, cause, kind);
+  }
+
+  protected shootVec(fromX: number, fromY: number, fromZ: number, dx: number, dy: number, dz: number, dmg: number, speed: number, cause: string, kind: ProjKind): void {
+    const texture = kind === 'slide' ? tex.slide : kind === 'contract' ? tex.contract : tex.bizcard;
     const len = Math.hypot(dx, dy, dz) || 1;
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(0.28, 0.2),
@@ -756,6 +810,7 @@ export abstract class Game {
       if (s.t <= 0) s.meshes.forEach((m) => this.scene.remove(m));
     }
     this.smokes = this.smokes.filter((s) => s.t > 0);
+    for (const e of this.enemies) if (e instanceof HRChief && e.hrMode === 'chase' && this.inSmoke(e.x, e.z)) e.blind(3);
   }
 
   protected spawnImpact(x: number, y: number, z: number): void {
@@ -1010,8 +1065,14 @@ export abstract class Game {
       flashlightHits: (x, z) => p.lightHits(x, z, this.level),
       damagePlayer: (n, from) => this.hurtPlayer(n, from.deathCause),
       flashlightOn: p.flashlightOn,
-      shoot: (x, y, z, dmg, speed, cause) => this.shootAt(x, y, z, dmg, speed, cause),
+      shoot: (x, y, z, dmg, speed, cause, kind) => this.shootAt(x, y, z, dmg, speed, cause, kind),
+      shootDir: (x, y, z, a, dmg, speed, cause, kind) => this.shootDir(x, y, z, a, dmg, speed, cause, kind),
       playerHidden: () => this.hiddenFromHR(),
+      rootPlayer: (sec) => {
+        p.rootT = Math.max(p.rootT, sec);
+      },
+      catchPlayer: () => this.caught(),
+      playerLit: p.flashlightOn,
       ...this.hostExtras(),
     };
     for (const e of this.enemies) e.update(dt, host);
@@ -1231,6 +1292,11 @@ export abstract class Game {
 
   protected handleInteract(): void {
     const p = this.player;
+    if (p.hiding) {
+      this.currentPrompt = null;
+      if (this.input.consume('interact')) this.exitHide();
+      return;
+    }
     const f = p.forward();
     let best: Interactable | null = null;
     let bestScore = Infinity;

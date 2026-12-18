@@ -1,0 +1,169 @@
+// 用文字畫地圖：每一列是一個 z（從 0 開始往南），每個字元是一格（x 從 0 開始往東）。
+//   #  牆        T  會議桌     B  紙箱／矮櫃   C  高檔案櫃   G  玻璃牆
+//   S  機櫃      L  置物櫃（躲藏點）         V  販賣機     P  柱子
+//   1–9 門（由 doors 對應到門的 id）   小寫字母：地板上的標記（位置由樓層程式取用）
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { Level, type DoorDef } from '../level';
+import { tex } from '../textures';
+
+export interface AsciiSpec {
+  rows: string[];
+  /** 門字元 → 門 id */
+  doors: Record<string, string>;
+  floor: THREE.Texture;
+  wall?: THREE.Texture;
+  /** 牆與天花板的色調 */
+  tint?: number;
+  floorTint?: number;
+  lightStep?: [number, number];
+}
+
+const SOLID = 'TBCGSLV';
+
+export class AsciiLevel extends Level {
+  /** 小寫標記的位置（格子中心） */
+  readonly marks: Record<string, Array<[number, number]>> = {};
+  /** 置物櫃（躲藏點）的位置與開口方向 */
+  readonly lockers: Array<{ x: number; z: number; fx: number; fz: number }> = [];
+  readonly glassMat = new THREE.MeshLambertMaterial({ color: 0x9fc6d8, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide });
+  readonly serverMat = new THREE.MeshLambertMaterial({ map: tex.server, emissive: 0xffffff, emissiveMap: tex.serverGlow, emissiveIntensity: 1 });
+
+  constructor(protected spec: AsciiSpec) {
+    super({ w: Math.max(...spec.rows.map((r) => r.length)), zMin: 0, zMax: spec.rows.length, doors: AsciiLevel.parseDoors(spec) });
+    const rows = spec.rows;
+    const ch = (x: number, z: number) => rows[z]?.[x] ?? '#';
+    this.fillWalls((x, z) => ch(x, z) === '#' || ch(x, z) === ' ' || ch(x, z) === 'P');
+    for (let z = 0; z < rows.length; z++)
+      for (let x = 0; x < this.W; x++) {
+        const c = ch(x, z);
+        if (SOLID.includes(c)) this.solid(x, z);
+        if (c >= 'a' && c <= 'z') (this.marks[c] ??= []).push([x + 0.5, z + 0.5]);
+      }
+    this.buildShell({ floor: spec.floor, wall: spec.wall, lightStep: spec.lightStep });
+    if (spec.tint !== undefined || spec.floorTint !== undefined) {
+      this.group.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        const m = o.material as THREE.MeshLambertMaterial;
+        if (m === this.ceilingLightMat || !m.color) return;
+        const isFloor = o.rotation.x === -Math.PI / 2;
+        const t = isFloor ? spec.floorTint : spec.tint;
+        if (t !== undefined) m.color.setHex(t);
+      });
+    }
+    this.buildFurniture();
+    this.buildDoors();
+  }
+
+  private static parseDoors(spec: AsciiSpec): Record<string, DoorDef> {
+    const cellsOf: Record<string, Array<[number, number]>> = {};
+    spec.rows.forEach((row, z) => {
+      for (let x = 0; x < row.length; x++) {
+        const id = spec.doors[row[x]];
+        if (id) (cellsOf[id] ??= []).push([x, z]);
+      }
+    });
+    const out: Record<string, DoorDef> = {};
+    for (const [id, cells] of Object.entries(cellsOf)) {
+      const cx = cells.reduce((s, c) => s + c[0], 0) / cells.length + 0.5;
+      const cz = cells.reduce((s, c) => s + c[1], 0) / cells.length + 0.5;
+      const alongX = cells.every((c) => c[1] === cells[0][1]) && cells.length > 1;
+      out[id] = { id, cells, x: cx, z: cz, alongX };
+    }
+    return out;
+  }
+
+  private ch(x: number, z: number): string {
+    return this.spec.rows[z]?.[x] ?? '#';
+  }
+
+  /** 朝向最近的走道（用在販賣機、置物櫃） */
+  private openSide(x: number, z: number): [number, number] {
+    for (const [dx, dz] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+      const c = this.ch(x + dx, z + dz);
+      if (!SOLID.includes(c) && c !== '#' && c !== ' ' && c !== 'P') return [dx, dz];
+    }
+    return [0, 1];
+  }
+
+  private buildFurniture(): void {
+    const geos: Record<string, THREE.BufferGeometry[]> = { T: [], B: [], C: [], S: [], L: [] };
+    const add = (k: string, w: number, h: number, d: number, x: number, z: number) => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      g.translate(x, h / 2, z);
+      geos[k].push(g);
+    };
+    for (let z = 0; z < this.spec.rows.length; z++)
+      for (let x = 0; x < this.W; x++) {
+        const c = this.ch(x, z);
+        const cx = x + 0.5;
+        const cz = z + 0.5;
+        if (c === 'T') add('T', 1, 0.75, 1, cx, cz);
+        else if (c === 'B') add('B', 0.9, 1.0, 0.9, cx, cz);
+        else if (c === 'C') add('C', 0.95, 2.0, 0.95, cx, cz);
+        else if (c === 'S') add('S', 0.95, 2.3, 0.95, cx, cz);
+        else if (c === 'L') {
+          add('L', 0.95, 2.1, 0.95, cx, cz);
+          const [fx, fz] = this.openSide(x, z);
+          this.lockers.push({ x: cx, z: cz, fx, fz });
+        } else if (c === 'G') {
+          // 玻璃：依相鄰的玻璃決定方向
+          const horiz = this.ch(x - 1, z) === 'G' || this.ch(x + 1, z) === 'G' || this.ch(x - 1, z) === '#' || this.ch(x + 1, z) === '#';
+          const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 2.6), this.glassMat);
+          m.position.set(cx, 1.3, cz);
+          if (!horiz) m.rotation.y = Math.PI / 2;
+          this.group.add(m);
+          const frame = new THREE.Mesh(new THREE.BoxGeometry(horiz ? 1 : 0.1, 0.8, horiz ? 0.1 : 1), this.lambert(tex.partition));
+          frame.position.set(cx, 0.4, cz);
+          this.group.add(frame);
+        } else if (c === 'V') {
+          const [fx, fz] = this.openSide(x, z);
+          const m = this.box(tex.vending, 0.9, 1.9, 0.9, cx, cz);
+          m.material = new THREE.MeshLambertMaterial({ map: tex.vending, emissive: 0xffffff, emissiveMap: tex.vendingGlow, emissiveIntensity: 0.8 });
+          m.rotation.y = Math.atan2(fx, fz);
+        }
+      }
+    const mats: Record<string, THREE.Material> = {
+      T: this.lambert(tex.desk),
+      B: this.lambert(tex.box),
+      C: this.lambert(tex.cabinet),
+      S: this.serverMat,
+      L: this.lambert(tex.locker),
+    };
+    for (const [k, list] of Object.entries(geos)) if (list.length) this.group.add(new THREE.Mesh(mergeGeometries(list), mats[k]));
+  }
+
+  /** 標記位置（第 i 個） */
+  mark(c: string, i = 0): [number, number] {
+    const m = this.marks[c]?.[i];
+    if (!m) throw new Error(`map mark '${c}' #${i} missing`);
+    return m;
+  }
+
+  /** 在牆上掛打卡鐘：自動找靠牆的一側 */
+  clockAt(x: number, z: number): void {
+    const cx = Math.floor(x);
+    const cz = Math.floor(z);
+    for (const [dx, dz, f] of [[0, -1, 's'], [0, 1, 'n'], [-1, 0, 'e'], [1, 0, 'w']] as const) {
+      if (this.cells[this.idx(cx + dx, cz + dz)] !== 1) continue;
+      this.clockMesh(cx + 0.5 + dx * 0.4, cz + 0.5 + dz * 0.4, f);
+      return;
+    }
+  }
+
+  /** 牆上的平面（自動找靠牆方向）：白板、海報、投影 */
+  onWall(t: THREE.Texture | THREE.Material, w: number, h: number, x: number, z: number, y = 1.5): THREE.Mesh | null {
+    const cx = Math.floor(x);
+    const cz = Math.floor(z);
+    for (const [dx, dz, f] of [[0, -1, 's'], [0, 1, 'n'], [-1, 0, 'e'], [1, 0, 'w']] as const) {
+      if (this.cells[this.idx(cx + dx, cz + dz)] !== 1) continue;
+      return this.wallPlane(t, w, h, cx + 0.5 + dx * 0.49, y, cz + 0.5 + dz * 0.49, f);
+    }
+    return null;
+  }
+
+  exitAt(x: number, z: number): void {
+    const m = this.onWall(this.exitSignMat, 0.8, 0.3, x, z, 2.65);
+    void m;
+  }
+}

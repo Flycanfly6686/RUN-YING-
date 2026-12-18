@@ -323,6 +323,92 @@ export const tex = {
     g.fillRect(6, 12, 4, 1);
   }),
 
+  // 機櫃：黑色機殼＋綠燈（emissive 用 serverGlow）
+  server: canvasTexture(16, 32, (g, w, h) => {
+    g.fillStyle = '#16181c';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#2a2e35';
+    for (let y = 2; y < h - 2; y += 4) g.fillRect(1, y, w - 2, 3);
+    g.fillStyle = '#0d0f12';
+    for (let y = 3; y < h - 2; y += 4) g.fillRect(2, y, 8, 1);
+  }),
+  serverGlow: canvasTexture(16, 32, (g, w, h) => {
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, w, h);
+    for (let y = 3; y < h - 2; y += 4) {
+      g.fillStyle = Math.random() < 0.8 ? '#3dff7a' : '#ffb03d';
+      g.fillRect(12, y, 1, 1);
+      if (Math.random() < 0.5) g.fillRect(14, y, 1, 1);
+    }
+  }),
+  // 置物櫃（可以躲進去）
+  locker: canvasTexture(16, 32, (g, w, h) => {
+    g.fillStyle = '#6d7f8c';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#56656f';
+    g.fillRect(7, 0, 2, h);
+    g.fillStyle = '#3a454c';
+    for (let y = 3; y < 9; y += 2) {
+      g.fillRect(2, y, 4, 1);
+      g.fillRect(10, y, 4, 1);
+    }
+    g.fillStyle = '#c9ccd2';
+    g.fillRect(5, 16, 1, 3);
+    g.fillRect(10, 16, 1, 3);
+  }),
+  // 業務的名片（飛行道具）
+  bizcard: canvasTexture(12, 8, (g) => {
+    g.fillStyle = '#f4f1e8';
+    g.fillRect(0, 0, 12, 8);
+    g.fillStyle = '#2b3346';
+    g.fillRect(1, 1, 6, 1);
+    g.fillStyle = '#e8a33d';
+    g.fillRect(1, 5, 3, 2);
+    g.fillStyle = '#8a8478';
+    g.fillRect(5, 4, 6, 1);
+    g.fillRect(5, 6, 5, 1);
+  }),
+  // 林經理的投影片（飛行道具）
+  slide: canvasTexture(12, 9, (g) => {
+    g.fillStyle = '#dfe9f5';
+    g.fillRect(0, 0, 12, 9);
+    g.fillStyle = '#2c5aa0';
+    g.fillRect(0, 0, 12, 2);
+    g.fillStyle = '#d2352c';
+    g.fillRect(2, 4, 2, 4);
+    g.fillRect(5, 3, 2, 5);
+    g.fillRect(8, 5, 2, 3);
+  }),
+  // 執行長的合約（飛行道具）
+  contract: canvasTexture(10, 12, (g) => {
+    g.fillStyle = '#f6f0dc';
+    g.fillRect(0, 0, 10, 12);
+    g.fillStyle = '#6a6458';
+    for (let y = 2; y < 9; y += 2) g.fillRect(1, y, 8, 1);
+    g.fillStyle = '#b8322a';
+    g.fillRect(6, 9, 3, 2);
+  }),
+  // 門禁卡
+  keycard: canvasTexture(12, 8, (g) => {
+    g.fillStyle = '#e8eef2';
+    g.fillRect(0, 0, 12, 8);
+    g.fillStyle = '#2c5aa0';
+    g.fillRect(0, 0, 12, 3);
+    g.fillStyle = '#d8c4a8';
+    g.fillRect(1, 4, 3, 3);
+    g.fillStyle = '#e8a33d';
+    g.fillRect(8, 5, 3, 2);
+  }),
+  // 印章
+  stamp: canvasTexture(12, 12, (g) => {
+    g.fillStyle = '#2a1d14';
+    g.fillRect(4, 0, 4, 7);
+    g.fillStyle = '#7a2420';
+    g.fillRect(2, 7, 8, 4);
+    g.fillStyle = '#d2352c';
+    g.fillRect(2, 11, 8, 1);
+  }),
+
   // 「本月績效」海報（練習射擊用）
   poster: canvasTexture(16, 22, (g, w, h) => {
     g.fillStyle = '#f2efe4';

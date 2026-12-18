@@ -100,6 +100,10 @@ export class Player {
   weapons: string[] = [];
   /** 鎖住操作（過場、處決） */
   frozen = false;
+  /** 被定身（可以轉頭，不能移動）：歸檔者、躲在櫃子裡 */
+  rootT = 0;
+  /** 躲在置物櫃裡 */
+  hiding = false;
   invuln = 0;
   private dodgeT = 0;
   private dodgeCd = 0;
@@ -140,6 +144,7 @@ export class Player {
 
   update(dt: number, input: Input, level: Level): void {
     this.invuln = Math.max(0, this.invuln - dt);
+    this.rootT = Math.max(0, this.rootT - dt);
     this.dodgeCd = Math.max(0, this.dodgeCd - dt);
     this.attackCd = Math.max(0, this.attackCd - dt);
     this.shake = Math.max(0, this.shake - dt * 3);
@@ -153,10 +158,12 @@ export class Player {
       const f = this.forward();
       const rx = -f.z;
       const rz = f.x;
-      let mx = (f.x * m.z + rx * m.x) * PLAYER.speed * dt;
-      let mz = (f.z * m.z + rz * m.x) * PLAYER.speed * dt;
+      const stuck = this.rootT > 0 || this.hiding;
+      const spd = stuck ? 0 : PLAYER.speed;
+      let mx = (f.x * m.z + rx * m.x) * spd * dt;
+      let mz = (f.z * m.z + rz * m.x) * spd * dt;
 
-      if (input.consume('dodge') && this.dodgeCd <= 0) {
+      if (input.consume('dodge') && this.dodgeCd <= 0 && !stuck) {
         let dx = f.x * m.z + rx * m.x;
         let dz = f.z * m.z + rz * m.x;
         const len = Math.hypot(dx, dz);
@@ -187,7 +194,7 @@ export class Player {
       this.x = pos.x;
       this.z = pos.z;
 
-      if (input.consume('jump') && !this.airborne) {
+      if (input.consume('jump') && !this.airborne && !stuck) {
         this.vy = PLAYER.jumpSpeed;
         sfx.jump();
       }
