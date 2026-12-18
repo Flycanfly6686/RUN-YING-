@@ -30,6 +30,10 @@ export interface SaveData {
   };
   flags: Record<string, boolean>;
   stats: { kills: number; executions: number; deaths: number };
+  /** v0.5 起：進入這層樓時的累計數字（結算畫面算「本層」用） */
+  floorBase?: { kills: number; executions: number; deaths: number; time: number };
+  /** v0.5 起：每層拿到的星數（樓層編號 → 0–3） */
+  stars?: Record<string, number>;
 }
 
 export interface Profile {
@@ -42,6 +46,8 @@ export interface Profile {
   retainedSeen: boolean;
   /** 第一次開新遊戲時自動顯示過遊戲指引 */
   guideSeen: boolean;
+  /** 看過的結局（A／B／C） */
+  endingsSeen: string[];
 }
 
 export const SAVE_VERSION = 2;
@@ -116,6 +122,7 @@ function loadProfile(): Profile {
     cleared: false,
     retainedSeen: false,
     guideSeen: false,
+    endingsSeen: [],
   };
   try {
     const raw = localStorage.getItem(PROFILE_KEY);

@@ -105,6 +105,22 @@ class Sfx {
     this.noise(1.0, 0.18, 2600, 0.6);
   }
 
+  /** 碎紙機：一陣碎紙聲 */
+  shredder(): void {
+    this.noise(0.18, 0.45, 1200, 0.6);
+    this.tone(90, 0.12, 'square', 0.18, 50);
+  }
+  /** 釘槍：短促「啪」 */
+  nail(): void {
+    this.noise(0.04, 0.3, 3500, 1.5);
+    this.tone(420, 0.03, 'square', 0.08, 200);
+  }
+  /** 碳粉匣爆開 */
+  explode(): void {
+    this.noise(0.6, 0.5, 300, 0.5, 0, 'lowpass');
+    this.tone(60, 0.5, 'sine', 0.4, 30);
+  }
+
   /** 天花板廣播的提示音（叮～咚～叮） */
   chime(): void {
     this.tone(784, 0.35, 'sine', 0.22);

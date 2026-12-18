@@ -462,6 +462,44 @@ export const tex = {
     g.fillRect(c - 2, c - 2, 4, 4);
   }),
 
+  // 碎紙機彈藥：一捆廢紙
+  paperBale: canvasTexture(16, 16, (g) => {
+    g.fillStyle = '#e8e4d0';
+    g.fillRect(2, 5, 12, 8);
+    g.fillStyle = '#c9c4ae';
+    for (let y = 6; y < 13; y += 2) g.fillRect(2, y, 12, 1);
+    g.fillStyle = '#8c7149';
+    g.fillRect(7, 4, 2, 10);
+  }),
+  // 釘槍彈藥：一排釘子
+  nails: canvasTexture(16, 16, (g) => {
+    g.fillStyle = '#5a5f68';
+    g.fillRect(2, 6, 12, 6);
+    g.fillStyle = '#c9d1d9';
+    for (let x = 3; x < 14; x += 2) g.fillRect(x, 4, 1, 9);
+  }),
+  // 碳粉匣
+  tonerPickup: canvasTexture(16, 16, (g) => {
+    g.fillStyle = '#1d1f24';
+    g.fillRect(1, 5, 14, 7);
+    g.fillStyle = '#3a3d44';
+    g.fillRect(1, 5, 14, 2);
+    g.fillStyle = '#e8a33d';
+    g.fillRect(4, 8, 6, 2);
+  }),
+  // 黑煙（圓形，邊緣透明）
+  smoke: canvasTexture(32, 32, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const d = Math.hypot(x + 0.5 - 16, y + 0.5 - 16) / 16;
+        if (d > 1) continue;
+        const a = (1 - d) * (0.6 + Math.random() * 0.4);
+        g.fillStyle = `rgba(255,255,255,${a.toFixed(2)})`;
+        g.fillRect(x, y, 1, 1);
+      }
+  }),
+
   note: canvasTexture(8, 8, (g) => {
     g.fillStyle = '#f6eeb8';
     g.fillRect(0, 0, 8, 8);

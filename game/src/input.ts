@@ -12,7 +12,10 @@ export type Action =
   | 'reload'
   | 'switch'
   | 'w1'
-  | 'w2';
+  | 'w2'
+  | 'w3'
+  | 'w4'
+  | 'w5';
 
 export const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
@@ -43,6 +46,9 @@ export class Input {
         KeyQ: 'switch',
         Digit1: 'w1',
         Digit2: 'w2',
+        Digit3: 'w3',
+        Digit4: 'w4',
+        Digit5: 'w5',
       };
       const a = map[e.code];
       if (a) this.pressed.add(a);

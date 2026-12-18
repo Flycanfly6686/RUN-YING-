@@ -6,7 +6,10 @@ import coverUrl from '../素材庫/Gemini_Generated_Image_b9b329b161d9b29e.jpeg'
 import * as THREE from 'three';
 import { UI } from './ui';
 import { Input, isTouch } from './input';
-import { Game } from './game';
+import type { Game, FloorClearInfo, GameCallbacks } from './game';
+import { makeFloor, FLOOR_COUNT } from './floors';
+import type { Floor12 } from './floors/floor12';
+import { type SaveData, SAVE_VERSION } from './save';
 import { sfx } from './audio';
 import { readSave, hasSave, deleteSave, writeSave, profile, saveProfile, clearAllData } from './save';
 
@@ -82,11 +85,21 @@ function newGame(): void {
 }
 
 function startNew(): void {
-  // 測試捷徑：網址加 ?at=g 直接從 G 區開始
-  if (new URLSearchParams(location.search).get('at') === 'g') {
+  // 測試捷徑：網址加 ?at=g／?at=h 從 12F 中段開始；?floor=3 直接從第 3 層開始
+  const qs = new URLSearchParams(location.search);
+  const at = qs.get('at');
+  if (at) {
     deleteSave();
-    createGame();
-    game!.warpTo('g');
+    createGame(1);
+    (game as Floor12).warpTo(at);
+    enterPlay();
+    return;
+  }
+  const fl = Number(qs.get('floor'));
+  if (fl >= 2 && fl <= FLOOR_COUNT) {
+    deleteSave();
+    createGame(fl);
+    game!.startFloor(testCarry(fl));
     enterPlay();
     return;
   }
@@ -98,8 +111,8 @@ function startNew(): void {
     return;
   }
   deleteSave();
-  createGame();
-  game!.startPrologue();
+  createGame(1);
+  (game as Floor12).startPrologue();
   enterPlay();
 }
 
@@ -110,16 +123,119 @@ function continueGame(): void {
     ui.showConfirm(msg, goMenu, goMenu, '確定', '返回');
     return;
   }
-  createGame();
-  game!.loadFrom(r.data);
+  // 舊存檔沒有樓層或樓層超出範圍時，從 12F 開始
+  const n = r.data.level >= 1 && r.data.level <= FLOOR_COUNT ? r.data.level : 1;
+  createGame(n);
+  if (r.data.checkpoint === 'next') game!.startFloor(r.data);
+  else game!.loadFrom(r.data);
   enterPlay();
 }
 
-function createGame(): void {
+function createGame(floor: number): void {
   disposeGame();
-  game = new Game(ui, input, { onDeath, onEnd, setCursor });
+  const cb: GameCallbacks = { onDeath, onEnd, setCursor, onFloorClear, onEnding };
+  game = makeFloor(floor, ui, input, cb);
   resize();
 }
+
+/** 測試用：直接跳到某層時給的裝備 */
+function testCarry(floor: number): SaveData {
+  const weapons = ['cutter', 'stapler', 'shredder', 'nailgun', 'toner'].slice(0, Math.min(5, floor + 1));
+  return {
+    version: SAVE_VERSION, slot: 1, savedAt: new Date().toISOString(), playTimeSec: 0, difficulty: 'normal', level: floor, checkpoint: 'next',
+    player: {
+      hp: 100, armor: 25, weapons, signatures: floor - 1, flashlightBattery: 1, items: [],
+      ammo: { stapler: 96, shredder: 24, nailgun: 150, toner: 3 }, clip: { stapler: 12, shredder: 4, nailgun: 30 },
+      current: weapons[weapons.length - 1], overtimePay: 1000, upgrades: [],
+    },
+    world: { enemiesKilled: [], pickupsTaken: [], triggersFired: [] },
+    flags: {}, stats: { kills: 0, executions: 0, deaths: 0 },
+  };
+}
+
+/** 走進樓梯間：績效考核表 → 下一層 */
+function onFloorClear(info: FloorClearInfo, carry: SaveData): void {
+  setState('modal');
+  input.enabled = false;
+  input.clear();
+  input.releaseLock();
+  ui.setHudVisible(false);
+  sfx.stopHum();
+  const next = info.floor + 1;
+  // 先存檔：下一層的入口（checkpoint 'next' 表示「從這層開頭開始」）
+  carry.level = Math.min(next, FLOOR_COUNT);
+  carry.checkpoint = 'next';
+  writeSave(carry);
+  sfx.beep();
+  ui.showFloorClear(info, 3, () => {
+    createGame(carry.level);
+    game!.startFloor(carry);
+    enterPlay();
+  });
+}
+
+function onEnding(ending: 'A' | 'B' | 'C', _carry: SaveData): void {
+  setState('modal');
+  input.enabled = false;
+  input.clear();
+  input.releaseLock();
+  ui.setHudVisible(false);
+  sfx.stopHum();
+  const g = game!;
+  const stats = { time: fmtTimeLocal(g.playTime), kills: g.stats.kills, executions: g.stats.executions, deaths: g.stats.deaths, notes: g.notesTotal() };
+  if (!profile.endingsSeen.includes(ending)) {
+    profile.endingsSeen.push(ending);
+    saveProfile();
+  }
+  deleteSave();
+  ui.showEnding(ENDINGS[ending](stats), goMenu);
+}
+
+function fmtTimeLocal(sec: number): string {
+  const s = Math.floor(sec);
+  return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+type EndStats = { time: string; kills: number; executions: number; deaths: number; notes: number };
+const ENDINGS: Record<'A' | 'B' | 'C', (s: EndStats) => { title: string; lines: string[]; tag: string; stats: EndStats }> = {
+  A: (stats) => ({
+    tag: '結局 A',
+    title: '下班',
+    lines: [
+      '大門打開了。外面的空氣很冷，但很乾淨。',
+      '手機震了一下。',
+      '【小創】您的離職申請已核准。期待與您再次合作！',
+      '小穎把手機關機，走進夜色裡。',
+      '……明天，不用再打卡了。',
+    ],
+    stats,
+  }),
+  B: (stats) => ({
+    tag: '結局 B',
+    title: '被慰留',
+    lines: [
+      '「條件很好，對吧？」人資長笑著說。',
+      '小穎在留任同意書上簽了名。',
+      '早上 9:00　12F',
+      '【小創】歡迎回來！今天也請多多指教。',
+      '隔壁的同事轉過頭來。他的眼睛，發著綠光。',
+    ],
+    stats,
+  }),
+  C: (stats) => ({
+    tag: '真結局',
+    title: '最後一次打卡',
+    lines: [
+      '十五張筆記，十五個沒能離開的人。',
+      '小穎把它們全部塞進打卡鐘。',
+      '打卡鐘吐出一張紙：「全體員工，今日下班。」',
+      '整棟大樓的燈，一層一層亮了起來。',
+      '每一層樓的座位上，都有人站起來，走向電梯。',
+      '這一次，電梯直達 1 樓。',
+    ],
+    stats,
+  }),
+};
 
 function disposeGame(): void {
   if (game) {

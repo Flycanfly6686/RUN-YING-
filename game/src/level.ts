@@ -1,16 +1,10 @@
-// 12F 地圖（關卡文件 §2）。目前做到 A 電梯廳、B/C 開放辦公區‧西、D 茶水間、E 影印室、G 開放辦公區‧東、F 小會議室。
+// 地圖共用層：格子、碰撞、尋路、視線、子彈步進、門，以及建模小工具。
+// 每一層樓繼承 Level，在建構時填格子、擺傢俱（例如 levels/level12.ts）。
 // 座標：一格＝1 公尺。x 往東，z 往南（北＝-z）。格子 (x,z) 佔 [x,x+1]×[z,z+1]。
-// 茶水間以北的區域（影印室、之後的 G/H/F/I）用負的 z，現有座標不必改動。
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { tex } from './textures';
 
-export const W = 40;
-export const H = 24;
-/** 最北邊的格子列 */
-export const Z_MIN = -16;
-export const NZ = H - Z_MIN;
-export const CELLS = W * NZ;
 export const WALL_H = 3;
 
 export interface Seat {
@@ -30,134 +24,67 @@ export interface DoorDef {
   alongX: boolean;
 }
 
-/** 桌子群：x 範圍 × 兩排桌子 */
-const CLUSTER_X: Array<[number, number]> = [
-  [3, 6],
-  [9, 12],
-  [15, 18],
-  [21, 24],
-];
-const DESK_ROWS: Array<[number, number]> = [
-  [3, 4],
-  [8, 9],
-];
-/** G 開放辦公區‧東：隔板座位 ×6（3 欄 × 2 排） */
-const CLUSTER_X_G: Array<[number, number]> = [
-  [4, 7],
-  [12, 15],
-  [20, 23],
-];
-const DESK_ROWS_G: Array<[number, number]> = [
-  [-12, -11],
-  [-5, -4],
-];
-/** 每一組隔板座位：x0–x1，北排桌子 zN、南排桌子 zS */
-const BLOCKS: Array<{ x0: number; x1: number; zN: number; zS: number }> = [
-  ...CLUSTER_X.flatMap(([x0, x1]) => DESK_ROWS.map(([zN, zS]) => ({ x0, x1, zN, zS }))),
-  ...CLUSTER_X_G.flatMap(([x0, x1]) => DESK_ROWS_G.map(([zN, zS]) => ({ x0, x1, zN, zS }))),
-];
-/** G 區的柱子（掩體） */
-export const PILLARS: Array<[number, number]> = [
-  [10, -8],
-  [18, -8],
-];
+/** 一組隔板座位：x0–x1，北排桌子 zN、南排桌子 zS（背對背兩排） */
+export interface Block {
+  x0: number;
+  x1: number;
+  zN: number;
+  zS: number;
+}
 
-export const REGION = {
-  /** C 開放辦公區（含 B 小穎的座位） */
-  officeWest: (x: number, z: number) => x > 1 && x < 28 && z > 1 && z < 15,
-  pantry: (x: number, z: number) => x > 29 && x < 39 && z > 0 && z < 15,
-  copier: (x: number, z: number) => x > 29 && x < 39 && z < 0 && z > -10,
-  /** G 開放辦公區‧東 */
-  officeEast: (x: number, z: number) => x > 1 && x < 28 && z < 0 && z > -16,
-  /** F 小會議室 */
-  meeting: (x: number, z: number) => x > 29 && x < 39 && z < -10,
-  hall: (_x: number, z: number) => z > 16,
-};
-
-export const DOORS: Record<string, DoorDef> = {
-  // C ↔ D 茶水間
-  pantry: { id: 'pantry', cells: [[28, 10], [28, 11]], x: 28.5, z: 11, alongX: false },
-  // E 影印室 → G 開放辦公區‧東（撿起訂書機後解鎖）
-  toG: { id: 'toG', cells: [[28, -5], [28, -4]], x: 28.5, z: -4, alongX: false },
-  // G → F 小會議室（「全員起立」10 秒後打開，放增援出來）
-  toF: { id: 'toF', cells: [[28, -13], [28, -12]], x: 28.5, z: -12, alongX: false },
-  // G → H 陳組長辦公室（頭目戰，下一個版本）
-  toH: { id: 'toH', cells: [[13, -16], [14, -16]], x: 14, z: -15.5, alongX: true },
-};
+export interface LevelSpec {
+  /** 東西寬（格） */
+  w: number;
+  /** 最北的格子列（含） */
+  zMin: number;
+  /** 最南的格子列＋1 */
+  zMax: number;
+  doors: Record<string, DoorDef>;
+}
 
 export class Level {
-  readonly cells = new Uint8Array(CELLS); // 0 地板 1 牆 2 傢俱
+  readonly W: number;
+  readonly ZMIN: number;
+  readonly ZMAX: number;
+  readonly NZ: number;
+  readonly CELLS: number;
+  readonly cells: Uint8Array; // 0 地板 1 牆 2 傢俱
+  readonly doors: Record<string, DoorDef>;
   readonly lockedDoors = new Set<string>();
   readonly seats: Seat[] = [];
   readonly group = new THREE.Group();
   private doorMeshes = new Map<string, THREE.Mesh>();
-  /** 小穎座位的螢幕（演出用） */
-  playerScreen!: THREE.Mesh;
-  screenMat!: THREE.MeshLambertMaterial;
-  ceilingLightMat!: THREE.MeshLambertMaterial;
-  exitSignMat!: THREE.MeshLambertMaterial;
-  copierMat!: THREE.MeshLambertMaterial;
-  projectionMat!: THREE.MeshLambertMaterial;
+  readonly ceilingLightMat = new THREE.MeshLambertMaterial({ map: tex.ceilingLight, emissive: 0xffffff, emissiveMap: tex.ceilingLight });
+  readonly exitSignMat = new THREE.MeshLambertMaterial({ map: tex.exitSign, emissive: 0xffffff, emissiveMap: tex.exitSign });
+  readonly screenMat = new THREE.MeshLambertMaterial({ map: tex.screen, emissive: 0xffffff, emissiveMap: tex.screen, emissiveIntensity: 0.9 });
 
-  constructor() {
-    this.buildGrid();
-    this.buildMeshes();
+  constructor(spec: LevelSpec) {
+    this.W = spec.w;
+    this.ZMIN = spec.zMin;
+    this.ZMAX = spec.zMax;
+    this.NZ = spec.zMax - spec.zMin;
+    this.CELLS = this.W * this.NZ;
+    this.cells = new Uint8Array(this.CELLS);
+    this.doors = spec.doors;
   }
 
   idx(x: number, z: number): number {
-    return (z - Z_MIN) * W + x;
+    return (z - this.ZMIN) * this.W + x;
   }
 
-  private buildGrid(): void {
-    const isDoor = (x: number, z: number) =>
-      Object.values(DOORS).some((d) => d.cells.some(([dx, dz]) => dx === x && dz === z));
-    for (let z = Z_MIN; z < H; z++)
-      for (let x = 0; x < W; x++) {
-        let wall: boolean;
-        if (z < 0) {
-          // 北側：G（x 1–27）｜E 影印室（x 29–38，z -9～-1）／F 小會議室（x 29–38，z -15～-11）
-          wall = z === Z_MIN || x === 0 || x === 28 || x >= W - 1 || (x > 28 && z === -10);
-        } else {
-          wall = z === 0 || z === H - 1 || x === 0 || x === W - 1 || z === 15 || (x === 28 && z < 15);
-        }
-        // C ↔ A 開口、D ↔ E 開口
-        if (z === 15 && (x === 6 || x === 7)) wall = false;
-        if (z === 0 && (x === 33 || x === 34)) wall = false;
-        if (isDoor(x, z)) wall = false;
-        this.cells[this.idx(x, z)] = wall ? 1 : 0;
-      }
-    // 桌子與座位
-    for (const { x0, x1, zN, zS } of BLOCKS)
-      for (let x = x0; x <= x1; x++) {
-        this.cells[this.idx(x, zN)] = 2;
-        this.cells[this.idx(x, zS)] = 2;
-        this.seats.push({ x: x + 0.5, z: zN - 0.5, dir: 1, monitorZ: zN + 0.55 });
-        this.seats.push({ x: x + 0.5, z: zS + 1.5, dir: -1, monitorZ: zS + 0.45 });
-      }
-    // G：柱子、靠北牆的影印機
-    for (const [x, z] of PILLARS) this.cells[this.idx(x, z)] = 1;
-    this.cells[this.idx(24, -15)] = 2;
-    this.cells[this.idx(25, -15)] = 2;
-    // F 小會議室：會議桌
-    for (let x = 32; x <= 35; x++) for (const z of [-13, -12]) this.cells[this.idx(x, z)] = 2;
-    // 茶水間
-    for (let z = 7; z <= 12; z++) this.cells[this.idx(38, z)] = 2; // 流理台
-    for (const [x, z] of [[33, 6], [34, 6], [33, 7], [34, 7]]) this.cells[this.idx(x, z)] = 2; // 桌子
-    this.cells[this.idx(29, 1)] = 2; // 冰箱
-    this.cells[this.idx(31, 1)] = 2; // 飲水機
-    this.cells[this.idx(38, 3)] = 2; // 員工福利販賣機
-    // 影印室
-    this.cells[this.idx(35, -6)] = 2; // 影印機
-    this.cells[this.idx(36, -6)] = 2;
-    this.cells[this.idx(34, -6)] = 2; // 抽屜櫃
-    for (const x of [36, 37, 38]) this.cells[this.idx(x, -9)] = 2; // 紙箱
+  inside(x: number, z: number): boolean {
+    return x >= 0 && z >= this.ZMIN && x < this.W && z < this.ZMAX;
+  }
+
+  isDoorCell(x: number, z: number): boolean {
+    return Object.values(this.doors).some((d) => d.cells.some(([dx, dz]) => dx === x && dz === z));
   }
 
   isBlockedCell(x: number, z: number): boolean {
-    if (x < 0 || z < Z_MIN || x >= W || z >= H) return true;
+    if (!this.inside(x, z)) return true;
     if (this.cells[this.idx(x, z)] !== 0) return true;
     for (const id of this.lockedDoors) {
-      if (DOORS[id].cells.some(([dx, dz]) => dx === x && dz === z)) return true;
+      if (this.doors[id].cells.some(([dx, dz]) => dx === x && dz === z)) return true;
     }
     return false;
   }
@@ -191,20 +118,20 @@ export class Level {
 
   /** 從目標格做 BFS 的距離場，敵人往距離較小的格子走 */
   distanceField(tx: number, tz: number, out?: Int16Array): Int16Array {
-    const d = out ?? new Int16Array(CELLS);
+    const d = out ?? new Int16Array(this.CELLS);
     d.fill(-1);
     const sx = Math.floor(tx);
     const sz = Math.floor(tz);
     if (this.isBlockedCell(sx, sz)) return d;
-    const q = new Int32Array(CELLS);
+    const q = new Int32Array(this.CELLS);
     let head = 0;
     let tail = 0;
     d[this.idx(sx, sz)] = 0;
     q[tail++] = this.idx(sx, sz);
     while (head < tail) {
       const i = q[head++];
-      const x = i % W;
-      const z = ((i / W) | 0) + Z_MIN;
+      const x = i % this.W;
+      const z = ((i / this.W) | 0) + this.ZMIN;
       const nd = d[i] + 1;
       const n = [[x + 1, z], [x - 1, z], [x, z + 1], [x, z - 1]];
       for (const [nx, nz] of n) {
@@ -218,7 +145,7 @@ export class Level {
     return d;
   }
 
-  /** 視線檢查（格子步進） */
+  /** 視線檢查（格子步進；只有牆擋視線） */
   lineOfSight(ax: number, az: number, bx: number, bz: number): boolean {
     const dist = Math.hypot(bx - ax, bz - az);
     const steps = Math.ceil(dist / 0.25);
@@ -226,7 +153,7 @@ export class Level {
       const t = i / steps;
       const x = Math.floor(ax + (bx - ax) * t);
       const z = Math.floor(az + (bz - az) * t);
-      if (x < 0 || z < Z_MIN || x >= W || z >= H) return false;
+      if (!this.inside(x, z)) return false;
       if (this.cells[this.idx(x, z)] === 1) return false;
     }
     return true;
@@ -242,12 +169,12 @@ export class Level {
       if (y <= 0 || y >= WALL_H) return t;
       const cx = Math.floor(x);
       const cz = Math.floor(z);
-      if (cx < 0 || cz < Z_MIN || cx >= W || cz >= H) return t;
+      if (!this.inside(cx, cz)) return t;
       const c = this.cells[this.idx(cx, cz)];
       if (c === 1) return t;
       if (c === 2 && y < 0.8) return t;
       for (const id of this.lockedDoors)
-        if (DOORS[id].cells.some(([ex, ez]) => ex === cx && ez === cz)) return t;
+        if (this.doors[id].cells.some(([ex, ez]) => ex === cx && ez === cz)) return t;
     }
     return max;
   }
@@ -259,264 +186,209 @@ export class Level {
     if (m) m.visible = locked;
   }
 
-  // ───────────────────────── 建模 ─────────────────────────
-  private buildMeshes(): void {
-    const lambert = (map: THREE.Texture, extra: THREE.MeshLambertMaterialParameters = {}) =>
-      new THREE.MeshLambertMaterial({ map, ...extra });
+  // ───────────────────────── 建格子 ─────────────────────────
+  /** 依函式決定哪些格子是牆；門的格子一律是空的 */
+  protected fillWalls(isWall: (x: number, z: number) => boolean): void {
+    for (let z = this.ZMIN; z < this.ZMAX; z++)
+      for (let x = 0; x < this.W; x++) {
+        const wall = isWall(x, z) && !this.isDoorCell(x, z);
+        this.cells[this.idx(x, z)] = wall ? 1 : 0;
+      }
+  }
 
-    // 地板
-    const midZ = (Z_MIN + H) / 2;
-    const carpet = tex.carpet.clone();
+  /** 標成傢俱（擋路、擋低處的子彈，不擋視線） */
+  protected solid(x0: number, z0: number, x1 = x0, z1 = z0): void {
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) this.cells[this.idx(x, z)] = 2;
+  }
+
+  /** 標成牆（柱子） */
+  protected pillar(x: number, z: number): void {
+    this.cells[this.idx(x, z)] = 1;
+  }
+
+  /** 隔板座位：標格子並登記座位（建模用 buildCubicles） */
+  protected markCubicles(blocks: Block[]): void {
+    for (const { x0, x1, zN, zS } of blocks)
+      for (let x = x0; x <= x1; x++) {
+        this.cells[this.idx(x, zN)] = 2;
+        this.cells[this.idx(x, zS)] = 2;
+        this.seats.push({ x: x + 0.5, z: zN - 0.5, dir: 1, monitorZ: zN + 0.55 });
+        this.seats.push({ x: x + 0.5, z: zS + 1.5, dir: -1, monitorZ: zS + 0.45 });
+      }
+  }
+
+  // ───────────────────────── 建模小工具 ─────────────────────────
+  protected lambert(map: THREE.Texture, extra: THREE.MeshLambertMaterialParameters = {}): THREE.MeshLambertMaterial {
+    return new THREE.MeshLambertMaterial({ map, ...extra });
+  }
+
+  /** 方塊：(x, z) 是中心，y 從地面算起 */
+  protected box(t: THREE.Texture | THREE.Material, w: number, h: number, d: number, x: number, z: number, y = 0, rotY = 0): THREE.Mesh {
+    const mat = t instanceof THREE.Material ? t : this.lambert(t);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y + h / 2, z);
+    m.rotation.y = rotY;
+    this.group.add(m);
+    return m;
+  }
+
+  /** 貼在牆上的平面；facing：平面朝向（'s' 朝南、'n' 朝北、'e' 朝東、'w' 朝西） */
+  protected wallPlane(t: THREE.Texture | THREE.Material, w: number, h: number, x: number, y: number, z: number, facing: 'n' | 's' | 'e' | 'w'): THREE.Mesh {
+    const mat = t instanceof THREE.Material ? t : this.lambert(t);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    m.position.set(x, y, z);
+    m.rotation.y = { s: 0, n: Math.PI, e: Math.PI / 2, w: -Math.PI / 2 }[facing];
+    this.group.add(m);
+    return m;
+  }
+
+  /** 局部地板（覆蓋在主地板上） */
+  protected floorPatch(t: THREE.Texture, x0: number, z0: number, w: number, d: number): void {
+    const tx = t.clone();
+    tx.repeat.set(w, d);
+    tx.needsUpdate = true;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), this.lambert(tx));
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x0 + w / 2, 0.005, z0 + d / 2);
+    this.group.add(m);
+  }
+
+  /** 地板、天花板、天花板燈、牆、門框橫樑 */
+  protected buildShell(o: {
+    floor: THREE.Texture;
+    wall?: THREE.Texture;
+    lintels?: Array<[number, number]>;
+    lightStep?: [number, number];
+    skipLight?: (x: number, z: number) => boolean;
+  }): void {
+    const W = this.W;
+    const NZ = this.NZ;
+    const midZ = (this.ZMIN + this.ZMAX) / 2;
+    const carpet = o.floor.clone();
     carpet.repeat.set(W, NZ);
     carpet.needsUpdate = true;
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, NZ), lambert(carpet));
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, NZ), this.lambert(carpet));
     floor.rotation.x = -Math.PI / 2;
     floor.position.set(W / 2, 0, midZ);
     this.group.add(floor);
 
-    // 影印室：灰色塑膠地板
-    const lino = tex.lino.clone();
-    lino.repeat.set(10, 10);
-    lino.needsUpdate = true;
-    const copierFloor = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), lambert(lino));
-    copierFloor.rotation.x = -Math.PI / 2;
-    copierFloor.position.set(34, 0.005, -5);
-    this.group.add(copierFloor);
-
-    const tile = tex.pantryFloor.clone();
-    tile.repeat.set(10, 14);
-    tile.needsUpdate = true;
-    const pantry = new THREE.Mesh(new THREE.PlaneGeometry(10, 14), lambert(tile));
-    pantry.rotation.x = -Math.PI / 2;
-    pantry.position.set(34, 0.005, 8);
-    this.group.add(pantry);
-
-    // 天花板
     const ceil = tex.ceiling.clone();
     ceil.repeat.set(W / 2, NZ / 2);
     ceil.needsUpdate = true;
-    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(W, NZ), lambert(ceil));
+    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(W, NZ), this.lambert(ceil));
     ceiling.rotation.x = Math.PI / 2;
     ceiling.position.set(W / 2, WALL_H, midZ);
     this.group.add(ceiling);
 
-    // 天花板燈（序章亮、停電後熄）
-    this.ceilingLightMat = new THREE.MeshLambertMaterial({ map: tex.ceilingLight, emissive: 0xffffff, emissiveMap: tex.ceilingLight });
+    const [sx, sz] = o.lightStep ?? [5, 4];
     const lightGeos: THREE.BufferGeometry[] = [];
-    for (let z = Z_MIN + 4; z < H - 1; z += 4)
-      for (let x = 3; x < W - 1; x += 5) {
-        if (z === 14 || (x === 28 && z < 15)) continue;
-        if (this.cells[this.idx(x, z)] === 1) continue;
+    for (let z = this.ZMIN + 4; z < this.ZMAX - 1; z += sz)
+      for (let x = 3; x < W - 1; x += sx) {
+        if (this.cells[this.idx(x, z)] === 1 || o.skipLight?.(x, z)) continue;
         const g = new THREE.PlaneGeometry(1.2, 0.5);
         g.rotateX(Math.PI / 2);
         g.translate(x + 0.5, WALL_H - 0.01, z + 0.5);
         lightGeos.push(g);
       }
-    this.group.add(new THREE.Mesh(mergeGeometries(lightGeos), this.ceilingLightMat));
+    if (lightGeos.length) this.group.add(new THREE.Mesh(mergeGeometries(lightGeos), this.ceilingLightMat));
 
-    // 牆
     const wallGeos: THREE.BufferGeometry[] = [];
-    for (let z = Z_MIN; z < H; z++)
+    for (let z = this.ZMIN; z < this.ZMAX; z++)
       for (let x = 0; x < W; x++) {
         if (this.cells[this.idx(x, z)] !== 1) continue;
         const exposed = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => {
           const nx = x + dx;
           const nz = z + dz;
-          return nx >= 0 && nz >= Z_MIN && nx < W && nz < H && this.cells[this.idx(nx, nz)] !== 1;
+          return this.inside(nx, nz) && this.cells[this.idx(nx, nz)] !== 1;
         });
         if (!exposed) continue;
         const g = new THREE.BoxGeometry(1, WALL_H, 1);
         g.translate(x + 0.5, WALL_H / 2, z + 0.5);
         wallGeos.push(g);
       }
-    // 門口上方的橫樑
-    for (const [x, z] of [[6, 15], [7, 15], [28, 10], [28, 11], [33, 0], [34, 0], [28, -5], [28, -4], [28, -13], [28, -12], [13, -16], [14, -16]]) {
+    // 門口上方的橫樑：所有門＋額外的開口
+    const lintels = [...Object.values(this.doors).flatMap((d) => d.cells), ...(o.lintels ?? [])];
+    for (const [x, z] of lintels) {
       const g = new THREE.BoxGeometry(1, 0.6, 1);
       g.translate(x + 0.5, WALL_H - 0.3, z + 0.5);
       wallGeos.push(g);
     }
-    this.group.add(new THREE.Mesh(mergeGeometries(wallGeos), lambert(tex.wall)));
+    this.group.add(new THREE.Mesh(mergeGeometries(wallGeos), this.lambert(o.wall ?? tex.wall)));
+  }
 
-    // 桌子、隔板、椅子、螢幕
+  /** 隔板座位的模型（桌子、低隔板、螢幕、椅子） */
+  protected buildCubicles(blocks: Block[], skipScreen?: (s: Seat) => boolean): void {
     const deskGeos: THREE.BufferGeometry[] = [];
     const partGeos: THREE.BufferGeometry[] = [];
     const monGeos: THREE.BufferGeometry[] = [];
     const scrGeos: THREE.BufferGeometry[] = [];
     const chairGeos: THREE.BufferGeometry[] = [];
-    for (const { x0, x1, zN, zS } of BLOCKS) {
-      {
-        for (let x = x0; x <= x1; x++)
-          for (const z of [zN, zS]) {
-            const g = new THREE.BoxGeometry(1, 0.75, 1);
-            g.translate(x + 0.5, 0.375, z + 0.5);
-            deskGeos.push(g);
-          }
-        const len = x1 - x0 + 1;
-        // 低隔板：坐著的同事頭會露出來
-        const p = new THREE.BoxGeometry(len, 1.05, 0.06);
-        p.translate(x0 + len / 2, 0.525, zS);
-        partGeos.push(p);
-        const capA = new THREE.BoxGeometry(0.06, 1.05, 2);
-        capA.translate(x0, 0.525, zS);
-        const capB = capA.clone();
-        capB.translate(len, 0, 0);
-        partGeos.push(capA, capB);
-      }
+    for (const { x0, x1, zN, zS } of blocks) {
+      for (let x = x0; x <= x1; x++)
+        for (const z of [zN, zS]) {
+          const g = new THREE.BoxGeometry(1, 0.75, 1);
+          g.translate(x + 0.5, 0.375, z + 0.5);
+          deskGeos.push(g);
+        }
+      const len = x1 - x0 + 1;
+      // 低隔板：坐著的同事頭會露出來
+      const p = new THREE.BoxGeometry(len, 1.05, 0.06);
+      p.translate(x0 + len / 2, 0.525, zS);
+      partGeos.push(p);
+      const capA = new THREE.BoxGeometry(0.06, 1.05, 2);
+      capA.translate(x0, 0.525, zS);
+      const capB = capA.clone();
+      capB.translate(len, 0, 0);
+      partGeos.push(capA, capB);
     }
+    const inBlocks = (s: Seat) => blocks.some((b) => s.x > b.x0 && s.x < b.x1 + 1 && (Math.abs(s.z - (b.zN - 0.5)) < 0.01 || Math.abs(s.z - (b.zS + 1.5)) < 0.01));
     for (const s of this.seats) {
+      if (!inBlocks(s)) continue;
       const mon = new THREE.BoxGeometry(0.5, 0.36, 0.06);
       mon.translate(s.x, 0.97, s.monitorZ);
       monGeos.push(mon);
-      const isPlayer = s.x === 10.5 && s.z === 10.5;
       const scr = new THREE.PlaneGeometry(0.44, 0.3);
       if (s.dir === 1) scr.rotateY(Math.PI); // 面向北邊的座位
       scr.translate(s.x, 0.97, s.monitorZ - s.dir * 0.035);
-      if (!isPlayer) scrGeos.push(scr);
+      if (!skipScreen?.(s)) scrGeos.push(scr);
       const seat = new THREE.BoxGeometry(0.5, 0.45, 0.5);
       seat.translate(s.x, 0.225, s.z);
       const back = new THREE.BoxGeometry(0.5, 0.5, 0.08);
       back.translate(s.x, 0.7, s.z - s.dir * 0.25);
       chairGeos.push(seat, back);
     }
-    this.group.add(new THREE.Mesh(mergeGeometries(deskGeos), lambert(tex.desk)));
-    this.group.add(new THREE.Mesh(mergeGeometries(partGeos), lambert(tex.partition)));
-    this.group.add(new THREE.Mesh(mergeGeometries(monGeos), lambert(tex.plastic)));
-    this.group.add(new THREE.Mesh(mergeGeometries(chairGeos), lambert(tex.chair)));
-    this.screenMat = new THREE.MeshLambertMaterial({ map: tex.screen, emissive: 0xffffff, emissiveMap: tex.screen, emissiveIntensity: 0.9 });
-    this.group.add(new THREE.Mesh(mergeGeometries(scrGeos), this.screenMat));
+    this.group.add(new THREE.Mesh(mergeGeometries(deskGeos), this.lambert(tex.desk)));
+    this.group.add(new THREE.Mesh(mergeGeometries(partGeos), this.lambert(tex.partition)));
+    this.group.add(new THREE.Mesh(mergeGeometries(monGeos), this.lambert(tex.plastic)));
+    this.group.add(new THREE.Mesh(mergeGeometries(chairGeos), this.lambert(tex.chair)));
+    if (scrGeos.length) this.group.add(new THREE.Mesh(mergeGeometries(scrGeos), this.screenMat));
+  }
 
-    // 小穎的螢幕（單獨一塊，演出時換畫面）
-    const pScr = new THREE.PlaneGeometry(0.44, 0.3);
-    this.playerScreen = new THREE.Mesh(
-      pScr,
-      new THREE.MeshLambertMaterial({ map: tex.screen, emissive: 0xffffff, emissiveMap: tex.screen, emissiveIntensity: 0.9 }),
-    );
-    this.playerScreen.position.set(10.5, 0.97, 9 + 0.45 + 0.035);
-    this.group.add(this.playerScreen);
-
-    // 茶水間傢俱
-    const counter = new THREE.Mesh(new THREE.BoxGeometry(1, 0.9, 6), lambert(tex.counter));
-    counter.position.set(38.5, 0.45, 10);
-    this.group.add(counter);
-    const table = new THREE.Mesh(new THREE.BoxGeometry(2, 0.75, 2), lambert(tex.desk));
-    table.position.set(34, 0.375, 7);
-    this.group.add(table);
-    const fridge = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.9, 0.9), lambert(tex.fridge));
-    fridge.position.set(29.5, 0.95, 1.5);
-    this.group.add(fridge);
-    const water = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.2, 0.5), lambert(tex.counter));
-    water.position.set(31.5, 0.6, 1.4);
-    this.group.add(water);
-    const vending = new THREE.Mesh(
-      new THREE.BoxGeometry(0.8, 1.9, 0.9),
-      new THREE.MeshLambertMaterial({ map: tex.vending, emissive: 0xffffff, emissiveMap: tex.vendingGlow, emissiveIntensity: 0.6 }),
-    );
-    vending.position.set(38.55, 0.95, 3.5);
-    vending.rotation.y = -Math.PI / 2; // 正面朝西
-    this.group.add(vending);
-
-    // 打卡鐘（茶水間北牆）
-    const clock = new THREE.Mesh(
+  /** 打卡鐘模型（貼在牆上） */
+  protected clockMesh(x: number, z: number, facing: 'n' | 's' | 'e' | 'w'): void {
+    const m = new THREE.Mesh(
       new THREE.BoxGeometry(0.5, 0.75, 0.2),
       new THREE.MeshLambertMaterial({ map: tex.clock, emissive: 0x335533, emissiveMap: tex.clock }),
     );
-    clock.position.set(36.5, 1.35, 1.1);
-    this.group.add(clock);
+    m.position.set(x, 1.35, z);
+    m.rotation.y = { s: 0, n: Math.PI, e: Math.PI / 2, w: -Math.PI / 2 }[facing];
+    this.group.add(m);
+  }
 
-    // 電梯門（A 南牆）
-    for (const ex of [9, 13]) {
-      const e = new THREE.Mesh(new THREE.PlaneGeometry(2, 2.4), lambert(tex.elevator));
-      e.rotation.y = Math.PI;
-      e.position.set(ex, 1.2, H - 1 - 0.01);
-      this.group.add(e);
-    }
+  /** 出口燈 */
+  protected exitSign(x: number, y: number, z: number, facing: 'n' | 's' | 'e' | 'w'): void {
+    this.wallPlane(this.exitSignMat, 0.8, 0.3, x, y, z, facing);
+  }
 
-    // 公告欄（逃生平面圖）
-    const board = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.2), lambert(tex.board));
-    board.position.set(20, 1.5, 16.01);
-    this.group.add(board);
-
-    // 緊急出口燈
-    this.exitSignMat = new THREE.MeshLambertMaterial({ map: tex.exitSign, emissive: 0xffffff, emissiveMap: tex.exitSign });
-    const sign1 = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.3), this.exitSignMat);
-    sign1.position.set(7, 2.6, 16.01);
-    this.group.add(sign1);
-    const sign2 = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.3), this.exitSignMat);
-    sign2.rotation.y = -Math.PI / 2;
-    sign2.position.set(27.99, 2.65, 11);
-    this.group.add(sign2);
-
-    // 影印室：影印機、抽屜櫃、紙箱
-    this.copierMat = new THREE.MeshLambertMaterial({ map: tex.copier, emissive: 0xffffff, emissiveMap: tex.copierGlow });
-    const copier = new THREE.Mesh(new THREE.BoxGeometry(2, 1.2, 0.95), this.copierMat);
-    copier.position.set(36, 0.6, -5.5);
-    this.group.add(copier);
-    const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.95, 0.95), lambert(tex.cabinet));
-    cabinet.position.set(34.5, 0.475, -5.5);
-    this.group.add(cabinet);
-    const boxGeos: THREE.BufferGeometry[] = [];
-    for (const [x, h] of [[36.5, 0.9], [37.5, 1.4], [38.5, 0.6]] as const) {
-      const g = new THREE.BoxGeometry(0.9, h, 0.9);
-      g.translate(x, h / 2, -8.5);
-      boxGeos.push(g);
-    }
-    this.group.add(new THREE.Mesh(mergeGeometries(boxGeos), lambert(tex.box)));
-    // 往 G 區的門上方：出口燈
-    const sign3 = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.3), this.exitSignMat);
-    sign3.rotation.y = Math.PI / 2;
-    sign3.position.set(29.01, 2.65, -4);
-    this.group.add(sign3);
-
-    // ── G 開放辦公區‧東 ──
-    // 靠北牆的影印機（掩體）
-    const gCopier = new THREE.Mesh(new THREE.BoxGeometry(2, 1.2, 0.95), lambert(tex.copier));
-    gCopier.position.set(25, 0.6, -14.5);
-    this.group.add(gCopier);
-    // 打卡鐘 #2（陳組長辦公室門口，北牆）
-    const clock2 = new THREE.Mesh(
-      new THREE.BoxGeometry(0.5, 0.75, 0.2),
-      new THREE.MeshLambertMaterial({ map: tex.clock, emissive: 0x335533, emissiveMap: tex.clock }),
-    );
-    clock2.position.set(11.5, 1.35, -14.9);
-    this.group.add(clock2);
-    // 陳組長辦公室門上的出口燈
-    const sign4 = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.3), this.exitSignMat);
-    sign4.position.set(14, 2.65, -14.99);
-    this.group.add(sign4);
-
-    // ── F 小會議室 ──
-    const meetTable = new THREE.Mesh(new THREE.BoxGeometry(4, 0.75, 2), lambert(tex.desk));
-    meetTable.position.set(34, 0.375, -12);
-    this.group.add(meetTable);
-    const wb = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.2), lambert(tex.whiteboard));
-    wb.position.set(32, 1.5, -14.99);
-    this.group.add(wb);
-    // 投影：投在東牆上，自己發光
-    this.projectionMat = new THREE.MeshLambertMaterial({ map: tex.projection, emissive: 0xffffff, emissiveMap: tex.projection, emissiveIntensity: 0.85 });
-    const proj = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.5), this.projectionMat);
-    proj.rotation.y = -Math.PI / 2;
-    proj.position.set(38.99, 1.6, -13);
-    this.group.add(proj);
-    const projector = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.15, 0.3), lambert(tex.plastic));
-    projector.position.set(34.6, 0.83, -12.4);
-    this.group.add(projector);
-
-    // 可上鎖的門
-    for (const d of Object.values(DOORS)) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(d.alongX ? 2 : 0.12, 2.4, d.alongX ? 0.12 : 2), lambert(tex.door));
+  /** 可上鎖的門（鎖著時顯示門板） */
+  protected buildDoors(): void {
+    for (const d of Object.values(this.doors)) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(d.alongX ? 2 : 0.12, 2.4, d.alongX ? 0.12 : 2), this.lambert(tex.door));
       m.position.set(d.x, 1.2, d.z);
-      m.visible = false;
+      m.visible = this.lockedDoors.has(d.id);
       this.doorMeshes.set(d.id, m);
       this.group.add(m);
     }
-
-    // 倒下的書櫃（C 北側，擋住往 G 區的路）
-    const shelf = new THREE.Mesh(new THREE.BoxGeometry(3, 0.8, 1.2), lambert(tex.box));
-    shelf.position.set(22.5, 0.6, 1.4);
-    shelf.rotation.z = 0.25;
-    this.group.add(shelf);
-    for (const x of [21, 24]) this.cells[this.idx(x, 1)] = 2;
-    for (const x of [22, 23]) this.cells[this.idx(x, 1)] = 2;
   }
 
   dispose(): void {

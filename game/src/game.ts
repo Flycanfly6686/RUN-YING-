@@ -1,80 +1,31 @@
-// 12F 的遊戲流程：序章（燈亮）→ 停電 → 第 1 層（關卡文件 §3、§4）
+// 遊戲核心（每層樓共用）：玩家、武器、敵人、處決、撿東西、互動、販賣機、存讀檔、召喚陣、投射物、煙霧、結算。
+// 每層樓繼承 Game（floors/floorXX.ts），只寫該層的劇情、物件與觸發事件。
 import * as THREE from 'three';
-import { Level, REGION, CELLS } from './level';
-import { Player, PLAYER, STAPLER, type WeaponId } from './player';
+import type { Level } from './level';
+import { Player, PLAYER, type WeaponId } from './player';
 import { Enemy, type EnemyDef, type EnemyHost } from './enemy';
 import { type Input, isTouch } from './input';
 import type { UI } from './ui';
 import { sfx } from './audio';
 import { settings } from './settings';
 import { tex } from './textures';
-import { type SaveData, SAVE_VERSION, writeSave, profile, saveProfile } from './save';
-import { PAY, SHOP_12F } from './upgrades';
+import { type SaveData, SAVE_VERSION, writeSave, readSave, profile, saveProfile } from './save';
+import { PAY, type Upgrade } from './upgrades';
+import { WEAPONS, WEAPON_ORDER, usesClip } from './weapons';
 
 type ShopState = 'buy' | 'owned' | 'poor' | 'soldout';
 
-/** G 區 6 個有人的座位（x, z, 面向） */
-const G_SEATS: Array<[number, number, 1 | -1]> = [
-  [5.5, -9.5, -1],
-  [13.5, -12.5, 1],
-  [21.5, -9.5, -1],
-  [6.5, -5.5, 1],
-  [14.5, -2.5, -1],
-  [22.5, -5.5, 1],
-];
-
-/** 已收集的筆記（12F 目前有 3 張） */
-const NOTE_KEYS = ['note_found_01', 'note_found_02', 'note_found_03'];
-
-const ENEMY_DEFS: EnemyDef[] = [
-  // 鄰座同事：劇情強制戰鬥（關卡文件 §4 B/C）
-  { id: 'l1_neighbor', seatX: 11.5, seatZ: 10.5, dir: -1, outfit: 0, aggro: 0, leash: false },
-  // 可繞過的永久員工
-  { id: 'l1_clerk_a', seatX: 4.5, seatZ: 2.5, dir: 1, outfit: 1, aggro: 3, leash: true },
-  { id: 'l1_clerk_b', seatX: 16.5, seatZ: 5.5, dir: -1, outfit: 2, aggro: 3, leash: true },
-  { id: 'l1_clerk_c', seatX: 3.5, seatZ: 10.5, dir: -1, outfit: 3, aggro: 3, leash: true },
-  // 影印機後方：驚嚇 #1（關卡文件 §4 E）
-  { id: 'l1_ambusher', seatX: 36.5, seatZ: -7.2, dir: 1, outfit: 4, aggro: 0, leash: false },
-  // G 開放辦公區‧東：「全員起立」前都坐著打字（關卡文件 §4 G）
-  ...G_SEATS.map(([x, z, dir], i): EnemyDef => ({ id: `l1_g${i + 1}`, seatX: x, seatZ: z, dir, outfit: i % 5, aggro: 0, leash: false })),
-  // F 小會議室：10 秒後的增援（觸發前看不到）
-  { id: 'l1_f1', seatX: 30.5, seatZ: -13.5, dir: 1, outfit: 2, aggro: 0, leash: false },
-  { id: 'l1_f2', seatX: 31.5, seatZ: -11.4, dir: 1, outfit: 0, aggro: 0, leash: false },
-];
-const G_IDS = ['l1_g1', 'l1_g2', 'l1_g3', 'l1_g4', 'l1_g5', 'l1_g6'];
-const F_IDS = ['l1_f1', 'l1_f2'];
-/** 全員起立後，增援多久從小會議室出來 */
-const REINFORCE_DELAY = 10;
-
-/** 「本月績效」海報：練習射擊用（影印室北牆） */
-const POSTER_X = [30.5, 31.7, 32.9, 34.1];
-const POSTER_Z = -8.99;
-const POSTER_Y = 1.55;
-
-/** 只在序章出現的同事（停電後位子空了） */
-const PROLOGUE_ONLY: EnemyDef[] = [
-  { id: 'p_mate_1', seatX: 17.5, seatZ: 10.5, dir: -1, outfit: 4, aggro: 0, leash: false },
-  { id: 'p_mate_2', seatX: 22.5, seatZ: 2.5, dir: 1, outfit: 1, aggro: 0, leash: false },
-  { id: 'p_mate_3', seatX: 5.5, seatZ: 7.5, dir: 1, outfit: 2, aggro: 0, leash: false },
-  { id: 'p_mate_4', seatX: 21.5, seatZ: 10.5, dir: -1, outfit: 3, aggro: 0, leash: false },
-];
-
-const BYE_LINES = ['掰掰，保重喔。', '下次見。', '我們會想你的。', '……', '路上小心。', '小穎，你真的要走喔？'];
-
-const CHECKPOINTS: Record<string, { x: number; z: number; yaw: number }> = {
-  l1_start: { x: 9, z: 21.6, yaw: 0 },
-  l1_clock_1: { x: 36.5, z: 2.4, yaw: Math.PI },
-  l1_clock_2: { x: 11.5, z: -14.2, yaw: Math.PI },
-};
-
-type PickupKind = 'medkit' | 'health' | 'battery' | 'ammo' | 'armor';
-
-interface Poster {
+export interface Checkpoint {
   x: number;
-  mesh: THREE.Mesh;
-  down: boolean;
-  fall: number;
+  z: number;
+  yaw: number;
 }
+
+export type PickupKind = 'medkit' | 'health' | 'battery' | 'ammo' | 'paper' | 'nails' | 'toner' | 'armor';
+
+/** 彈藥道具對應的武器 */
+const AMMO_OF: Partial<Record<PickupKind, WeaponId>> = { ammo: 'stapler', paper: 'shredder', nails: 'nailgun', toner: 'toner' };
+const AMMO_KIND: Partial<Record<WeaponId, PickupKind>> = { stapler: 'ammo', shredder: 'paper', nailgun: 'nails', toner: 'toner' };
 
 /** 召喚陣：地上的綠圈＋光柱，時間到敵人才出現 */
 interface Summon {
@@ -94,7 +45,7 @@ interface Impact {
   t: number;
 }
 
-interface Pickup {
+export interface Pickup {
   id: string;
   kind: PickupKind;
   x: number;
@@ -104,7 +55,7 @@ interface Pickup {
   saved: boolean;
 }
 
-interface Interactable {
+export interface Interactable {
   id: string;
   x: number;
   z: number;
@@ -113,9 +64,52 @@ interface Interactable {
   act: () => void;
 }
 
+/** 敵人丟出來的東西（名片、文件夾、光束碎片）：碰到玩家扣血 */
+interface Projectile {
+  mesh: THREE.Mesh;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  dmg: number;
+  life: number;
+  cause: string;
+  /** 玩家丟的碳粉匣 */
+  toner?: boolean;
+}
+
+/** 碳粉匣的黑煙：擋住人資長的視線 */
+interface Smoke {
+  x: number;
+  z: number;
+  r: number;
+  t: number;
+  meshes: THREE.Mesh[];
+}
+const SMOKE_TIME = 7;
+
+export interface FloorClearInfo {
+  floor: number;
+  name: string;
+  signature: string;
+  time: string;
+  kills: number;
+  executions: number;
+  deaths: number;
+  notes: number;
+  stars: [boolean, boolean, boolean];
+}
+
 export interface GameCallbacks {
   onDeath: (info: { cause: string; time: string }) => void;
+  /** 舊的試玩終點（保留給還沒做完的樓層） */
   onEnd: (stats: { time: string; kills: number; executions: number; deaths: number; notes: number }) => void;
+  /** 走到樓梯間：結算本層並前往下一層 */
+  onFloorClear?: (info: FloorClearInfo, carry: SaveData) => void;
+  /** 結局（1F） */
+  onEnding?: (ending: 'A' | 'B' | 'C', carry: SaveData) => void;
   /** 販賣機：放開滑鼠鎖定讓游標可以點（false＝鎖回去） */
   setCursor?: (free: boolean) => void;
 }
@@ -128,53 +122,57 @@ export function fmtTime(sec: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 }
 
-export class Game {
+export function wait(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+/** 全部 15 張筆記的 flag 名稱 */
+export const ALL_NOTES = Array.from({ length: 15 }, (_, i) => `note_found_${String(i + 1).padStart(2, '0')}`);
+
+export abstract class Game {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(68, 16 / 9, 0.05, 60);
-  readonly level = new Level();
   readonly player: Player;
   readonly enemies: Enemy[] = [];
-  private pickups: Pickup[] = [];
-  private interactables: Interactable[] = [];
-  mode: 'prologue' | 'dark' = 'prologue';
+  protected pickups: Pickup[] = [];
+  protected interactables: Interactable[] = [];
+  mode: 'prologue' | 'dark' = 'dark';
   readonly triggers = new Set<string>();
   flags: Record<string, boolean> = {};
   stats = { kills: 0, executions: 0, deaths: 0 };
+  /** 進入本層時的累計數字（結算用） */
+  floorBase = { kills: 0, executions: 0, deaths: 0, time: 0 };
+  stars: Record<string, number> = {};
   playTime = 0;
-  private lifeTime = 0;
+  protected lifeTime = 0;
   signatures = 0;
-  checkpoint = 'l1_start';
-  private field = new Int16Array(CELLS);
-  private posters: Poster[] = [];
-  private impacts: Impact[] = [];
-  private impactGeo = new THREE.PlaneGeometry(0.08, 0.08);
-  private impactMat = new THREE.MeshBasicMaterial({ color: 0xfff2b0, side: THREE.DoubleSide });
-  private pagesProp: THREE.Mesh | null = null;
-  private copierLight = new THREE.PointLight(0x9fd8ff, 0, 4.5, 1.2);
-  private projLight = new THREE.PointLight(0xbfd8ff, 0, 5, 1.4);
-  /** 全員起立：起身排程、增援倒數、清場後燈光閃一下 */
-  private riseQueue: Array<{ e: Enemy; t: number }> = [];
-  private summons: Summon[] = [];
-  private reinforceT = -1;
-  private gFlash = 0;
+  checkpoint = '';
+  protected field: Int16Array;
+  protected impacts: Impact[] = [];
+  protected impactGeo = new THREE.PlaneGeometry(0.08, 0.08);
+  protected impactMat = new THREE.MeshBasicMaterial({ color: 0xfff2b0, side: THREE.DoubleSide });
+  protected summons: Summon[] = [];
+  protected projectiles: Projectile[] = [];
+  protected smokes: Smoke[] = [];
   /** 目標箭頭（倒三角，永遠畫在最上層） */
-  private arrow = new THREE.Mesh(
+  protected arrow = new THREE.Mesh(
     new THREE.ConeGeometry(0.16, 0.34, 4).rotateX(Math.PI),
     new THREE.MeshBasicMaterial({ color: 0xffc94d, transparent: true, opacity: 0.9, depthTest: false, fog: false }),
   );
-  private clockCounts: Record<string, number> = {};
-  private printerFlash = 0;
-  private reloadHintShown = false;
-  private emptyHintShown = false;
-  private fieldTimer = 0;
-  private ambient = new THREE.AmbientLight(0xffffff, 1);
-  private hemi = new THREE.HemisphereLight(0xffffff, 0x55606a, 1);
-  private exitLights: THREE.PointLight[] = [];
-  private clockLight = new THREE.PointLight(0xffd9a0, 0, 5, 1.4);
-  private cutscene = false;
-  private closeNote: (() => void) | null = null;
+  protected clockCounts: Record<string, number> = {};
+  protected reloadHintShown = false;
+  protected emptyHintShown = false;
+  protected fieldTimer = 0;
+  protected ambient = new THREE.AmbientLight(0xffffff, 1);
+  protected hemi = new THREE.HemisphereLight(0xffffff, 0x55606a, 0);
+  /** 停電後的環境光顏色（每層的色調） */
+  protected darkAmbient = 0x40504a;
+  protected fogColor = 0x000000;
+  protected fogFar = 16;
+  protected cutscene = false;
+  protected closeNote: (() => void) | null = null;
   /** 用空白鍵關掉筆記時，同一下按鍵不要變成跳躍 */
-  private readonly onModalClosed = (): void => {
+  protected readonly onModalClosed = (): void => {
     this.closeNote = null;
     this.input.consume('jump');
     if (this.cursorFree) {
@@ -182,231 +180,121 @@ export class Game {
       this.cb.setCursor?.(false);
     }
   };
-  private cursorFree = false;
-  private exec: { enemy: Enemy; t: number; done: boolean } | null = null;
-  private dead = false;
-  private deathCause = '';
-  private keyTimer = 0;
-  private heartTimer = 0;
-  private flickTimer = 0;
-  private dropSeq = 0;
-  private byeSaid = new Set<string>();
-  private stunHintShown = false;
-  private currentPrompt: Interactable | null = null;
+  protected cursorFree = false;
+  protected exec: { enemy: Enemy; t: number; done: boolean } | null = null;
+  protected dead = false;
+  protected deathCause = '';
+  protected keyTimer = 0;
+  protected heartTimer = 0;
+  protected dropSeq = 0;
+  protected stunHintShown = false;
+  protected currentPrompt: Interactable | null = null;
+  /** 慢動作（頭目第一次衝撞的教學） */
+  protected slowmo = 0;
 
-  constructor(private ui: UI, private input: Input, private cb: GameCallbacks) {
-    this.scene.add(this.level.group);
+  // ── 每層樓要提供的資料 ──
+  abstract readonly floor: number;
+  abstract readonly floorName: string;
+  /** 本層簽名（離職單） */
+  abstract readonly signatureName: string;
+  protected abstract readonly checkpoints: Record<string, Checkpoint>;
+  /** 本層的筆記編號（例如 ['01','02','03']） */
+  protected abstract readonly noteIds: string[];
+  protected abstract readonly startCheckpoint: string;
+  protected shopItems: Upgrade[] = [];
+
+  constructor(
+    protected ui: UI,
+    protected input: Input,
+    protected cb: GameCallbacks,
+    readonly level: Level,
+  ) {
+    this.field = new Int16Array(level.CELLS);
+    this.scene.add(level.group);
     this.scene.add(this.camera);
-    this.scene.add(this.ambient, this.hemi, this.clockLight);
-    this.clockLight.position.set(36.5, 2.1, 1.8);
-    for (const [x, z] of [[7, 16.6], [27.4, 11], [14, -14.4]]) {
-      const l = new THREE.PointLight(0x4dff88, 0, 7, 1.5);
-      l.position.set(x, 2.5, z);
-      this.exitLights.push(l);
-      this.scene.add(l);
-    }
+    this.scene.add(this.ambient, this.hemi);
     this.player = new Player(this.camera);
-    for (const d of [...ENEMY_DEFS, ...PROLOGUE_ONLY]) {
-      const e = new Enemy({ ...d });
-      this.enemies.push(e);
-      this.scene.add(e.mesh, e.corpse);
-    }
-    this.addPickup('l1_med_d', 'medkit', 37.3, 10.2, true);
-    // 影印室：進大戰前資源給足（關卡文件 §4 E、§7.2）
-    this.addPickup('l1_ammo_e1', 'ammo', 37.6, -2.4, true);
-    this.addPickup('l1_ammo_e2', 'ammo', 30.6, -2.2, true);
-    this.addPickup('l1_ammo_practice', 'ammo', 31.5, -8.3, true);
-    // F 小會議室：電池、識別證套（關卡文件 §4 F、§7.2）
-    this.addPickup('l1_battery_f', 'battery', 37.2, -14.4, true);
-    this.addPickup('l1_armor_f', 'armor', 29.8, -14.4, true);
-    // 便利貼（筆記①）與歡送卡的模型
-    this.addProp(tex.note, 11.8, 0.77, 9.7, 0.18);
-    this.addProp(tex.card, 10.1, 0.77, 9.6, 0.22);
-    // 影印機面板的冷光
-    this.copierLight.position.set(36, 1.4, -4.6);
-    this.scene.add(this.copierLight);
-    // 練習用海報
-    for (const x of POSTER_X) {
-      const m = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.55, 0.75),
-        new THREE.MeshLambertMaterial({ map: tex.poster, side: THREE.DoubleSide }),
-      );
-      m.position.set(x, POSTER_Y, POSTER_Z);
-      this.scene.add(m);
-      this.posters.push({ x, mesh: m, down: false, fall: 0 });
-    }
-    // 往 G 區的門：撿起訂書機前鎖著；小會議室等增援時才開；陳組長辦公室是下一個版本
-    this.level.setDoorLocked('toG', true);
-    this.level.setDoorLocked('toF', true);
-    this.level.setDoorLocked('toH', true);
-    for (const id of F_IDS) this.enemyById(id).mesh.visible = false;
-    // 小會議室投影機的光
-    this.projLight.position.set(37.6, 1.6, -13);
-    this.scene.add(this.projLight);
-    // 目標箭頭
     this.arrow.renderOrder = 999;
     this.arrow.visible = false;
     this.scene.add(this.arrow);
-    // 影印機後方的永久員工：觸發前看不到
-    this.enemyById('l1_ambusher').mesh.visible = false;
-    this.buildInteractables();
   }
 
-  private enemyById(id: string): Enemy {
+  // ───────────────────── 每層樓的掛鉤 ─────────────────────
+  /** 任務欄 */
+  protected abstract updateObjective(): void;
+  /** 目標箭頭的位置；null 不顯示 */
+  protected abstract objectiveTarget(): { x: number; y: number; z: number } | null;
+  /** 每幀：觸發事件 */
+  protected updateFloor(_dt: number): void {}
+  /** 讀檔後恢復本層的狀態（門、演出物件） */
+  protected onLoaded(_d: SaveData): void {}
+  /** 新進入這層樓（從上一層下來） */
+  protected onFloorStart(): void {}
+  /** 子彈沒打到敵人時（例如海報）；回傳 true 表示打到東西了 */
+  protected onShotMiss(_o: THREE.Vector3, _d: THREE.Vector3, _wallT: number): boolean {
+    return false;
+  }
+  protected updateFloorEffects(_dt: number): void {}
+  /** 敵人倒下（擊倒或處決） */
+  protected onEnemyDown(_e: Enemy): void {}
+  /** 處決必掉的東西（教學用）；null＝照機率 */
+  protected forcedDrop(_e: Enemy): PickupKind | null {
+    return null;
+  }
+  /** 存檔時當成已擊倒（例如坐回位子的鄰座同事） */
+  protected countsAsKilled(_e: Enemy): boolean {
+    return false;
+  }
+  /** 打卡鐘顯示的「今天已工作」分鐘數 */
+  protected clockMinutes(_id: string): number {
+    return 2;
+  }
+  /** 敵人 host 的額外能力 */
+  protected hostExtras(): Partial<EnemyHost> {
+    return {};
+  }
+  /** 人資長看不到玩家（例如在煙裡或躲起來） */
+  hiddenFromHR(): boolean {
+    return this.inSmoke(this.player.x, this.player.z);
+  }
+
+  // ───────────────────── 建立物件 ─────────────────────
+  protected enemyById(id: string): Enemy {
     return this.enemies.find((e) => e.def.id === id)!;
   }
 
-  // ───────────────────── 開始方式 ─────────────────────
-  startPrologue(): void {
-    this.setMode('prologue');
-    this.level.setDoorLocked('pantry', true);
-    this.player.x = 10.5;
-    this.player.z = 11.7;
-    this.player.yaw = 0;
-    this.player.pitch = -0.15;
-    this.ui.objective('收拾座位：打開抽屜');
-    this.ui.hint('WASD／搖桿 移動　滑鼠／右半螢幕 轉動視角', 6);
-    this.triggers.add('p_start');
+  protected addEnemy(d: EnemyDef, hidden = false): Enemy {
+    const e = new Enemy({ ...d });
+    this.enemies.push(e);
+    this.scene.add(e.mesh, e.corpse);
+    if (hidden) e.mesh.visible = false;
+    return e;
   }
 
-  loadFrom(d: SaveData): void {
-    this.setMode('dark');
-    d.world.triggersFired.forEach((t) => this.triggers.add(t));
-    this.flags = { ...d.flags };
-    this.stats = { ...d.stats };
-    this.playTime = d.playTimeSec;
-    this.checkpoint = d.checkpoint;
-    this.signatures = d.player.signatures;
-    for (const id of ['l1_clock_1', 'l1_clock_2']) if (this.triggers.has(id)) this.clockCounts[id] = 1;
-    const p = this.player;
-    p.hp = d.player.hp;
-    p.armor = d.player.armor;
-    p.battery = d.player.flashlightBattery;
-    p.weapons = [...d.player.weapons];
-    p.hasFlashlight = true;
-    p.reserve = d.player.ammo?.stapler ?? 0;
-    p.clip = d.player.clip?.stapler ?? 0;
-    p.current = (d.player.current as WeaponId) ?? 'cutter';
-    if (!p.weapons.includes(p.current)) p.current = 'cutter';
-    p.overtimePay = d.player.overtimePay ?? 0;
-    (d.player.upgrades ?? []).forEach((u) => p.upgrades.add(u));
-    const cp = CHECKPOINTS[d.checkpoint] ?? CHECKPOINTS.l1_start;
-    p.x = cp.x;
-    p.z = cp.z;
-    p.yaw = cp.yaw;
-    for (const id of d.world.enemiesKilled) {
-      const e = this.enemies.find((en) => en.def.id === id);
-      if (!e) continue;
-      e.kill();
-      if (id === 'l1_neighbor' && this.triggers.has('l1_seat_shift')) {
-        e.reseat();
-        e.glowEyes = true;
-      }
-    }
-    // 讀檔時鄰座同事還活著：之後當一般永久員工處理
-    const nb = this.enemies.find((e) => e.def.id === 'l1_neighbor')!;
-    if (this.triggers.has('l1_neighbor_fight') && nb.state === 'seated' && !this.triggers.has('l1_seat_shift')) nb.def.aggro = 3;
-    for (const id of d.world.pickupsTaken) {
-      const pk = this.pickups.find((x) => x.id === id);
-      if (pk) this.takePickup(pk, true);
-    }
-    if (this.triggers.has('l1_chuang_2')) this.setPlayerScreenPopup(true);
-    // 影印室的狀態
-    if (this.triggers.has('l1_printer')) this.showPages();
-    if (this.triggers.has('l1_door_g')) this.level.setDoorLocked('toG', false);
-    const amb = this.enemyById('l1_ambusher');
-    if (this.triggers.has('l1_copier_scare') && amb.alive) {
-      amb.mesh.visible = true;
-      amb.def.aggro = 3;
-    }
-    // G／F：增援已經放出來的話，小會議室的門維持開著
-    if (this.triggers.has('l1_f_open')) {
-      this.level.setDoorLocked('toF', false);
-      for (const id of F_IDS) {
-        const e = this.enemyById(id);
-        if (e.alive) e.ambush();
-      }
-    }
-    this.ui.setViewmodel(p.weapons.length ? p.current : null);
-    this.updateObjective();
+  /** 加入自訂的敵人（頭目、業務、人資長…） */
+  protected addCustomEnemy<T extends Enemy>(e: T): T {
+    this.enemies.push(e);
+    this.scene.add(e.mesh, e.corpse);
+    return e;
   }
 
-  /** 測試捷徑（網址 ?at=g）：直接從影印室往 G 的門口開始，裝備齊全 */
-  warpTo(where: 'g'): void {
-    if (where !== 'g') return;
-    this.setMode('dark');
-    for (const t of ['p_pickup', 'l1_return', 'l1_hr_msg', 'l1_neighbor_fight', 'l1_clock_1', 'l1_seat_shift', 'l1_stapler', 'l1_printer', 'l1_door_g', 'l1_copier_scare'])
-      this.triggers.add(t);
-    for (const id of ['l1_neighbor', 'l1_ambusher']) this.enemyById(id).remove();
-    const p = this.player;
-    p.hasFlashlight = true;
-    p.weapons = ['cutter', 'stapler'];
-    p.clip = p.clipSize;
-    p.reserve = 72;
-    this.switchWeapon('stapler', true);
-    this.showPages();
-    this.level.setDoorLocked('toG', false);
-    p.x = 30;
-    p.z = -4;
-    p.yaw = Math.PI / 2; // 面向西
-    this.saveCheckpoint('l1_clock_1', true);
-    this.updateObjective();
-    this.ui.hint('測試捷徑：G 開放辦公區‧東（存檔點在茶水間）', 4);
-  }
-
-  // ───────────────────── 模式切換 ─────────────────────
-  private setMode(mode: 'prologue' | 'dark'): void {
-    this.mode = mode;
-    if (mode === 'prologue') {
-      this.scene.background = new THREE.Color(0xbfc3ba);
-      this.scene.fog = new THREE.Fog(0xbfc3ba, 14, 50);
-      this.hemi.intensity = 1.1;
-      this.level.ceilingLightMat.emissiveIntensity = 1;
-      this.level.exitSignMat.emissiveIntensity = 0.5;
-      this.exitLights.forEach((l) => (l.intensity = 0));
-      this.clockLight.intensity = 0;
-      this.enemies.forEach((e) => (e.glowEyes = false));
-    } else {
-      this.scene.background = new THREE.Color(0x000000);
-      this.scene.fog = new THREE.Fog(0x000000, 2, 16);
-      this.hemi.intensity = 0;
-      this.ambient.color.setHex(0x40504a);
-      this.level.ceilingLightMat.emissiveIntensity = 0;
-      this.level.exitSignMat.emissiveIntensity = 1;
-      this.exitLights.forEach((l) => (l.intensity = 2.2));
-      this.clockLight.intensity = 1.8;
-      this.copierLight.intensity = 0.9;
-      this.projLight.intensity = 1.2;
-      this.level.setDoorLocked('pantry', false);
-      for (const e of this.enemies) {
-        if (e.def.id.startsWith('p_')) e.remove();
-        else e.glowEyes = true;
-      }
-      sfx.startHum();
-    }
-    this.applyBrightness();
-  }
-
-  private applyBrightness(): void {
-    if (this.mode === 'prologue') {
-      this.ambient.color.setHex(0xffffff);
-      this.ambient.intensity = 0.55 + (settings.brightness / 100) * 0.3;
-    } else {
-      // 亮度設定：恐怖遊戲太暗時可調（UI 文件 §8.4）
-      this.ambient.intensity = 0.3 + (settings.brightness / 100) * 1.1;
-    }
-  }
-
-  // ───────────────────── 物件 ─────────────────────
-  private addProp(t: THREE.Texture, x: number, y: number, z: number, size: number): void {
+  protected addProp(t: THREE.Texture, x: number, y: number, z: number, size: number): THREE.Mesh {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size * 0.75), new THREE.MeshLambertMaterial({ map: t }));
     m.rotation.x = -Math.PI / 2;
     m.position.set(x, y, z);
     this.scene.add(m);
+    return m;
   }
 
-  private addPickup(id: string, kind: PickupKind, x: number, z: number, saved: boolean): void {
-    const t = kind === 'battery' ? tex.battery : kind === 'ammo' ? tex.ammo : kind === 'armor' ? tex.badge : tex.medkit;
+  protected addPickup(id: string, kind: PickupKind, x: number, z: number, saved: boolean): void {
+    const t =
+      kind === 'battery' ? tex.battery
+      : kind === 'ammo' ? tex.ammo
+      : kind === 'paper' ? tex.paperBale
+      : kind === 'nails' ? tex.nails
+      : kind === 'toner' ? tex.tonerPickup
+      : kind === 'armor' ? tex.badge
+      : tex.medkit;
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(0.4, 0.4),
       new THREE.MeshLambertMaterial({ map: t, alphaTest: 0.5, side: THREE.DoubleSide, emissive: 0x222222 }),
@@ -416,251 +304,163 @@ export class Game {
     this.pickups.push({ id, kind, x, z, mesh, taken: false, saved });
   }
 
-  private takePickup(pk: Pickup, silent = false): void {
+  protected add(i: Interactable): void {
+    this.interactables.push(i);
+  }
+
+  protected takePickup(pk: Pickup, silent = false): void {
     pk.taken = true;
     pk.mesh.visible = false;
     if (silent) return;
     const p = this.player;
-    if (pk.kind === 'medkit') p.hp = Math.min(PLAYER.maxHp, p.hp + 25);
-    if (pk.kind === 'health') p.hp = Math.min(PLAYER.maxHp, p.hp + 15);
-    if (pk.kind === 'armor') p.armor = Math.min(PLAYER.maxArmor, p.armor + 25);
-    if (pk.kind === 'battery') p.battery = Math.min(1, p.battery + (pk.saved ? 0.4 : 0.2));
-    const ammoAmount = pk.saved ? STAPLER.boxAmmo : 12;
-    if (pk.kind === 'ammo') p.reserve = Math.min(STAPLER.maxReserve, p.reserve + ammoAmount);
-    sfx.pickup();
-    const names: Record<PickupKind, string> = {
-      medkit: '急救箱 +25',
-      health: '血量 +15',
-      battery: '電池',
-      ammo: `訂書針 +${ammoAmount}`,
-      armor: '識別證套：護甲 +25',
-    };
-    this.ui.hint(names[pk.kind], 1.5);
-  }
-
-  private showPages(): void {
-    if (this.pagesProp) return;
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.3), new THREE.MeshLambertMaterial({ map: tex.pages }));
-    m.rotation.x = -Math.PI / 2;
-    m.position.set(36.2, 1.21, -5.3);
-    this.scene.add(m);
-    this.pagesProp = m;
-  }
-
-  private setPlayerScreenPopup(on: boolean): void {
-    const m = this.level.playerScreen.material as THREE.MeshLambertMaterial;
-    m.map = on ? tex.screenPopup : tex.screen;
-    m.emissiveMap = m.map;
-    m.needsUpdate = true;
-  }
-
-  private buildInteractables(): void {
-    const add = (i: Interactable) => this.interactables.push(i);
-    const isPro = () => this.mode === 'prologue';
-    add({
-      id: 'drawer', x: 10.5, z: 10.0, r: 2.0,
-      label: () => (isPro() && !this.triggers.has('p_pickup') ? '打開抽屜' : null),
-      act: () => this.pickupDrawer(),
-    });
-    add({
-      id: 'card', x: 10.1, z: 9.9, r: 1.3,
-      label: () => (isPro() ? '閱讀 歡送卡' : null),
-      act: () => this.openNote('歡送卡', '12F 全體同仁',
-        '小穎：<br>謝謝你這三年的付出！<br>我們會想你的。<br><b>永遠。</b><br><br><i>（每個人的簽名，筆跡都一模一樣。）</i>'),
-    });
-    for (const ex of [9, 13]) {
-      add({
-        id: `elevator_${ex}`, x: ex, z: 22.2, r: 1.4,
-        label: () => (isPro() ? '搭電梯（1F）' : '電梯'),
-        act: () => {
-          if (!isPro()) return this.ui.subtitle('電梯維護中。', '面板');
-          if (!this.triggers.has('p_pickup')) return this.ui.subtitle('（抽屜還沒收拾。）');
-          void this.blackout();
-        },
-      });
+    let text = '';
+    if (pk.kind === 'medkit') {
+      p.hp = Math.min(p.maxHp, p.hp + 25);
+      text = '急救箱 +25';
+    } else if (pk.kind === 'health') {
+      p.hp = Math.min(p.maxHp, p.hp + 15);
+      text = '血量 +15';
+    } else if (pk.kind === 'battery') {
+      p.battery = Math.min(1, p.battery + (pk.saved ? 0.4 : 0.2));
+      text = '電池';
+    } else if (pk.kind === 'armor') {
+      p.armor = Math.min(PLAYER.maxArmor, p.armor + 25);
+      text = '識別證套：護甲 +25';
+    } else {
+      const w = AMMO_OF[pk.kind]!;
+      const spec = WEAPONS[w];
+      const n = p.addAmmo(w, pk.saved ? spec.boxAmmo : Math.max(1, Math.ceil(spec.boxAmmo / 2)));
+      text = `${spec.ammoName} +${n}`;
     }
-    add({
-      id: 'pantry_door', x: 27.6, z: 11, r: 1.4,
-      label: () => (this.level.lockedDoors.has('pantry') ? '茶水間' : null),
-      act: () => this.ui.subtitle('茶水間清潔中，請稍候。', '門牌'),
-    });
-    add({
-      id: 'note_01', x: 11.8, z: 9.9, r: 1.3,
-      label: () => (!isPro() && !this.flags.note_found_01 ? '閱讀 便利貼' : null),
-      act: () => this.collectNote('note_01', '便利貼', '不明', '不要跟他們對到眼。<br>他們只是想要你幫忙加班。'),
-    });
-    add({
-      id: 'note_03', x: 29.5, z: 2.1, r: 1.5,
-      label: () => (!isPro() && !this.flags.note_found_03 ? '閱讀 茶水間公告' : isPro() ? null : '冰箱'),
-      act: () => {
-        if (this.flags.note_found_03) return this.ui.subtitle('請在離職前清空您的食物。您不會離職。', '冰箱上的便條');
-        this.collectNote('note_03', '茶水間公告', '總務',
-          '打卡鐘附近請保持安靜。<br>它在休息。<br><br><i>（冰箱門上還有一張：「請在離職前清空您的食物。您不會離職。」）</i>');
-      },
-    });
-    add({
-      id: 'clock', x: 36.5, z: 1.9, r: 1.5,
-      label: () => (isPro() ? null : '打卡'),
-      act: () => this.clockIn('l1_clock_1'),
-    });
-    add({
-      id: 'vending', x: 37.7, z: 3.5, r: 1.6,
-      label: () => (isPro() ? null : '員工福利販賣機'),
-      act: () => this.openShop(),
-    });
-    // ── E 影印室 ──
-    add({
-      id: 'stapler_drawer', x: 34.5, z: -4.6, r: 1.6,
-      label: () => (!isPro() && !this.triggers.has('l1_stapler') ? '打開抽屜' : null),
-      act: () => this.takeStapler(),
-    });
-    add({
-      id: 'pages', x: 36.2, z: -4.6, r: 1.5,
-      label: () => (this.triggers.has('l1_printer') ? '閱讀 印出來的文件' : null),
-      act: () => this.openNote('交接文件', '小穎（？）',
-        '交接文件　第 1 頁／共 ∞ 頁<br><br>交接人：小穎<br>接手人：小穎<br>交接期限：永遠<br><br><i>（影印機還在一張一張印，每一張都一樣。）</i>'),
-    });
-    add({
-      id: 'door_g', x: 29.4, z: -4, r: 1.6,
-      label: () => (!isPro() && this.level.lockedDoors.has('toG') ? '門' : null),
-      act: () => this.ui.subtitle('「權限不足」', '門禁面板'),
-    });
-    // ── G 開放辦公區‧東 ──
-    add({
-      id: 'clock_2', x: 11.5, z: -14.4, r: 1.5,
-      label: () => (isPro() ? null : '打卡'),
-      act: () => this.clockIn('l1_clock_2'),
-    });
-    add({
-      id: 'door_h', x: 14, z: -14.6, r: 1.6,
-      label: () => (isPro() ? null : '陳組長辦公室'),
-      act: () => {
-        if (!this.triggers.has('l1_g_clear')) return this.ui.subtitle('「晨會進行中，請勿打擾。」', '門牌');
-        this.input.clear();
-        this.cb.onEnd({
-          time: fmtTime(this.playTime),
-          kills: this.stats.kills,
-          executions: this.stats.executions,
-          deaths: this.stats.deaths,
-          notes: this.notesFound(),
-        });
-      },
-    });
-    add({
-      id: 'door_f', x: 27.4, z: -12, r: 1.5,
-      label: () => (!isPro() && this.level.lockedDoors.has('toF') ? '小會議室' : null),
-      act: () => this.ui.subtitle('「會議進行中」', '門牌'),
-    });
-    // ── F 小會議室 ──
-    add({
-      id: 'note_02', x: 32, z: -14.3, r: 1.6,
-      label: () => (this.flags.note_found_02 ? '白板' : '閱讀 白板上的文件'),
-      act: () => {
-        if (this.flags.note_found_02) return this.ui.subtitle('（第 1 版到第 46 版，全部被紅筆劃掉。）', '小穎');
-        this.collectNote('note_02', '交接文件　第 47 版', '行政 小美',
-          '主管意見（第 46 次）：格式再調整一下。<br>主管意見（第 45 次）：內容再豐富一點。<br>主管意見（第 44 次）：太長了，精簡。<br>……<br><br>最後一頁，用原子筆寫的：<br><b>我走不了。</b>');
-      },
-    });
-    add({
-      id: 'projection', x: 37.6, z: -13, r: 1.8,
-      label: () => '看 投影片',
-      act: () => this.ui.subtitle('留才策略 Q4：讓每一位同仁，都找不到離開的理由。', '投影片', 5),
-    });
-    add({
-      id: 'board', x: 20, z: 16.8, r: 1.6,
-      label: () => '查看 逃生平面圖',
-      act: () => {
-        this.closeNote = this.ui.showMap(this.onModalClosed);
-      },
-    });
+    sfx.pickup();
+    this.ui.hint(text, 1.5);
   }
 
-  // ───────────────────── 劇情事件 ─────────────────────
-  private pickupDrawer(): void {
+  // ───────────────────── 開始、讀檔 ─────────────────────
+  /** 把玩家狀態寫成存檔的 player 欄位 */
+  protected playerSnapshot(): SaveData['player'] {
     const p = this.player;
-    p.weapons = ['cutter'];
-    p.hasFlashlight = true;
-    this.triggers.add('p_pickup');
-    sfx.pickup();
-    this.ui.setViewmodel('cutter');
-    this.ui.hint('取得：美工刀、手電筒（地震包）', 3);
-    this.ui.objective('搭電梯下樓（1F）');
-    setTimeout(() => {
-      if (this.mode !== 'prologue') return;
-      this.setPlayerScreenPopup(true);
-      sfx.notify();
-      this.ui.subtitle('您好！您的離職申請狀態：審核中。祝您有美好的一天！', '小創', 5);
-      this.triggers.add('p_chuang_1');
-    }, 1500);
-  }
-
-  private async blackout(): Promise<void> {
-    if (this.cutscene) return;
-    this.cutscene = true;
-    this.player.frozen = true;
-    this.input.clear();
-    sfx.elevatorDing();
-    await this.ui.fade(true, 900);
-    this.ui.subtitle('本電梯由小創 AI 智慧調度，為您選擇最適合的樓層。', '電梯廣播', 4);
-    await wait(2600);
-    this.ui.hint('18:00', 2.2);
-    sfx.blackout();
-    this.setPlayerScreenPopup(false);
-    await wait(2400);
-    this.setMode('dark');
-    const cp = CHECKPOINTS.l1_start;
-    this.player.x = cp.x;
-    this.player.z = cp.z;
-    this.player.yaw = cp.yaw;
-    this.player.pitch = 0;
-    this.triggers.add('l1_return');
-    this.saveCheckpoint('l1_start', true);
-    profile.floorsVisited = Array.from(new Set([...profile.floorsVisited, 12]));
-    saveProfile();
-    await this.ui.fade(false, 1400);
-    this.player.frozen = false;
-    this.cutscene = false;
-    this.ui.subtitle('……門打開了。還是 12 樓。', '小穎', 4);
-    this.ui.hint('右鍵（手機：手電筒鈕）開關手電筒', 6);
-    this.updateObjective();
-    setTimeout(() => {
-      if (this.triggers.has('l1_hr_msg')) return;
-      this.triggers.add('l1_hr_msg');
-      this.ui.toast('人資部', '我們注意到您想離開。請留在原地，我們馬上過去。', 6);
-    }, 3500);
-  }
-
-  private updateObjective(): void {
-    if (this.mode === 'prologue') return;
-    const t = this.triggers;
-    if (!t.has('l1_clock_1')) this.ui.objective('穿過辦公區，找到茶水間的打卡鐘');
-    else if (!t.has('l1_stapler')) this.ui.objective('茶水間北側：影印室');
-    else if (!t.has('l1_g_enter')) this.ui.objective('從影印室西側的門離開');
-    else if (!t.has('l1_all_rise')) this.ui.objective('穿過開放辦公區‧東');
-    else if (!t.has('l1_g_clear')) {
-      const left = [...G_IDS, ...F_IDS].filter((id) => this.enemyById(id).alive).length;
-      this.ui.objective(`晨會：撐過去（還剩 ${left} 人）`);
-    } else if (!t.has('l1_clock_2')) this.ui.objective('到陳組長辦公室門口打卡');
-    else this.ui.objective('進入陳組長辦公室');
-  }
-
-  /** 目前任務的目標位置（箭頭與任務欄距離用）；null 表示不指引 */
-  private objectiveTarget(): { x: number; y: number; z: number } | null {
-    const t = this.triggers;
-    if (this.mode === 'prologue') {
-      if (!t.has('p_pickup')) return { x: 10.5, y: 1.5, z: 9.6 };
-      return { x: 11, y: 2.3, z: 22.4 };
+    const ammo: Record<string, number> = {};
+    const clip: Record<string, number> = {};
+    for (const w of WEAPON_ORDER) {
+      ammo[w] = p.ammo[w].reserve;
+      clip[w] = p.ammo[w].clip;
     }
-    if (!t.has('l1_clock_1')) return { x: 36.5, y: 2.1, z: 1.4 };
-    if (!t.has('l1_stapler')) return { x: 34.5, y: 1.6, z: -5.5 };
-    if (!t.has('l1_g_enter')) return { x: 28.5, y: 2.2, z: -4 };
-    if (!t.has('l1_all_rise')) return null; // 讓玩家自己走進去
-    if (!t.has('l1_g_clear')) return null; // 打架時不指引
-    if (!t.has('l1_clock_2')) return { x: 11.5, y: 2.1, z: -14.8 };
-    return { x: 14, y: 2.4, z: -15.2 };
+    return {
+      hp: p.hp,
+      armor: p.armor,
+      weapons: [...p.weapons],
+      signatures: this.signatures,
+      flashlightBattery: p.battery,
+      items: [],
+      ammo,
+      clip,
+      current: p.current,
+      overtimePay: p.overtimePay,
+      upgrades: [...p.upgrades],
+    };
   }
 
-  private updateArrow(): void {
+  protected applyPlayer(d: SaveData['player']): void {
+    const p = this.player;
+    p.hp = d.hp;
+    p.armor = d.armor;
+    p.battery = d.flashlightBattery;
+    p.weapons = [...d.weapons];
+    p.hasFlashlight = true;
+    for (const w of WEAPON_ORDER) {
+      p.ammo[w].reserve = d.ammo?.[w] ?? 0;
+      p.ammo[w].clip = d.clip?.[w] ?? 0;
+    }
+    p.current = (d.current as WeaponId) ?? 'cutter';
+    if (!p.weapons.includes(p.current)) p.current = (p.weapons[0] as WeaponId) ?? 'cutter';
+    p.overtimePay = d.overtimePay ?? 0;
+    p.upgrades.clear();
+    (d.upgrades ?? []).forEach((u) => p.upgrades.add(u));
+    this.signatures = d.signatures;
+  }
+
+  /** 從上一層帶著狀態下來（carry 是上一層結算時的存檔） */
+  startFloor(carry: SaveData): void {
+    this.applyPlayer(carry.player);
+    this.flags = { ...carry.flags };
+    this.stats = { ...carry.stats };
+    this.stars = { ...(carry.stars ?? {}) };
+    this.playTime = carry.playTimeSec;
+    this.floorBase = { ...this.stats, time: this.playTime };
+    this.setMode('dark');
+    const cp = this.checkpoints[this.startCheckpoint];
+    this.placePlayer(cp);
+    this.onFloorStart();
+    this.saveCheckpoint(this.startCheckpoint, true);
+    profile.floorsVisited = Array.from(new Set([...profile.floorsVisited, this.floor]));
+    saveProfile();
+    this.ui.setViewmodel(this.player.weapons.length ? this.player.current : null);
+    this.updateObjective();
+  }
+
+  loadFrom(d: SaveData): void {
+    this.setMode('dark');
+    d.world.triggersFired.forEach((t) => this.triggers.add(t));
+    this.flags = { ...d.flags };
+    this.stats = { ...d.stats };
+    this.stars = { ...(d.stars ?? {}) };
+    this.floorBase = d.floorBase ?? { ...this.stats, time: d.playTimeSec };
+    this.playTime = d.playTimeSec;
+    this.checkpoint = d.checkpoint;
+    for (const t of this.triggers) if (/clock/.test(t)) this.clockCounts[t] = 1;
+    this.applyPlayer(d.player);
+    this.placePlayer(this.checkpoints[d.checkpoint] ?? this.checkpoints[this.startCheckpoint]);
+    for (const id of d.world.enemiesKilled) {
+      const e = this.enemies.find((en) => en.def.id === id);
+      if (e) e.kill();
+    }
+    for (const id of d.world.pickupsTaken) {
+      const pk = this.pickups.find((x) => x.id === id);
+      if (pk) this.takePickup(pk, true);
+    }
+    this.onLoaded(d);
+    this.ui.setViewmodel(this.player.weapons.length ? this.player.current : null);
+    this.updateObjective();
+  }
+
+  protected placePlayer(cp: Checkpoint): void {
+    const p = this.player;
+    p.x = cp.x;
+    p.z = cp.z;
+    p.yaw = cp.yaw;
+    p.pitch = 0;
+  }
+
+  // ───────────────────── 照明 ─────────────────────
+  /** 每層樓可以覆寫（12F 有燈亮的序章） */
+  protected setMode(mode: 'prologue' | 'dark'): void {
+    this.mode = mode;
+    if (mode === 'dark') {
+      this.scene.background = new THREE.Color(this.fogColor);
+      this.scene.fog = new THREE.Fog(this.fogColor, 2, this.fogFar);
+      this.hemi.intensity = 0;
+      this.ambient.color.setHex(this.darkAmbient);
+      this.level.ceilingLightMat.emissiveIntensity = 0;
+      this.level.exitSignMat.emissiveIntensity = 1;
+      for (const e of this.enemies) e.glowEyes = true;
+      sfx.startHum();
+    }
+    this.applyBrightness();
+  }
+
+  protected applyBrightness(): void {
+    if (this.mode === 'prologue') {
+      this.ambient.color.setHex(0xffffff);
+      this.ambient.intensity = 0.55 + (settings.brightness / 100) * 0.3;
+    } else {
+      // 亮度設定：恐怖遊戲太暗時可調（UI 文件 §8.4）
+      this.ambient.intensity = 0.3 + (settings.brightness / 100) * 1.1;
+    }
+  }
+
+  // ───────────────────── 目標箭頭 ─────────────────────
+  protected updateArrow(): void {
     const tg = settings.guideArrow && !this.cutscene ? this.objectiveTarget() : null;
     const p = this.player;
     const d = tg ? Math.hypot(tg.x - p.x, tg.z - p.z) : null;
@@ -673,53 +473,25 @@ export class Game {
     const bob = Math.sin(this.playTime * 3.2) * 0.08;
     this.arrow.position.set(tg.x, tg.y + bob, tg.z);
     this.arrow.rotation.y += 0.04;
-    // 停電後顏色暗一點，不要太出戲
     (this.arrow.material as THREE.MeshBasicMaterial).opacity = this.mode === 'dark' ? 0.7 : 0.9;
   }
 
-  // ───────────────────── E 影印室 ─────────────────────
-  /** 撿起訂書機 → 影印機自己啟動 → 往 G 區的門解鎖（關卡文件 §4 E） */
-  private takeStapler(): void {
-    const p = this.player;
-    if (!p.weapons.includes('stapler')) p.weapons.push('stapler');
-    p.clip = p.clipSize;
-    p.reserve = Math.min(STAPLER.maxReserve, p.reserve + 24);
-    this.switchWeapon('stapler', true);
-    this.triggers.add('l1_stapler');
-    sfx.pickup();
-    this.ui.hint(isTouch ? '取得：訂書機　攻擊鈕射擊，對準敵人會自動開火' : '取得：訂書機　左鍵射擊　Q／1、2 切換武器', 5);
-    this.updateObjective();
-    setTimeout(() => {
-      if (this.triggers.has('l1_printer')) return;
-      this.triggers.add('l1_printer');
-      sfx.printer();
-      this.printerFlash = 2;
-      this.showPages();
-      this.ui.subtitle('……影印機自己啟動了。', '小穎', 3);
-    }, 900);
-    setTimeout(() => {
-      if (this.triggers.has('l1_door_g')) return;
-      this.triggers.add('l1_door_g');
-      this.level.setDoorLocked('toG', false);
-      sfx.doorUnlock();
-      this.ui.subtitle('（西側的門「喀」一聲開了。牆上的海報可以試射。）', '', 4);
-    }, 3200);
-  }
-
-  /** 驚嚇 #1：走向門口時，影印機後方的永久員工撲出來 */
-  private triggerAmbush(): void {
-    this.triggers.add('l1_copier_scare');
-    const e = this.enemyById('l1_ambusher');
-    if (!e.alive) return;
-    e.mesh.visible = true;
-    e.glowEyes = true;
-    e.ambush();
-    sfx.scare();
-    this.player.shake = 1;
-  }
-
   // ───────────────────── 武器 ─────────────────────
-  private switchWeapon(w: WeaponId, silent = false): void {
+  /** 拿到新武器 */
+  protected giveWeapon(w: WeaponId, reserve: number, hint?: string): void {
+    const p = this.player;
+    if (!p.weapons.includes(w)) {
+      p.weapons.push(w);
+      p.weapons.sort((a, b) => WEAPON_ORDER.indexOf(a as WeaponId) - WEAPON_ORDER.indexOf(b as WeaponId));
+    }
+    if (usesClip(w)) p.ammo[w].clip = p.clipSizeOf(w);
+    p.addAmmo(w, reserve);
+    this.switchWeapon(w, true);
+    sfx.pickup();
+    if (hint) this.ui.hint(hint, 5);
+  }
+
+  protected switchWeapon(w: WeaponId, silent = false): void {
     const p = this.player;
     if (!p.weapons.includes(w) || (p.current === w && !silent)) return;
     p.current = w;
@@ -729,10 +501,12 @@ export class Game {
     if (!silent) sfx.menuMove();
   }
 
-  private handleWeaponKeys(): void {
+  protected handleWeaponKeys(): void {
     const p = this.player;
-    if (this.input.consume('w1')) this.switchWeapon('cutter');
-    if (this.input.consume('w2')) this.switchWeapon('stapler');
+    const keys = ['w1', 'w2', 'w3', 'w4', 'w5'] as const;
+    keys.forEach((k, i) => {
+      if (this.input.consume(k)) this.switchWeapon(WEAPON_ORDER[i]);
+    });
     if (this.input.consume('switch') && p.weapons.length > 1) {
       const i = p.weapons.indexOf(p.current);
       this.switchWeapon(p.weapons[(i + 1) % p.weapons.length] as WeaponId);
@@ -740,15 +514,15 @@ export class Game {
     if (this.input.consume('reload')) this.startReload();
   }
 
-  private startReload(): void {
+  protected startReload(): void {
     const p = this.player;
-    if (p.current !== 'stapler' || p.reloadT > 0 || p.clip >= p.clipSize || p.reserve <= 0) return;
+    if (!usesClip(p.current) || p.reloadT > 0 || p.clip >= p.clipSize || p.reserve <= 0) return;
     p.reloadT = p.reloadTime;
     sfx.reload();
     this.ui.reloadAnim(p.reloadTime);
   }
 
-  private updateReload(dt: number): void {
+  protected updateReload(dt: number): void {
     const p = this.player;
     if (p.reloadT <= 0) return;
     p.reloadT -= dt;
@@ -760,23 +534,23 @@ export class Game {
     }
   }
 
-  /** 從鏡頭射出的子彈：回傳打到的敵人（與距離） */
-  private traceShot(assist: number): { enemy: Enemy | null; t: number; poster: Poster | null } {
+  /** 從鏡頭射出的子彈：回傳打到的敵人與距離 */
+  protected traceShot(assist: number, dir?: THREE.Vector3, range = 30): { enemy: Enemy | null; t: number; hitOther: boolean } {
     const o = this.camera.position;
-    const d = new THREE.Vector3();
-    this.camera.getWorldDirection(d);
-    const wallT = this.level.rayDistance(o.x, o.y, o.z, d.x, d.y, d.z, STAPLER.range);
+    const d = dir ?? new THREE.Vector3();
+    if (!dir) this.camera.getWorldDirection(d);
+    const wallT = this.level.rayDistance(o.x, o.y, o.z, d.x, d.y, d.z, range);
     let best: Enemy | null = null;
     let bestT = wallT;
     for (const e of this.enemies) {
-      if (!e.alive || !e.mesh.visible) continue;
-      // 敵人當成直立圓柱：半徑 0.35，高度依姿勢
-      const top = e.state === 'seated' ? 1.25 : 1.65;
+      if (!e.alive || !e.mesh.visible || !e.hittable) continue;
+      // 敵人當成直立圓柱
+      const top = e.state === 'seated' ? 1.25 : e.height;
       const ox = o.x - e.x;
       const oz = o.z - e.z;
       const a = d.x * d.x + d.z * d.z;
       const b = 2 * (ox * d.x + oz * d.z);
-      const c = ox * ox + oz * oz - 0.35 * 0.35;
+      const c = ox * ox + oz * oz - e.radius * e.radius;
       const disc = b * b - 4 * a * c;
       if (disc < 0 || a < 1e-6) continue;
       const t = (-b - Math.sqrt(disc)) / (2 * a);
@@ -791,10 +565,10 @@ export class Game {
       const cos = Math.cos(assist);
       let bestDot = cos;
       for (const e of this.enemies) {
-        if (!e.alive || !e.mesh.visible || e.state === 'seated') continue;
+        if (!e.alive || !e.mesh.visible || !e.hittable || e.state === 'seated') continue;
         const v = new THREE.Vector3(e.x - o.x, 1.1 - o.y, e.z - o.z);
         const dist = v.length();
-        if (dist > 15) continue;
+        if (dist > Math.min(15, range)) continue;
         const dot = v.normalize().dot(d);
         if (dot < bestDot || !this.level.lineOfSight(o.x, o.z, e.x, e.z)) continue;
         bestDot = dot;
@@ -802,21 +576,15 @@ export class Game {
         bestT = dist;
       }
     }
-    // 海報（北牆）
-    let poster: Poster | null = null;
-    if (!best && d.z < -1e-3) {
-      const t = (POSTER_Z - o.z) / d.z;
-      if (t > 0 && t <= wallT + 0.1) {
-        const hx = o.x + d.x * t;
-        const hy = o.y + d.y * t;
-        poster = this.posters.find((ps) => !ps.down && Math.abs(hx - ps.x) < 0.3 && Math.abs(hy - POSTER_Y) < 0.4) ?? null;
-      }
-    }
-    return { enemy: best, t: best ? bestT : wallT, poster };
+    let hitOther = false;
+    if (!best) hitOther = this.onShotMiss(o, d, wallT);
+    return { enemy: best, t: best ? bestT : wallT, hitOther };
   }
 
-  private fireStapler(): void {
+  /** 槍類開火（訂書機、碎紙機、釘槍） */
+  protected fireGun(): void {
     const p = this.player;
+    const spec = WEAPONS[p.current];
     if (p.reloadT > 0 || p.attackCd > 0) return;
     if (p.clip <= 0) {
       if (p.reserve > 0) this.startReload();
@@ -825,29 +593,36 @@ export class Game {
         p.attackCd = 0.3;
         if (!this.emptyHintShown) {
           this.emptyHintShown = true;
-          this.ui.hint('沒有訂書針了：撿彈藥盒，或改用美工刀（1／Q）', 4);
+          this.ui.hint(`沒有${spec.ammoName}了：撿彈藥，或換別的武器（1／Q）`, 4);
         }
       }
       return;
     }
     p.clip--;
-    p.attackCd = STAPLER.cooldown;
-    p.recoil = Math.min(0.08, p.recoil + 0.025);
-    sfx.staple();
+    p.attackCd = spec.cooldown;
+    p.recoil = Math.min(0.1, p.recoil + spec.recoil);
+    if (spec.id === 'shredder') sfx.shredder();
+    else if (spec.id === 'nailgun') sfx.nail();
+    else sfx.staple();
     this.ui.fire();
-    const hit = this.traceShot(isTouch ? 0.12 : 0);
     const o = this.camera.position;
-    const d = new THREE.Vector3();
-    this.camera.getWorldDirection(d);
-    if (hit.enemy) {
-      setTimeout(() => sfx.hit(), 40);
-      if (hit.enemy.damage(STAPLER.damage, p)) this.onKill(hit.enemy);
-    } else if (hit.poster) {
-      hit.poster.down = true;
-      sfx.paper();
-    } else {
-      this.spawnImpact(o.x + d.x * (hit.t - 0.02), o.y + d.y * (hit.t - 0.02), o.z + d.z * (hit.t - 0.02));
+    const base = new THREE.Vector3();
+    this.camera.getWorldDirection(base);
+    const hits = new Map<Enemy, number>();
+    for (let i = 0; i < spec.pellets; i++) {
+      const d = base.clone();
+      if (spec.spread > 0) {
+        d.x += (Math.random() - 0.5) * 2 * spec.spread;
+        d.y += (Math.random() - 0.5) * 2 * spec.spread * 0.6;
+        d.z += (Math.random() - 0.5) * 2 * spec.spread;
+        d.normalize();
+      }
+      const hit = this.traceShot(isTouch && i === 0 ? 0.12 : 0, d, spec.range);
+      if (hit.enemy) hits.set(hit.enemy, (hits.get(hit.enemy) ?? 0) + spec.damage);
+      else if (!hit.hitOther) this.spawnImpact(o.x + d.x * (hit.t - 0.02), o.y + d.y * (hit.t - 0.02), o.z + d.z * (hit.t - 0.02));
     }
+    if (hits.size) setTimeout(() => sfx.hit(), 40);
+    for (const [e, dmg] of hits) this.damageEnemy(e, dmg);
     if (p.clip === 0 && p.reserve > 0) {
       if (!this.reloadHintShown) {
         this.reloadHintShown = true;
@@ -857,7 +632,133 @@ export class Game {
     }
   }
 
-  private spawnImpact(x: number, y: number, z: number): void {
+  protected damageEnemy(e: Enemy, dmg: number): void {
+    if (e.damage(dmg, this.player)) this.onKill(e);
+  }
+
+  /** 丟碳粉匣：拋物線，落地爆炸＋黑煙 */
+  protected throwToner(): void {
+    const p = this.player;
+    if (p.attackCd > 0) return;
+    if (p.reserve <= 0) {
+      sfx.empty();
+      p.attackCd = 0.3;
+      return;
+    }
+    p.reserve--;
+    p.attackCd = WEAPONS.toner.cooldown;
+    this.ui.swing();
+    sfx.swing();
+    const d = new THREE.Vector3();
+    this.camera.getWorldDirection(d);
+    const o = this.camera.position;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.12), new THREE.MeshLambertMaterial({ map: tex.tonerPickup }));
+    mesh.position.copy(o);
+    this.scene.add(mesh);
+    const sp = 11;
+    this.projectiles.push({ mesh, x: o.x, y: o.y - 0.1, z: o.z, vx: d.x * sp, vy: d.y * sp + 3, vz: d.z * sp, dmg: WEAPONS.toner.damage, life: 2.5, cause: '', toner: true });
+    if (p.reserve <= 0 && p.weapons.length > 1) setTimeout(() => this.switchWeapon('cutter', true), 400);
+  }
+
+  protected explodeToner(x: number, z: number): void {
+    sfx.explode();
+    this.player.shake = Math.max(this.player.shake, 0.5);
+    for (const e of this.enemies) {
+      if (!e.alive || !e.mesh.visible || !e.hittable) continue;
+      const dd = Math.hypot(e.x - x, e.z - z);
+      if (dd > 3) continue;
+      this.damageEnemy(e, Math.round(WEAPONS.toner.damage * (1 - dd / 4)));
+    }
+    this.spawnSmoke(x, z);
+  }
+
+  protected spawnSmoke(x: number, z: number): void {
+    const meshes: THREE.Mesh[] = [];
+    for (let i = 0; i < 9; i++) {
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.2, 2.2),
+        new THREE.MeshBasicMaterial({ map: tex.smoke, transparent: true, opacity: 0.85, depthWrite: false, color: 0x151515 }),
+      );
+      const a = (i / 9) * Math.PI * 2;
+      const r = i === 0 ? 0 : 1 + Math.random() * 0.8;
+      m.position.set(x + Math.cos(a) * r, 0.6 + Math.random() * 1.2, z + Math.sin(a) * r);
+      this.scene.add(m);
+      meshes.push(m);
+    }
+    this.smokes.push({ x, z, r: 2.6, t: SMOKE_TIME, meshes });
+  }
+
+  inSmoke(x: number, z: number): boolean {
+    return this.smokes.some((s) => Math.hypot(s.x - x, s.z - z) < s.r);
+  }
+
+  /** 敵人丟東西（業務的名片、林經理的光束） */
+  shootAt(fromX: number, fromY: number, fromZ: number, dmg: number, speed: number, cause: string, texture: THREE.Texture = tex.card): void {
+    const p = this.player;
+    const dx = p.x - fromX;
+    const dz = p.z - fromZ;
+    const dy = PLAYER.eye - 0.3 - fromY;
+    const len = Math.hypot(dx, dy, dz) || 1;
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.28, 0.2),
+      new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, transparent: true, alphaTest: 0.3 }),
+    );
+    mesh.position.set(fromX, fromY, fromZ);
+    this.scene.add(mesh);
+    this.projectiles.push({ mesh, x: fromX, y: fromY, z: fromZ, vx: (dx / len) * speed, vy: (dy / len) * speed, vz: (dz / len) * speed, dmg, life: 4, cause });
+  }
+
+  protected updateProjectiles(dt: number): void {
+    const p = this.player;
+    for (const pr of this.projectiles) {
+      if (pr.toner) pr.vy -= 14 * dt;
+      const nx = pr.x + pr.vx * dt;
+      const ny = pr.y + pr.vy * dt;
+      const nz = pr.z + pr.vz * dt;
+      const cx = Math.floor(nx);
+      const cz = Math.floor(nz);
+      const blocked = !this.level.inside(cx, cz) || (this.level.isBlockedCell(cx, cz) && (this.level.cells[this.level.idx(cx, cz)] === 1 || ny < 0.8 || this.level.isDoorCell(cx, cz)));
+      pr.life -= dt;
+      if (pr.toner) {
+        const hitEnemy = this.enemies.some((e) => e.alive && e.mesh.visible && e.hittable && Math.hypot(e.x - nx, e.z - nz) < 0.6 && ny < e.height);
+        if (ny <= 0.1 || blocked || hitEnemy || pr.life <= 0) {
+          pr.life = -1;
+          this.explodeToner(blocked ? pr.x : nx, blocked ? pr.z : nz);
+          continue;
+        }
+      } else {
+        if (blocked || ny <= 0) {
+          pr.life = -1;
+          continue;
+        }
+        if (Math.hypot(p.x - nx, p.z - nz) < 0.45 && Math.abs(ny - (PLAYER.eye - 0.4)) < 0.9) {
+          pr.life = -1;
+          this.hurtPlayer(pr.dmg, pr.cause);
+          continue;
+        }
+      }
+      pr.x = nx;
+      pr.y = ny;
+      pr.z = nz;
+      pr.mesh.position.set(nx, ny, nz);
+      pr.mesh.rotation.y += dt * 14;
+    }
+    for (const pr of this.projectiles) if (pr.life <= 0) this.scene.remove(pr.mesh);
+    this.projectiles = this.projectiles.filter((pr) => pr.life > 0);
+    // 黑煙慢慢散掉
+    for (const s of this.smokes) {
+      s.t -= dt;
+      const k = Math.min(1, s.t / 1.5);
+      for (const m of s.meshes) {
+        (m.material as THREE.MeshBasicMaterial).opacity = 0.85 * k;
+        m.lookAt(this.camera.position);
+      }
+      if (s.t <= 0) s.meshes.forEach((m) => this.scene.remove(m));
+    }
+    this.smokes = this.smokes.filter((s) => s.t > 0);
+  }
+
+  protected spawnImpact(x: number, y: number, z: number): void {
     const m = new THREE.Mesh(this.impactGeo, this.impactMat);
     m.position.set(x, y, z);
     m.lookAt(this.camera.position);
@@ -865,53 +766,38 @@ export class Game {
     this.impacts.push({ mesh: m, t: 0.12 });
   }
 
-  private updateEffects(dt: number): void {
+  protected updateEffects(dt: number): void {
     for (const im of this.impacts) {
       im.t -= dt;
       if (im.t <= 0) this.scene.remove(im.mesh);
     }
     this.impacts = this.impacts.filter((im) => im.t > 0);
-    for (const ps of this.posters) {
-      if (!ps.down || ps.fall >= 1) continue;
-      // 海報被打下來：往前倒並掉到地上
-      ps.fall = Math.min(1, ps.fall + dt * 2.5);
-      ps.mesh.rotation.x = -ps.fall * (Math.PI / 2);
-      ps.mesh.position.set(ps.x, POSTER_Y - ps.fall * (POSTER_Y - 0.02), POSTER_Z + ps.fall * 0.4);
-    }
-    // G 清場：天花板燈閃一下又熄
-    if (this.gFlash > 0) {
-      this.gFlash -= dt;
-      const on = this.gFlash > 0 && (settings.reduceFlicker ? true : Math.floor(this.gFlash * 10) % 3 === 0);
-      this.level.ceilingLightMat.emissiveIntensity = on ? 0.8 : 0;
-      this.ambient.intensity += on ? 0.6 : 0;
-    }
-    // 影印機啟動：面板燈閃爍
-    if (this.printerFlash > 0) {
-      this.printerFlash -= dt;
-      const on = settings.reduceFlicker || Math.floor(this.printerFlash * 12) % 2 === 0;
-      this.copierLight.intensity = on ? 2.2 : 0.2;
-      if (this.printerFlash <= 0) this.copierLight.intensity = 0.9;
-    }
+    this.updateFloorEffects(dt);
   }
 
   /** 擊倒：統計＋加班費 */
-  private onKill(_e: Enemy): void {
-    this.stats.kills++;
-    this.addPay(PAY.kill);
+  protected onKill(e: Enemy): void {
+    if (!e.isBoss) {
+      this.stats.kills++;
+      this.addPay(PAY.kill);
+    }
+    this.onEnemyDown(e);
     this.updateObjective();
   }
 
-  private addPay(n: number): void {
-    this.player.overtimePay += n;
-    this.ui.payPopup(n);
+  protected addPay(n: number): void {
+    const bonus = this.player.upgrades.has('bonus') && n === PAY.execution ? 1.5 : 1;
+    const v = Math.round(n * bonus);
+    this.player.overtimePay += v;
+    this.ui.payPopup(v);
   }
 
   // ───────────────────── 販賣機 ─────────────────────
-  private openShop(sel = 0): void {
+  protected openShop(sel = 0): void {
     if (sel === 0) sfx.menuMove();
     this.input.clear();
     const p = this.player;
-    const items = SHOP_12F.map((u) => ({
+    const items = this.shopItems.map((u) => ({
       id: u.id,
       name: u.name,
       desc: u.desc,
@@ -925,13 +811,13 @@ export class Game {
     this.closeNote = this.ui.showShop(items, p.overtimePay, sel, (id, idx) => this.buy(id, idx), this.onModalClosed);
   }
 
-  private buy(id: string, idx: number): void {
+  protected buy(id: string, idx: number): void {
     const p = this.player;
-    const u = SHOP_12F.find((x) => x.id === id);
+    const u = this.shopItems.find((x) => x.id === id);
     if (!u) return;
     if (u.soldOut) {
       sfx.empty();
-      this.ui.subtitle('「員工旅遊：本年度取消。感謝您的體諒。」', '販賣機');
+      this.ui.subtitle(u.soldOutText ?? '「本年度取消。感謝您的體諒。」', '販賣機');
     } else if (p.upgrades.has(id)) {
       sfx.empty();
     } else if (p.overtimePay < u.price) {
@@ -943,12 +829,17 @@ export class Game {
       sfx.beep();
       this.ui.subtitle(`已購買：${u.name}（${u.desc}）`, '販賣機', 3);
       this.flags[`upg_${id}`] = true;
-    }
-    // 重新整理畫面，游標留在原處（升級彈匣時順便補滿）
-    if (id === 'raise' && p.upgrades.has('raise') && p.weapons.includes('stapler')) {
-      const n = Math.min(p.clipSize - p.clip, p.reserve);
-      p.clip += n;
-      p.reserve -= n;
+      // 彈匣變大時順便補滿；血量上限提高時補血
+      if (id === 'raise' || id === 'warranty') {
+        const w: WeaponId = id === 'raise' ? 'stapler' : 'shredder';
+        if (p.weapons.includes(w)) {
+          const a = p.ammo[w];
+          const n = Math.min(p.clipSizeOf(w) - a.clip, a.reserve);
+          a.clip += n;
+          a.reserve -= n;
+        }
+      }
+      if (id === 'health') p.hp = Math.min(p.maxHp, p.hp + 20);
     }
     this.openShop(idx);
   }
@@ -962,86 +853,125 @@ export class Game {
     }
   }
 
-  private openNote(title: string, author: string, body: string): void {
+  protected openNote(title: string, author: string, body: string): void {
     sfx.paper();
     this.input.clear();
     this.closeNote = this.ui.showNote(title, author, body, this.onModalClosed);
   }
 
-  private collectNote(id: string, title: string, author: string, body: string): void {
+  /** 筆記：id 例如 'note_04' */
+  protected collectNote(id: string, title: string, author: string, body: string): void {
     this.flags[`note_found_${id.slice(-2)}`] = true;
     if (!profile.notesCollected.includes(id)) {
       profile.notesCollected.push(id);
       saveProfile();
     }
     this.openNote(title, author, body);
-    const n = this.notesFound();
+    const n = this.notesTotal();
     setTimeout(() => this.ui.hint(`前離職者筆記 ${n}／15`, 2.5), 300);
   }
 
-  private notesFound(): number {
-    return NOTE_KEYS.filter((k) => this.flags[k]).length;
+  /** 本輪拿到的筆記總數 */
+  notesTotal(): number {
+    return ALL_NOTES.filter((k) => this.flags[k]).length;
   }
 
-  private clockIn(id: 'l1_clock_1' | 'l1_clock_2'): void {
-    const busy = this.enemies.some((e) => e.alive && (e.state === 'chase' || e.state === 'windup' || e.state === 'rising') && e.distTo(this.player) < 12);
+  /** 本層拿到的筆記 */
+  protected notesHere(): number {
+    return this.noteIds.filter((n) => this.flags[`note_found_${n}`]).length;
+  }
+
+  protected clockIn(id: string): void {
+    const busy = this.enemies.some((e) => e.alive && e.hostile && e.mesh.visible && (e.state === 'chase' || e.state === 'windup' || e.state === 'rising') && e.distTo(this.player) < 12);
     if (busy) {
       this.ui.subtitle('系統忙碌中。', '打卡鐘');
       return;
     }
-    // 關卡文件 §4：⏰1 是 10 小時 2 分、⏰2 是 10 小時 37 分；重複打卡每次多 1 分
     const n = (this.clockCounts[id] = (this.clockCounts[id] ?? 0) + 1);
-    const minutes = (id === 'l1_clock_2' ? 37 : 2) + (n - 1);
+    const minutes = this.clockMinutes(id) + (n - 1);
     sfx.beep();
     this.player.battery = 1;
-    const first = !this.triggers.has('l1_clock_1');
+    if (this.player.upgrades.has('vest')) this.player.armor = Math.max(this.player.armor, 25);
+    const first = !this.flags.clock_hint;
+    this.flags.clock_hint = true;
     this.triggers.add(id);
     const ok = this.saveCheckpoint(id);
     this.ui.stampFx(ok ? '✓ 已打卡' : '！檔案寫入失敗');
-    this.ui.subtitle(`打卡成功。您今天已工作 10 小時 ${minutes} 分。`, '打卡鐘', 4);
+    const h = 10 + Math.floor(minutes / 60);
+    this.ui.subtitle(`打卡成功。您今天已工作 ${h} 小時 ${minutes % 60} 分。`, '打卡鐘', 4);
     if (first) setTimeout(() => this.ui.hint('打卡＝存檔。手電筒也充滿了。', 4), 800);
     this.updateObjective();
   }
 
-  saveCheckpoint(checkpoint: string, silent = false): boolean {
-    this.checkpoint = checkpoint;
-    const p = this.player;
-    const data: SaveData = {
+  protected buildSave(checkpoint: string): SaveData {
+    return {
       version: SAVE_VERSION,
       slot: 1,
       savedAt: new Date().toISOString(),
       playTimeSec: Math.floor(this.playTime),
       difficulty: 'normal',
-      level: 1,
+      level: this.floor,
       checkpoint,
-      player: {
-        hp: p.hp,
-        armor: p.armor,
-        weapons: [...p.weapons],
-        signatures: this.signatures,
-        flashlightBattery: p.battery,
-        items: [],
-        ammo: { stapler: p.reserve },
-        clip: { stapler: p.clip },
-        current: p.current,
-        overtimePay: p.overtimePay,
-        upgrades: [...p.upgrades],
-      },
+      player: this.playerSnapshot(),
       world: {
-        enemiesKilled: this.enemies.filter((e) => !e.def.id.startsWith('p_') && (!e.alive || this.triggers.has('l1_seat_shift') && e.def.id === 'l1_neighbor')).map((e) => e.def.id),
+        enemiesKilled: this.enemies.filter((e) => !e.def.id.startsWith('p_') && (!e.alive || this.countsAsKilled(e))).map((e) => e.def.id),
         pickupsTaken: this.pickups.filter((x) => x.taken && x.saved).map((x) => x.id),
         triggersFired: [...this.triggers],
       },
       flags: { ...this.flags },
       stats: { ...this.stats },
+      floorBase: { ...this.floorBase },
+      stars: { ...this.stars },
     };
-    const ok = writeSave(data);
+  }
+
+  /** 記錄第幾次挑戰（直接寫進目前存檔，被慰留後也記得）；回傳這是第幾次 */
+  protected bumpAttempt(key: string): number {
+    let n = 1;
+    while (this.flags[`${key}_${n}`]) n++;
+    this.flags[`${key}_${n}`] = true;
+    const r = readSave();
+    if (r.ok) {
+      r.data.flags[`${key}_${n}`] = true;
+      writeSave(r.data);
+    }
+    return n;
+  }
+
+  saveCheckpoint(checkpoint: string, silent = false): boolean {
+    this.checkpoint = checkpoint;
+    const ok = writeSave(this.buildSave(checkpoint));
     if (!ok && !silent) this.ui.toast('系統', '檔案寫入失敗，進度可能無法保存。');
     return ok;
   }
 
+  /** 走進樓梯間：結算這層（星等：通過、3 張筆記、沒被慰留） */
+  protected clearFloor(): void {
+    if (this.cutscene) return;
+    this.cutscene = true;
+    this.input.clear();
+    const deaths = this.stats.deaths - this.floorBase.deaths;
+    const notes = this.notesHere();
+    const stars: [boolean, boolean, boolean] = [true, notes >= this.noteIds.length, deaths === 0];
+    this.stars[String(this.floor)] = Math.max(this.stars[String(this.floor)] ?? 0, stars.filter(Boolean).length);
+    const info: FloorClearInfo = {
+      floor: this.floor,
+      name: this.floorName,
+      signature: this.signatureName,
+      time: fmtTime(this.playTime - this.floorBase.time),
+      kills: this.stats.kills - this.floorBase.kills,
+      executions: this.stats.executions - this.floorBase.executions,
+      deaths,
+      notes,
+      stars,
+    };
+    const carry = this.buildSave('next');
+    if (this.cb.onFloorClear) this.cb.onFloorClear(info, carry);
+    else this.cb.onEnd({ time: fmtTime(this.playTime), kills: this.stats.kills, executions: this.stats.executions, deaths: this.stats.deaths, notes: this.notesTotal() });
+  }
+
   // ───────────────────── 主迴圈 ─────────────────────
-  update(dt: number): void {
+  update(rawDt: number): void {
     if (this.closeNote) {
       // 筆記開著時遊戲暫停；左鍵／互動鍵也能關閉（販賣機的 E 是「購買」，由介面處理）
       const shop = this.ui.shopOpen;
@@ -1052,13 +982,19 @@ export class Game {
       return;
     }
     if (this.dead) return;
-    this.playTime += dt;
-    this.lifeTime += dt;
+    // 慢動作：世界變慢，玩家照常
+    let dt = rawDt;
+    if (this.slowmo > 0) {
+      this.slowmo -= rawDt;
+      dt = rawDt * 0.25;
+    }
+    this.playTime += rawDt;
+    this.lifeTime += rawDt;
     const p = this.player;
     this.applyBrightness();
 
-    if (this.exec) this.updateExecution(dt);
-    p.update(dt, this.input, this.level);
+    if (this.exec) this.updateExecution(rawDt);
+    p.update(rawDt, this.input, this.level);
 
     // 敵人尋路用的距離場
     this.fieldTimer -= dt;
@@ -1072,28 +1008,37 @@ export class Game {
       playerField: this.field,
       hostile: this.mode === 'dark',
       flashlightHits: (x, z) => p.lightHits(x, z, this.level),
-      damagePlayer: (n) => this.hurtPlayer(n),
+      damagePlayer: (n, from) => this.hurtPlayer(n, from.deathCause),
+      flashlightOn: p.flashlightOn,
+      shoot: (x, y, z, dmg, speed, cause) => this.shootAt(x, y, z, dmg, speed, cause),
+      playerHidden: () => this.hiddenFromHR(),
+      ...this.hostExtras(),
     };
     for (const e of this.enemies) e.update(dt, host);
     this.separateEnemies();
 
-    this.updateReload(dt);
+    this.updateReload(rawDt);
     if (!p.frozen && !this.cutscene) {
       this.handleWeaponKeys();
       this.handleAttack();
       this.handleExecute();
       this.handleInteract();
     } else {
-      for (const a of ['attack', 'interact', 'execute', 'reload', 'switch', 'w1', 'w2'] as const) this.input.consume(a);
+      for (const a of ['attack', 'interact', 'execute', 'reload', 'switch', 'w1', 'w2', 'w3', 'w4', 'w5'] as const) this.input.consume(a);
     }
     this.updateEffects(dt);
+    this.updateProjectiles(dt);
     this.updateSummons(dt);
-    this.updatePickups(dt);
-    this.updateTriggers(dt);
+    this.updatePickups();
+    if (this.mode === 'dark') this.updateFloor(dt);
+    else this.updatePrologue(dt);
     this.updateArrow();
     this.updateAmbience(dt);
     this.sync();
   }
+
+  /** 序章（只有 12F 有） */
+  protected updatePrologue(_dt: number): void {}
 
   /** 暫停或開著畫面時也要讓畫面正常顯示 */
   sync(): void {
@@ -1111,6 +1056,7 @@ export class Game {
     this.ui.updateHud(
       {
         hp: p.hp,
+        maxHp: p.maxHp,
         armor: p.armor,
         battery: p.battery,
         flashlightOn: p.flashlightOn,
@@ -1129,8 +1075,8 @@ export class Game {
     );
   }
 
-  private separateEnemies(): void {
-    const act = this.enemies.filter((e) => e.alive && e.state !== 'seated');
+  protected separateEnemies(): void {
+    const act = this.enemies.filter((e) => e.alive && e.state !== 'seated' && e.mesh.visible && !e.isBoss);
     for (let i = 0; i < act.length; i++)
       for (let j = i + 1; j < act.length; j++) {
         const a = act[i];
@@ -1149,20 +1095,26 @@ export class Game {
       }
   }
 
-  private handleAttack(): void {
+  protected handleAttack(): void {
     const p = this.player;
-    if (p.current === 'stapler' && p.weapons.includes('stapler')) {
-      // 半自動：每次按下射一發。手機：準星對到敵人時自動開火
-      let want = this.input.consume('attack');
+    const spec = WEAPONS[p.current];
+    if (!p.weapons.includes(p.current)) return;
+    if (spec.kind === 'hitscan') {
+      let want = this.input.consume('attack') || (spec.auto && this.input.attackHeld);
+      // 手機：準星對到敵人時自動開火
       if (!want && isTouch && this.mode === 'dark') {
-        const t = this.traceShot(0.12);
-        want = !!t.enemy && !(t.enemy.state === 'seated' && t.enemy.def.aggro === 0);
+        const t = this.traceShot(0.12, undefined, spec.range);
+        want = !!t.enemy && t.enemy.hostile && !(t.enemy.state === 'seated' && t.enemy.def.aggro === 0);
       }
-      if (want && this.mode === 'dark') this.fireStapler();
+      if (want && this.mode === 'dark') this.fireGun();
+      return;
+    }
+    if (spec.kind === 'throw') {
+      if (this.input.consume('attack') && this.mode === 'dark') this.throwToner();
       return;
     }
     const want = this.input.consume('attack') || this.input.attackHeld;
-    if (!want || p.attackCd > 0 || !p.weapons.includes('cutter')) return;
+    if (!want || p.attackCd > 0) return;
     p.attackCd = PLAYER.meleeCooldown;
     this.ui.swing();
     sfx.swing();
@@ -1170,12 +1122,13 @@ export class Game {
     let best: Enemy | null = null;
     let bestD = Infinity;
     for (const e of this.enemies) {
-      if (!e.alive || !e.mesh.visible) continue;
+      if (!e.alive || !e.mesh.visible || !e.hittable) continue;
       const dx = e.x - p.x;
       const dz = e.z - p.z;
-      const d = Math.hypot(dx, dz);
-      if (d > PLAYER.meleeRange || d < 0.01) continue;
-      if ((dx * f.x + dz * f.z) / d < 0.55) continue;
+      const d = Math.hypot(dx, dz) - (e.radius - 0.35);
+      if (d > PLAYER.meleeRange || d < -1) continue;
+      const dd = Math.max(0.01, Math.hypot(dx, dz));
+      if ((dx * f.x + dz * f.z) / dd < 0.55) continue;
       if (!this.level.lineOfSight(p.x, p.z, e.x, e.z)) continue;
       if (d < bestD) {
         bestD = d;
@@ -1190,14 +1143,14 @@ export class Game {
     }
     setTimeout(() => sfx.hit(), 60);
     p.shake = Math.max(p.shake, 0.25);
-    if (best.damage(PLAYER.meleeDamage, p)) this.onKill(best);
+    this.damageEnemy(best, PLAYER.meleeDamage);
   }
 
-  private findExecutable(): Enemy | null {
+  protected findExecutable(): Enemy | null {
     const p = this.player;
     const f = p.forward();
     for (const e of this.enemies) {
-      if (!e.stunned) continue;
+      if (!e.stunned || e.isBoss) continue;
       const dx = e.x - p.x;
       const dz = e.z - p.z;
       const d = Math.hypot(dx, dz);
@@ -1209,7 +1162,7 @@ export class Game {
     return null;
   }
 
-  private handleExecute(): void {
+  protected handleExecute(): void {
     if (!this.input.consume('execute') || this.exec) return;
     const e = this.findExecutable();
     if (!e) return;
@@ -1220,7 +1173,7 @@ export class Game {
   }
 
   /** 處決演出約 1 秒，期間無敵（GDD §6.2） */
-  private updateExecution(dt: number): void {
+  protected updateExecution(dt: number): void {
     const ex = this.exec!;
     const p = this.player;
     const e = ex.enemy;
@@ -1251,6 +1204,7 @@ export class Game {
       this.stats.executions++;
       this.addPay(PAY.execution);
       this.dropFromExecution(e);
+      this.onEnemyDown(e);
       this.updateObjective();
     }
     if (ex.t >= 1.0) {
@@ -1259,24 +1213,23 @@ export class Game {
     }
   }
 
-  private dropFromExecution(e: Enemy): void {
+  protected dropFromExecution(e: Enemy): void {
     const p = this.player;
-    let kind: PickupKind;
-    if (e.def.id === 'l1_neighbor' && !this.flags.neighbor_drop) {
-      this.flags.neighbor_drop = true;
-      kind = 'health'; // 教學：第一次處決必掉血量
-    } else {
+    let kind = this.forcedDrop(e);
+    if (!kind) {
       // GDD §6.2：彈藥 50%／血量 30%／電池 20%；血量低於 30 時血量 60%
       const r = Math.random();
       const healthChance = p.hp < 30 ? 0.6 : 0.3;
+      const guns = p.weapons.filter((w) => AMMO_KIND[w as WeaponId]) as WeaponId[];
+      const ammoW = AMMO_KIND[p.current] ? p.current : guns[Math.floor(Math.random() * guns.length)];
       if (r < healthChance) kind = 'health';
-      else if (!p.weapons.includes('stapler')) kind = 'battery';
-      else kind = r < healthChance + (1 - healthChance) * (5 / 7) ? 'ammo' : 'battery';
+      else if (!ammoW) kind = 'battery';
+      else kind = r < healthChance + (1 - healthChance) * (5 / 7) ? AMMO_KIND[ammoW]! : 'battery';
     }
     this.addPickup(`drop_${this.dropSeq++}`, kind, e.x, e.z, false);
   }
 
-  private handleInteract(): void {
+  protected handleInteract(): void {
     const p = this.player;
     const f = p.forward();
     let best: Interactable | null = null;
@@ -1300,60 +1253,49 @@ export class Game {
     else this.input.consume('interact');
   }
 
-  private updatePickups(dt: number): void {
+  protected updatePickups(): void {
     const p = this.player;
     for (const pk of this.pickups) {
       if (pk.taken) continue;
       pk.mesh.position.y = 0.3 + Math.sin(this.playTime * 3 + pk.x) * 0.05;
       if (Math.hypot(pk.x - p.x, pk.z - p.z) < 0.8) {
-        if ((pk.kind === 'health' || pk.kind === 'medkit') && p.hp >= PLAYER.maxHp) continue;
-        if (pk.kind === 'ammo' && (!p.weapons.includes('stapler') || p.reserve >= STAPLER.maxReserve)) continue;
+        if ((pk.kind === 'health' || pk.kind === 'medkit') && p.hp >= p.maxHp) continue;
         if (pk.kind === 'armor' && p.armor >= PLAYER.maxArmor) continue;
+        const w = AMMO_OF[pk.kind];
+        if (w && (!p.weapons.includes(w) && w !== 'toner')) continue;
+        if (w && p.ammo[w].reserve >= WEAPONS[w].maxReserve) continue;
+        if (w === 'toner' && !p.weapons.includes('toner')) p.weapons.push('toner');
         this.takePickup(pk);
       }
     }
-    void dt;
   }
 
-  private hurtPlayer(n: number): void {
+  hurtPlayer(n: number, cause = '被永久員工「協助加班」'): void {
     if (this.dead || this.exec) return;
     const dmg = this.player.takeDamage(n);
     if (dmg <= 0) return;
     sfx.hurt();
     this.ui.damageFlash();
-    this.deathCause = '被永久員工「協助加班」';
+    this.deathCause = cause;
     if (this.player.hp <= 0) this.die();
   }
 
-  private die(): void {
+  /** 人資長抓到：直接被慰留 */
+  caught(cause = '被人資長「慰留」'): void {
+    if (this.dead) return;
+    this.deathCause = cause;
+    this.player.hp = 0;
+    sfx.scare();
+    this.die();
+  }
+
+  protected die(): void {
     this.dead = true;
     this.player.flashlightOn = false;
     this.cb.onDeath({ cause: this.deathCause || '過勞', time: fmtTime(this.lifeTime) });
   }
 
-  /** 全員起立（關卡文件 §4 G）：6 隻陸續起身，10 秒後小會議室放出 2 隻 */
-  private triggerAllRise(): void {
-    this.triggers.add('l1_all_rise');
-    sfx.chime();
-    setTimeout(() => this.ui.subtitle('全員起立！現在開始晨會。', '小創（廣播）', 4), 900);
-    const order = G_IDS.map((id) => this.enemyById(id)).filter((e) => e.alive && e.state === 'seated')
-      .sort((a, b) => a.distTo(this.player) - b.distTo(this.player));
-    // 近的先站：1.4 秒後開始，每隻間隔 0.35 秒
-    order.forEach((e, i) => this.riseQueue.push({ e, t: 1.4 + i * 0.35 }));
-    this.reinforceT = REINFORCE_DELAY;
-    this.updateObjective();
-  }
-
-  private openMeetingRoom(): void {
-    this.triggers.add('l1_f_open');
-    this.level.setDoorLocked('toF', false);
-    sfx.doorUnlock();
-    // 增援在小會議室門口被「召喚」出來（綠色召喚陣）
-    this.summon(this.enemyById('l1_f1'), 26.4, -12.6, 0);
-    this.summon(this.enemyById('l1_f2'), 25.2, -10.9, 0.5);
-    this.ui.subtitle('（小會議室的門開了……地上亮起綠光。）', '', 3);
-  }
-
+  // ───────────────────── 召喚陣 ─────────────────────
   /** 在 (x, z) 畫召喚陣，delay 秒後開始，SUMMON_TIME 秒後敵人出現並開始追擊 */
   summon(e: Enemy, x: number, z: number, delay = 0): void {
     if (!e.alive) return;
@@ -1377,7 +1319,15 @@ export class Game {
     this.summons.push({ e, delay, t: 0, ring, column, light, done: false });
   }
 
-  private updateSummons(dt: number): void {
+  /** 召喚一隻新的永久員工（頭目叫人用） */
+  protected summonNew(id: string, x: number, z: number, delay = 0, outfit = 0): Enemy {
+    const e = this.addEnemy({ id, seatX: x, seatZ: z, dir: 1, outfit, aggro: 0, leash: false }, true);
+    e.glowEyes = true;
+    this.summon(e, x, z, delay);
+    return e;
+  }
+
+  protected updateSummons(dt: number): void {
     for (const s of this.summons) {
       if (s.delay > 0) {
         s.delay -= dt;
@@ -1422,96 +1372,14 @@ export class Game {
     this.summons = this.summons.filter((s) => s.t < SUMMON_TIME + SUMMON_FADE);
   }
 
-  private clearOffice(): void {
-    this.triggers.add('l1_g_clear');
-    this.gFlash = settings.reduceFlicker ? 0.25 : 0.7;
-    sfx.blackout();
-    setTimeout(() => this.ui.subtitle('……安靜下來了。', '小穎', 3), 900);
-    setTimeout(() => this.ui.hint('小會議室的門開著，可以進去看看（支線）', 4), 2600);
-    this.updateObjective();
-  }
-
-  private updateGFight(dt: number): void {
-    const p = this.player;
-    const t = this.triggers;
-    if (!t.has('l1_g_enter') && REGION.officeEast(p.x, p.z)) {
-      t.add('l1_g_enter');
-      this.updateObjective();
-    }
-    if (!t.has('l1_all_rise') && t.has('l1_g_enter')) {
-      // 走到區域中央，或先動手打了其中一隻
-      const provoked = G_IDS.some((id) => this.enemyById(id).state !== 'seated');
-      if ((REGION.officeEast(p.x, p.z) && p.x < 18) || provoked) this.triggerAllRise();
-    }
-    for (const q of this.riseQueue) {
-      q.t -= dt;
-      if (q.t <= 0) q.e.rise();
-    }
-    this.riseQueue = this.riseQueue.filter((q) => q.t > 0);
-    if (this.reinforceT > 0) {
-      this.reinforceT -= dt;
-      if (this.reinforceT <= 0 && !t.has('l1_f_open')) this.openMeetingRoom();
-    }
-    if (t.has('l1_f_open') && !t.has('l1_g_clear') && [...G_IDS, ...F_IDS].every((id) => !this.enemyById(id).alive)) {
-      this.clearOffice();
-    }
-  }
-
-  private updateTriggers(dt: number): void {
-    if (this.mode !== 'dark') {
-      // 序章：同事道別（都沒有轉頭）
-      for (const e of this.enemies) {
-        if (this.byeSaid.has(e.def.id) || e.distTo(this.player) > 2.2) continue;
-        this.byeSaid.add(e.def.id);
-        const line = e.def.id === 'l1_neighbor' ? BYE_LINES[5] : BYE_LINES[this.byeSaid.size % 5];
-        this.ui.subtitle(line, '同事', 2.5);
-      }
-      return;
-    }
-    const p = this.player;
-    const inOffice = REGION.officeWest(p.x, p.z);
-    const neighbor = this.enemies.find((e) => e.def.id === 'l1_neighbor')!;
-
-    if (!this.triggers.has('l1_neighbor_fight') && inOffice && p.z < 13.5) {
-      this.triggers.add('l1_neighbor_fight');
-      neighbor.rise();
-      this.ui.subtitle('好的！我很樂意協助您加班。', '鄰座同事', 4);
-      this.ui.hint('左鍵（手機：攻擊鈕）揮動美工刀', 5);
-    }
-    if (!this.triggers.has('l1_chuang_2') && !neighbor.alive && Math.hypot(p.x - 10.5, p.z - 10.5) < 2.2) {
-      this.triggers.add('l1_chuang_2');
-      this.setPlayerScreenPopup(true);
-      sfx.notify();
-      this.ui.subtitle('您好！偵測到您有離職意圖，需要我幫您取消嗎？', '小創', 5);
-    }
-    if (!this.triggers.has('l1_phone') && inOffice && p.x > 17) {
-      this.triggers.add('l1_phone');
-      sfx.phoneRing();
-    }
-    if (!this.triggers.has('l1_seat_shift') && this.triggers.has('l1_clock_1') && inOffice && neighbor.state === 'dead') {
-      // 回頭看：鄰座同事又坐回位子上打字
-      this.triggers.add('l1_seat_shift');
-      neighbor.reseat();
-      neighbor.glowEyes = true;
-    }
-    if (!this.triggers.has('l1_copier_scare') && this.triggers.has('l1_stapler') && REGION.copier(p.x, p.z) && p.x < 32) {
-      this.triggerAmbush();
-    }
-    this.updateGFight(dt);
-    if (!this.triggers.has('l1_shop_hint') && this.triggers.has('l1_clock_1') && p.overtimePay > 0 && REGION.pantry(p.x, p.z)) {
-      this.triggers.add('l1_shop_hint');
-      this.ui.hint('茶水間的「員工福利販賣機」可以用加班費買升級', 4);
-    }
-  }
-
-  private updateAmbience(dt: number): void {
+  protected updateAmbience(dt: number): void {
     const p = this.player;
     // 鍵盤聲：附近還在打字的同事
     this.keyTimer -= dt;
     if (this.keyTimer <= 0) {
       this.keyTimer = 0.06 + Math.random() * 0.25;
       let near = Infinity;
-      for (const e of this.enemies) if (e.state === 'seated' && e.mesh.visible) near = Math.min(near, e.distTo(p));
+      for (const e of this.enemies) if (e.state === 'seated' && e.mesh.visible && e.types) near = Math.min(near, e.distTo(p));
       if (near < 8) sfx.key(0.12 * (1 - near / 8));
     }
     // 低血量心跳
@@ -1520,15 +1388,6 @@ export class Game {
       if (this.heartTimer <= 0) {
         this.heartTimer = 1.1;
         sfx.heartbeat();
-      }
-    }
-    // 緊急照明閃爍
-    if (this.mode === 'dark') {
-      this.flickTimer -= dt;
-      if (this.flickTimer <= 0) {
-        this.flickTimer = 0.05 + Math.random() * 1.5;
-        const dip = !settings.reduceFlicker && Math.random() < 0.25;
-        this.exitLights[0].intensity = dip ? 0.4 : 2.2;
       }
     }
   }
@@ -1543,8 +1402,4 @@ export class Game {
       }
     });
   }
-}
-
-function wait(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
 }

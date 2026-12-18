@@ -4,6 +4,9 @@ import type { Level } from './level';
 import type { Input } from './input';
 import { settings } from './settings';
 import { sfx } from './audio';
+import { WEAPONS, type WeaponId } from './weapons';
+
+export type { WeaponId } from './weapons';
 
 export const PLAYER = {
   radius: 0.3,
@@ -27,23 +30,28 @@ export const PLAYER = {
   meleeCooldown: 0.45,
 };
 
-/** 訂書機（GDD §5：手槍，穩定單發，彈匣 12／備彈 96） */
-export const STAPLER = {
-  clip: 12,
-  maxReserve: 96,
-  damage: 15,
-  cooldown: 0.28,
-  reloadTime: 1.1,
-  range: 30,
-  boxAmmo: 24,
-};
-
-export type WeaponId = 'cutter' | 'stapler';
-
 export class Player {
   current: WeaponId = 'cutter';
-  clip = 0;
-  reserve = 0;
+  /** 每把武器的彈匣與備彈 */
+  readonly ammo: Record<WeaponId, { clip: number; reserve: number }> = {
+    cutter: { clip: 0, reserve: 0 },
+    stapler: { clip: 0, reserve: 0 },
+    shredder: { clip: 0, reserve: 0 },
+    nailgun: { clip: 0, reserve: 0 },
+    toner: { clip: 0, reserve: 0 },
+  };
+  get clip(): number {
+    return this.ammo[this.current].clip;
+  }
+  set clip(v: number) {
+    this.ammo[this.current].clip = v;
+  }
+  get reserve(): number {
+    return this.ammo[this.current].reserve;
+  }
+  set reserve(v: number) {
+    this.ammo[this.current].reserve = v;
+  }
   reloadT = 0;
   /** 後座力（鏡頭上抬，會慢慢回來） */
   recoil = 0;
@@ -51,11 +59,31 @@ export class Player {
   readonly upgrades = new Set<string>();
   overtimePay = 0;
 
+  clipSizeOf(w: WeaponId): number {
+    if (w === 'stapler' && this.upgrades.has('raise')) return 16;
+    if (w === 'shredder' && this.upgrades.has('warranty')) return 6;
+    return WEAPONS[w].clip;
+  }
   get clipSize(): number {
-    return this.upgrades.has('raise') ? 16 : STAPLER.clip;
+    return this.clipSizeOf(this.current);
   }
   get reloadTime(): number {
-    return this.upgrades.has('tools') ? 0.75 : STAPLER.reloadTime;
+    const base = WEAPONS[this.current].reloadTime;
+    if (!this.upgrades.has('tools')) return base;
+    return this.current === 'stapler' ? 0.75 : base * 0.7;
+  }
+  /** 加彈藥（上限依武器）；回傳實際加了多少 */
+  addAmmo(w: WeaponId, n: number): number {
+    const a = this.ammo[w];
+    const before = a.reserve;
+    a.reserve = Math.min(WEAPONS[w].maxReserve, a.reserve + n);
+    return a.reserve - before;
+  }
+  get maxHp(): number {
+    return this.upgrades.has('health') ? 120 : PLAYER.maxHp;
+  }
+  get dodgeCooldown(): number {
+    return this.upgrades.has('flex') ? 1.0 : PLAYER.dodgeCooldown;
   }
   get batteryDrain(): number {
     return this.upgrades.has('energy') ? 1 / 120 : PLAYER.batteryDrain;
@@ -143,7 +171,7 @@ export class Player {
         this.dodgeDX = dx;
         this.dodgeDZ = dz;
         this.dodgeT = PLAYER.dodgeTime;
-        this.dodgeCd = PLAYER.dodgeCooldown;
+        this.dodgeCd = this.dodgeCooldown;
         this.invuln = Math.max(this.invuln, PLAYER.dodgeInvuln);
         sfx.dodge();
       }

@@ -1,0 +1,16 @@
+// 樓層表：1＝12F、2＝9F、3＝7F、4＝4F、5＝2F、6＝1F（存檔的 level 欄位）
+import type { Game, GameCallbacks } from '../game';
+import type { Input } from '../input';
+import type { UI } from '../ui';
+import { Floor12 } from './floor12';
+
+type FloorCtor = new (ui: UI, input: Input, cb: GameCallbacks) => Game;
+
+const FLOORS: FloorCtor[] = [Floor12];
+
+export const FLOOR_COUNT = FLOORS.length;
+
+export function makeFloor(n: number, ui: UI, input: Input, cb: GameCallbacks): Game {
+  const C = FLOORS[Math.max(1, Math.min(FLOORS.length, n)) - 1];
+  return new C(ui, input, cb);
+}

@@ -3,7 +3,8 @@ import { settings, saveSettings, resetSettings } from './settings';
 import { sfx } from './audio';
 import { VERSION } from './version';
 import { isTouch } from './input';
-import { viewmodelDataUrl, staplerViewmodelDataUrl } from './sprites';
+import { viewmodelDataUrl, staplerViewmodelDataUrl, gunViewmodelDataUrl } from './sprites';
+import { WEAPONS, type WeaponId } from './weapons';
 
 export interface ShopItem {
   id: string;
@@ -28,6 +29,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: 
 
 export interface HudState {
   hp: number;
+  maxHp?: number;
   armor: number;
   battery: number;
   flashlightOn: boolean;
@@ -36,7 +38,7 @@ export interface HudState {
   prompt: string | null;
   executeHint: boolean;
   hasWeapon: boolean;
-  weapon: 'cutter' | 'stapler' | null;
+  weapon: WeaponId | null;
   clip: number;
   reserve: number;
   reloading: boolean;
@@ -74,13 +76,20 @@ export class UI {
       <div class="ammo hidden"><span class="wname">訂書機</span><b class="clip">12</b><span class="res">／24</span></div>
       <div class="pay hidden">加班費 <b>0</b></div>
       <div class="paypop"></div>
-      <div class="dmg"></div>`;
+      <div class="dmg"></div>
+      <div class="bossbar hidden"><div class="boss-name"></div><div class="boss-track"><div class="boss-fill"></div></div></div>
+      <div class="floorcard"><div class="fc-floor"></div><div class="fc-name"></div></div>`;
     root.appendChild(this.hud);
     this.vm = el('div', 'viewmodel hidden');
-    this.vmCutter = `url(${viewmodelDataUrl()})`;
-    this.vmStapler = `url(${staplerViewmodelDataUrl()})`;
-    this.vmStaplerFlash = `url(${staplerViewmodelDataUrl(true)})`;
-    this.vm.style.backgroundImage = this.vmCutter;
+    const u = (s: string) => `url(${s})`;
+    this.vmImg = {
+      cutter: [u(viewmodelDataUrl()), u(viewmodelDataUrl())],
+      stapler: [u(staplerViewmodelDataUrl()), u(staplerViewmodelDataUrl(true))],
+      shredder: [u(gunViewmodelDataUrl('shredder')), u(gunViewmodelDataUrl('shredder', true))],
+      nailgun: [u(gunViewmodelDataUrl('nailgun')), u(gunViewmodelDataUrl('nailgun', true))],
+      toner: [u(gunViewmodelDataUrl('toner')), u(gunViewmodelDataUrl('toner'))],
+    };
+    this.vm.style.backgroundImage = this.vmImg.cutter[0];
     root.appendChild(this.vm);
     this.screen = el('div', 'screen hidden');
     root.appendChild(this.screen);
@@ -504,7 +513,64 @@ export class UI {
     this.menu(s.querySelector('.win-body')!, [{ label: '回主選單', action: onMenu }]);
   }
 
-  showMap(onClose: () => void): () => void {
+  /** 頭目血條；name 為 null 時隱藏 */
+  bossBar(name: string | null, frac = 1): void {
+    const b = this.hud.querySelector<HTMLElement>('.bossbar')!;
+    b.classList.toggle('hidden', !name);
+    if (!name) return;
+    b.querySelector('.boss-name')!.textContent = name;
+    b.querySelector<HTMLElement>('.boss-fill')!.style.width = `${Math.max(0, frac) * 100}%`;
+  }
+
+  /** 進入樓層時的標題卡 */
+  floorCard(floor: string, name: string): void {
+    const c = this.hud.querySelector<HTMLElement>('.floorcard')!;
+    c.querySelector('.fc-floor')!.textContent = floor;
+    c.querySelector('.fc-name')!.textContent = name;
+    c.classList.remove('show');
+    void c.offsetWidth;
+    c.classList.add('show');
+  }
+
+  /** 樓層結算：績效考核表（關卡文件 §6） */
+  showFloorClear(
+    info: { floor: number; name: string; signature: string; time: string; kills: number; executions: number; deaths: number; notes: number; stars: [boolean, boolean, boolean] },
+    noteMax: number,
+    onNext: () => void,
+  ): void {
+    const star = (on: boolean) => `<span class="star ${on ? 'on' : ''}">★</span>`;
+    const s = this.open('dialog clear', `
+      <div class="win wide review"><div class="win-title">績效考核表　${info.name}</div><div class="win-body">
+        <table class="review-table">
+          <tr><td>考核項目</td><td>結果</td></tr>
+          <tr><td>完成本樓層</td><td>${star(info.stars[0])} 已完成</td></tr>
+          <tr><td>前離職者筆記</td><td>${star(info.stars[1])} ${info.notes}／${noteMax}</td></tr>
+          <tr><td>未被慰留</td><td>${star(info.stars[2])} 被慰留 ${info.deaths} 次</td></tr>
+        </table>
+        <p class="kpi">用時 <b>${info.time}</b>　擊倒 <b>${info.kills}</b>　處決 <b>${info.executions}</b></p>
+        <p class="sig">取得簽名：<b>${info.signature}</b></p>
+        <div class="review-stamp">${info.stars.filter(Boolean).length === 3 ? '超出預期' : info.stars.filter(Boolean).length === 2 ? '符合預期' : '待改進'}</div>
+        <p class="fine">主管評語：繼續保持。（本表不影響您的離職申請。也不影響任何事。）</p>
+      </div></div>`);
+    this.menu(s.querySelector('.win-body')!, [{ label: '往下一層', action: onNext }]);
+  }
+
+  /** 結局畫面 */
+  showEnding(
+    o: { title: string; lines: string[]; tag: string; stats: { time: string; kills: number; executions: number; deaths: number; notes: number } },
+    onMenu: () => void,
+  ): void {
+    const s = this.open('dialog ending', `
+      <div class="win wide"><div class="win-title">${o.tag}</div><div class="win-body credits">
+        <h2 class="end-title">${o.title}</h2>
+        ${o.lines.map((l, i) => `<p class="end-line" style="animation-delay:${0.6 + i * 1.1}s">${l}</p>`).join('')}
+        <p class="kpi">總遊玩時間 <b>${o.stats.time}</b>　擊倒 <b>${o.stats.kills}</b>　處決 <b>${o.stats.executions}</b>　被慰留 <b>${o.stats.deaths}</b>　筆記 <b>${o.stats.notes}/15</b></p>
+      </div></div>`);
+    this.menu(s.querySelector('.win-body')!, [{ label: '製作名單', action: () => this.showCredits(onMenu) }, { label: '回主選單', action: onMenu }]);
+  }
+
+  showMap(onClose: () => void, title = '逃生平面圖　12F', map?: string): () => void {
+    if (map) return this.showNote(title, '總務處', `<pre class="map">${map}</pre>`, onClose);
     return this.showNote('逃生平面圖　12F', '總務處', `<pre class="map">
 ┌────┬────────────┬──────┐
 │樓梯│  組長辦公室  │小會議│
@@ -525,17 +591,18 @@ export class UI {
     this.touchRoot.classList.toggle('hidden', !v || !isTouch);
   }
   private vmOn = false;
-  private vmCutter = '';
-  private vmStapler = '';
-  private vmStaplerFlash = '';
+  private vmImg!: Record<WeaponId, [string, string]>;
+  private vmWeapon: WeaponId = 'cutter';
   private flashTimer = 0;
-  setViewmodel(weapon: 'cutter' | 'stapler' | null): void {
+  setViewmodel(weapon: WeaponId | null): void {
     this.vmOn = weapon !== null;
     this.vm.classList.toggle('hidden', !this.vmOn || this.hud.classList.contains('hidden'));
-    this.vm.classList.toggle('stapler', weapon === 'stapler');
+    // 槍類共用「stapler」的位置與動畫
+    this.vm.classList.toggle('stapler', weapon !== null && weapon !== 'cutter');
     this.vm.classList.remove('swing', 'fire', 'reload');
     this.vm.style.animationDuration = '';
-    this.vm.style.backgroundImage = weapon === 'stapler' ? this.vmStapler : this.vmCutter;
+    this.vmWeapon = weapon ?? 'cutter';
+    this.vm.style.backgroundImage = this.vmImg[this.vmWeapon][0];
   }
   private restart(cls: string): void {
     this.vm.classList.remove('swing', 'fire', 'reload');
@@ -550,10 +617,11 @@ export class UI {
   fire(): void {
     this.vm.style.animationDuration = '';
     this.restart('fire');
-    this.vm.style.backgroundImage = this.vmStaplerFlash;
+    const w = this.vmWeapon;
+    this.vm.style.backgroundImage = this.vmImg[w][1];
     clearTimeout(this.flashTimer);
     this.flashTimer = window.setTimeout(() => {
-      if (this.vm.classList.contains('stapler')) this.vm.style.backgroundImage = this.vmStapler;
+      if (this.vmWeapon === w) this.vm.style.backgroundImage = this.vmImg[w][0];
     }, 60);
   }
   reloadAnim(sec: number): void {
@@ -644,7 +712,7 @@ export class UI {
 
   updateHud(st: HudState, dt: number): void {
     const q = <T extends HTMLElement>(sel: string) => this.hud.querySelector<T>(sel)!;
-    q('.hp .fill').style.width = `${st.hp}%`;
+    q('.hp .fill').style.width = `${Math.min(100, (st.hp / (st.maxHp ?? 100)) * 100)}%`;
     q('.hp .num').textContent = String(Math.ceil(st.hp));
     q('.hp').classList.toggle('low', st.hp < 30);
     q('.armor').classList.toggle('hidden', st.armor <= 0);
@@ -664,11 +732,19 @@ export class UI {
     ex.classList.toggle('on', st.executeHint);
     q('.dmg').style.opacity = String(Math.max(0, (30 - st.hp) / 60));
     const am = q('.ammo');
-    am.classList.toggle('hidden', st.weapon !== 'stapler');
-    if (st.weapon === 'stapler') {
-      q('.ammo .clip').textContent = st.reloading ? '換彈' : String(st.clip);
-      q('.ammo .res').textContent = `／${st.reserve}`;
-      am.classList.toggle('low', !st.reloading && st.clip <= 3);
+    const spec = st.weapon ? WEAPONS[st.weapon] : null;
+    am.classList.toggle('hidden', !spec || spec.kind === 'melee');
+    if (spec && spec.kind !== 'melee') {
+      q('.ammo .wname').textContent = spec.name;
+      if (spec.kind === 'throw') {
+        q('.ammo .clip').textContent = String(st.reserve);
+        q('.ammo .res').textContent = '';
+        am.classList.toggle('low', st.reserve <= 0);
+      } else {
+        q('.ammo .clip').textContent = st.reloading ? '換彈' : String(st.clip);
+        q('.ammo .res').textContent = `／${st.reserve}`;
+        am.classList.toggle('low', !st.reloading && st.clip <= Math.ceil(spec.clip / 4));
+      }
     }
     q('.pay').classList.toggle('hidden', st.pay <= 0);
     q('.pay b').textContent = String(st.pay);

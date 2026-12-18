@@ -50,6 +50,15 @@ export interface EnemyHost {
   flashlightHits(x: number, z: number): boolean;
   damagePlayer(n: number, from: Enemy): void;
   hostile: boolean;
+  flashlightOn?: boolean;
+  /** 丟東西（業務的名片等） */
+  shoot?(x: number, y: number, z: number, dmg: number, speed: number, cause: string): void;
+  /** 玩家躲起來或在煙裡（人資長看不到） */
+  playerHidden?(): boolean;
+  /** 人資長抓到玩家 */
+  catchPlayer?(): void;
+  /** 頭目叫人等額外能力 */
+  [k: string]: unknown;
 }
 
 export class Enemy {
@@ -63,17 +72,35 @@ export class Enemy {
   faceX = 0;
   faceZ = 1;
   timer = 0;
-  private anim = 0;
-  private flash = 0;
+  protected anim = 0;
+  protected flash = 0;
   readonly mesh: THREE.Mesh;
   readonly corpse: THREE.Mesh;
-  private mat: THREE.MeshLambertMaterial;
-  private frames: ReturnType<typeof getFrames>;
-  private seatField: Int16Array | null = null;
+  protected mat: THREE.MeshLambertMaterial;
+  protected frames: ReturnType<typeof getFrames>;
+  protected seatField: Int16Array | null = null;
   /** 劇情用：停電後的永久員工眼睛會發光 */
   glowEyes = false;
+  /** 碰撞與命中用的圓柱 */
+  radius = 0.35;
+  height = 1.65;
+  /** false＝子彈穿過（人資長） */
+  hittable = true;
+  /** 打卡鐘「系統忙碌中」要不要算它 */
+  hostile = true;
+  isBoss = false;
+  /** 坐著時會發出打字聲 */
+  types = true;
+  /** 玩家被它打死時的死因 */
+  deathCause = '被永久員工「協助加班」';
 
-  constructor(def: EnemyDef) {
+  protected planeH: number;
+  maxHp = ENEMY.hp;
+  speed = ENEMY.speed;
+  attackDamage = ENEMY.damage;
+
+  constructor(def: EnemyDef, size = 1) {
+    this.planeH = PLANE_H * size;
     this.def = def;
     this.x = def.seatX;
     this.z = def.seatZ;
@@ -85,10 +112,10 @@ export class Enemy {
       side: THREE.DoubleSide,
       emissive: 0x000000,
     });
-    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(PLANE_W, PLANE_H), this.mat);
-    this.mesh.position.set(this.x, PLANE_H / 2, this.z);
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(PLANE_W * size, PLANE_H * size), this.mat);
+    this.mesh.position.set(this.x, this.planeH / 2, this.z);
     this.corpse = new THREE.Mesh(
-      new THREE.PlaneGeometry(PLANE_H, PLANE_W),
+      new THREE.PlaneGeometry(PLANE_H * size, PLANE_W * size),
       new THREE.MeshLambertMaterial({ map: this.frames.corpse, alphaTest: 0.5 }),
     );
     this.corpse.rotation.x = -Math.PI / 2;
@@ -128,7 +155,7 @@ export class Enemy {
     if (!this.alive) return false;
     this.flash = 0.15;
     if (this.state === 'seated') this.rise();
-    const stunAt = ENEMY.hp * ENEMY.stunRatio;
+    const stunAt = this.maxHp * ENEMY.stunRatio;
     this.hp -= n;
     if (!this.everStunned && this.hp <= stunAt) {
       // 第一次掉到 25% 以下一定先「當機」，讓玩家有機會處決
@@ -174,7 +201,7 @@ export class Enemy {
   /** 劇情「同事坐回位子」：回到座位繼續打字，不再攻擊 */
   reseat(): void {
     this.state = 'seated';
-    this.hp = ENEMY.hp;
+    this.hp = this.maxHp;
     this.x = this.def.seatX;
     this.z = this.def.seatZ;
     this.faceX = 0;
@@ -210,14 +237,14 @@ export class Enemy {
           break;
         }
         const slow = host.flashlightHits(this.x, this.z) ? 0.6 : 1;
-        this.stepToward(dt, ENEMY.speed * slow, host.level, host.playerField, p);
+        this.stepToward(dt, this.speed * slow, host.level, host.playerField, p);
         break;
       }
       case 'windup':
         this.turnToward(p.x, p.z);
         this.timer -= dt;
         if (this.timer <= 0) {
-          if (dist < ENEMY.attackRange + 0.45) host.damagePlayer(ENEMY.damage, this);
+          if (dist < ENEMY.attackRange + 0.45) host.damagePlayer(this.attackDamage, this);
           this.state = 'recover';
           this.timer = ENEMY.recover;
         }
@@ -241,14 +268,14 @@ export class Enemy {
           this.state = 'seated';
           break;
         }
-        this.stepToward(dt, ENEMY.speed * 0.8, host.level, this.seatField, seat);
+        this.stepToward(dt, this.speed * 0.8, host.level, this.seatField, seat);
         if (dist < this.def.aggro) this.state = 'chase';
         break;
       }
     }
   }
 
-  private turnToward(tx: number, tz: number): void {
+  protected turnToward(tx: number, tz: number): void {
     const dx = tx - this.x;
     const dz = tz - this.z;
     const len = Math.hypot(dx, dz) || 1;
@@ -256,7 +283,7 @@ export class Enemy {
     this.faceZ = dz / len;
   }
 
-  private stepToward(dt: number, speed: number, level: Level, field: Int16Array, target: { x: number; z: number }): void {
+  protected stepToward(dt: number, speed: number, level: Level, field: Int16Array, target: { x: number; z: number }): void {
     let tx = target.x;
     let tz = target.z;
     const cx = Math.floor(this.x);
@@ -291,7 +318,7 @@ export class Enemy {
   /** 每幀更新圖片與朝向（Y 軸看板） */
   sync(cam: THREE.Camera): void {
     if (!this.alive) return;
-    this.mesh.position.set(this.x, PLANE_H / 2, this.z);
+    this.mesh.position.set(this.x, this.planeH / 2, this.z);
     const cx = cam.position.x - this.x;
     const cz = cam.position.z - this.z;
     this.mesh.rotation.y = Math.atan2(cx, cz);
@@ -331,7 +358,7 @@ export class Enemy {
     this.mat.needsUpdate = this.lastGlow !== !!this.mat.emissiveMap;
     this.lastGlow = !!this.mat.emissiveMap;
   }
-  private lastGlow = false;
+  protected lastGlow = false;
 
   dispose(): void {
     this.mesh.geometry.dispose();
