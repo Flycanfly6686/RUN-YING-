@@ -1,0 +1,62 @@
+// 設定模組：預設值、讀寫、變更通知（UI 文件 §8、§8.7）
+
+export interface Settings {
+  version: number;
+  master: number; // 0–100
+  sensitivity: number; // 0–100
+  brightness: number; // 0–100
+  reduceFlicker: boolean;
+  officeWording: boolean;
+}
+
+const KEY = 'xyk_settings';
+const SETTINGS_VERSION = 1;
+
+export const DEFAULT_SETTINGS: Settings = {
+  version: SETTINGS_VERSION,
+  master: 70,
+  sensitivity: 50,
+  brightness: 50,
+  reduceFlicker: false,
+  officeWording: true,
+};
+
+function load(): Settings {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) {
+      // 新增設定時自動補預設值
+      return { ...DEFAULT_SETTINGS, ...JSON.parse(raw), version: SETTINGS_VERSION };
+    }
+  } catch {
+    /* 無痕模式或資料損毀：用預設值 */
+  }
+  return { ...DEFAULT_SETTINGS };
+}
+
+export const settings: Settings = load();
+
+const listeners: Array<() => void> = [];
+
+export function onSettingsChange(fn: () => void): void {
+  listeners.push(fn);
+}
+
+export function saveSettings(): void {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(settings));
+  } catch {
+    /* 寫入失敗不影響遊戲 */
+  }
+  listeners.forEach((fn) => fn());
+}
+
+export function resetSettings(): void {
+  Object.assign(settings, DEFAULT_SETTINGS);
+  saveSettings();
+}
+
+/** 滑鼠靈敏度：每像素旋轉的弧度 */
+export function lookSpeed(): number {
+  return 0.0006 + (settings.sensitivity / 100) * 0.004;
+}

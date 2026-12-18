@@ -1,0 +1,724 @@
+// HTML/CSS 介面，疊在 3D 畫布上（UI 文件 §3–§17）
+import { settings, saveSettings, resetSettings } from './settings';
+import { sfx } from './audio';
+import { VERSION } from './version';
+import { isTouch } from './input';
+import { viewmodelDataUrl, staplerViewmodelDataUrl } from './sprites';
+
+export interface ShopItem {
+  id: string;
+  name: string;
+  desc: string;
+  price: number;
+  state: 'buy' | 'owned' | 'poor' | 'soldout';
+}
+
+type MenuItem = { label: string; action: () => void; disabled?: boolean; note?: string };
+
+export function w(office: string, plain: string): string {
+  return settings.officeWording ? office : plain;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (html !== undefined) e.innerHTML = html;
+  return e;
+}
+
+export interface HudState {
+  hp: number;
+  armor: number;
+  battery: number;
+  flashlightOn: boolean;
+  hasFlashlight: boolean;
+  signatures: number;
+  prompt: string | null;
+  executeHint: boolean;
+  hasWeapon: boolean;
+  weapon: 'cutter' | 'stapler' | null;
+  clip: number;
+  reserve: number;
+  reloading: boolean;
+  pay: number;
+}
+
+export class UI {
+  private screen: HTMLElement;
+  private hud: HTMLElement;
+  private keyHandler: ((e: KeyboardEvent) => void) | null = null;
+  private subtitleTimer = 0;
+  private hintTimer = 0;
+  private toastTimer = 0;
+  readonly fadeEl: HTMLElement;
+  private vm: HTMLElement;
+  touchRoot: HTMLElement;
+
+  constructor(root: HTMLElement) {
+    this.hud = el('div', 'hud hidden');
+    this.hud.innerHTML = `
+      <div class="hud-tl">
+        <div class="bar hp"><span class="lbl">血量</span><div class="track"><div class="fill"></div></div><span class="num">100</span></div>
+        <div class="bar armor"><span class="lbl">護甲</span><div class="track"><div class="fill"></div></div><span class="num">0</span></div>
+        <div class="bar battery"><span class="lbl">電量</span><div class="track"><div class="fill"></div></div><span class="num">100%</span></div>
+        <div class="stamps"><span class="lbl">離職單</span><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+      <div class="objective"></div>
+      <div class="crosshair"></div>
+      <div class="prompt"></div>
+      <div class="exec">［F］處決</div>
+      <div class="hint"></div>
+      <div class="subtitle"></div>
+      <div class="toast"><div class="toast-app">📱 <b></b></div><div class="toast-body"></div></div>
+      <div class="stampfx">✓ 已打卡</div>
+      <div class="ammo hidden"><span class="wname">訂書機</span><b class="clip">12</b><span class="res">／24</span></div>
+      <div class="pay hidden">加班費 <b>0</b></div>
+      <div class="paypop"></div>
+      <div class="dmg"></div>`;
+    root.appendChild(this.hud);
+    this.vm = el('div', 'viewmodel hidden');
+    this.vmCutter = `url(${viewmodelDataUrl()})`;
+    this.vmStapler = `url(${staplerViewmodelDataUrl()})`;
+    this.vmStaplerFlash = `url(${staplerViewmodelDataUrl(true)})`;
+    this.vm.style.backgroundImage = this.vmCutter;
+    root.appendChild(this.vm);
+    this.screen = el('div', 'screen hidden');
+    root.appendChild(this.screen);
+    this.fadeEl = el('div', 'fade');
+    root.appendChild(this.fadeEl);
+    this.touchRoot = el('div', 'touch-root hidden');
+    root.appendChild(this.touchRoot);
+    const rotate = el('div', 'rotate-warn', '<div>請將手機轉為橫向</div><small>Please rotate your device</small>');
+    root.appendChild(rotate);
+  }
+
+  // ───────────────────── 通用 ─────────────────────
+  /** 每次開新畫面都換一個新元素，舊畫面的事件監聽一起丟掉 */
+  private open(cls: string, html: string): HTMLElement {
+    this.closeKeys();
+    const fresh = el('div', `screen ${cls}`, html);
+    this.screen.replaceWith(fresh);
+    this.screen = fresh;
+    return fresh;
+  }
+
+  hideScreen(): void {
+    this.open('hidden', '');
+  }
+
+  get screenOpen(): boolean {
+    return !this.screen.classList.contains('hidden');
+  }
+
+  private closeKeys(): void {
+    if (this.keyHandler) window.removeEventListener('keydown', this.keyHandler);
+    this.keyHandler = null;
+  }
+
+  private bindKeys(fn: (e: KeyboardEvent) => void): void {
+    this.closeKeys();
+    this.keyHandler = fn;
+    window.addEventListener('keydown', fn);
+  }
+
+  /** 選單：方向鍵移動、Enter 確認，選中項目有 ▶ 游標 */
+  private menu(container: HTMLElement, items: MenuItem[], start = 0, onBack?: () => void): void {
+    const list = el('div', 'menu');
+    let sel = start;
+    const rows: HTMLElement[] = items.map((it, i) => {
+      const r = el('button', 'item' + (it.disabled ? ' disabled' : ''), `<span class="cur">▶</span>${it.label}${it.note ? `<small>${it.note}</small>` : ''}`);
+      r.addEventListener('mouseenter', () => !it.disabled && setSel(i, true));
+      r.addEventListener('click', () => {
+        if (it.disabled) return;
+        sfx.beep();
+        it.action();
+      });
+      list.appendChild(r);
+      return r;
+    });
+    const setSel = (i: number, sound: boolean) => {
+      if (i === sel && rows[sel].classList.contains('sel')) return;
+      rows.forEach((r) => r.classList.remove('sel'));
+      sel = i;
+      rows[sel].classList.add('sel');
+      if (sound) sfx.menuMove();
+    };
+    setSel(sel, false);
+    container.appendChild(list);
+    this.bindKeys((e) => {
+      const step = (d: number) => {
+        let i = sel;
+        for (let k = 0; k < items.length; k++) {
+          i = (i + d + items.length) % items.length;
+          if (!items[i].disabled) break;
+        }
+        setSel(i, true);
+      };
+      if (e.code === 'ArrowDown' || e.code === 'KeyS') step(1);
+      else if (e.code === 'ArrowUp' || e.code === 'KeyW') step(-1);
+      else if (e.code === 'Enter' || e.code === 'Space') {
+        e.preventDefault();
+        if (!items[sel].disabled) {
+          sfx.beep();
+          items[sel].action();
+        }
+      } else if ((e.code === 'Escape' || e.code === 'Backspace') && onBack) {
+        sfx.back();
+        onBack();
+      }
+    });
+  }
+
+  // ───────────────────── 開場 ─────────────────────
+  showLoading(onDone: () => void): void {
+    const s = this.open('loading', `
+      <div class="win">
+        <div class="win-title">檔案同步 — 創AI 雲端</div>
+        <div class="win-body">
+          <div class="load-text">正在同步公司資料……</div>
+          <div class="load-track"><div class="load-fill"></div></div>
+          <div class="load-pct">0%</div>
+        </div>
+      </div>`);
+    const fill = s.querySelector<HTMLElement>('.load-fill')!;
+    const pct = s.querySelector<HTMLElement>('.load-pct')!;
+    const text = s.querySelector<HTMLElement>('.load-text')!;
+    let p = 0;
+    let stalled = false;
+    const tick = () => {
+      if (p < 99) p = Math.min(99, p + 3 + Math.random() * 9);
+      else if (!stalled) {
+        // 彩蛋：卡在 99%，最多 1.5 秒
+        stalled = true;
+        setTimeout(() => {
+          p = 100;
+          fill.style.width = '100%';
+          pct.textContent = '100%';
+          text.textContent = '同步完成，歡迎加入';
+          setTimeout(onDone, 700);
+        }, 1100);
+      }
+      if (p < 100) {
+        fill.style.width = `${p}%`;
+        pct.textContent = `${Math.floor(p)}%`;
+        if (!stalled) setTimeout(tick, 80);
+      }
+    };
+    tick();
+  }
+
+  showTapStart(onTap: () => void): void {
+    const s = this.open('tap', `
+      <div class="title-block">
+        <div class="logo">小穎塊陶</div>
+        <div class="logo-sub">XIAOYING, RUN</div>
+      </div>
+      <div class="tap-text blink">${isTouch ? '輕觸螢幕打卡' : '點擊打卡上班'}</div>
+      <div class="tap-foot">
+        <div>建議戴上耳機</div>
+        <div>本遊戲含驚嚇與閃爍畫面，可在設定中調整</div>
+        ${isTouch ? '<div>橫向遊玩效果最佳</div>' : ''}
+      </div>`);
+    const go = () => {
+      s.removeEventListener('pointerdown', go);
+      window.removeEventListener('keydown', go);
+      onTap();
+    };
+    s.addEventListener('pointerdown', go);
+    window.addEventListener('keydown', go);
+  }
+
+  showMenu(o: { hasSave: boolean; onContinue: () => void; onNew: () => void; onSettings: () => void; onGuide: () => void; onCredits: () => void }): void {
+    const s = this.open('main-menu', `
+      <div class="menu-left">
+        <div class="logo">小穎塊陶</div>
+        <div class="logo-sub">XIAOYING, RUN</div>
+      </div>
+      <div class="menu-foot"><span>v${VERSION}　技術原型</span></div>`);
+    const items: MenuItem[] = [];
+    if (o.hasSave) items.push({ label: w('回到工作崗位', '繼續遊戲'), action: o.onContinue });
+    items.push({ label: w('開始上班', '開始遊戲'), action: o.onNew });
+    items.push({ label: w('新進員工手冊', '遊戲指引'), action: o.onGuide });
+    items.push({ label: w('辦公室規章', '設定'), action: o.onSettings });
+    items.push({ label: w('員工名冊', '製作資訊'), action: o.onCredits });
+    this.menu(s.querySelector('.menu-left')!, items);
+  }
+
+  showConfirm(text: string, onYes: () => void, onNo: () => void, yes = '確定', no = '取消'): void {
+    const s = this.open('dialog', `<div class="win"><div class="win-title">確認</div><div class="win-body"><p>${text}</p></div></div>`);
+    // 確認鍵預設不選中，避免誤觸
+    this.menu(s.querySelector('.win-body')!, [
+      { label: no, action: onNo },
+      { label: yes, action: onYes },
+    ], 0, onNo);
+  }
+
+  showCredits(onBack: () => void): void {
+    const s = this.open('dialog', `
+      <div class="win wide"><div class="win-title">${w('員工名冊', '製作資訊')}</div><div class="win-body credits">
+        <p><b>小穎塊陶</b>　技術原型 v${VERSION}</p>
+        <p>引擎：Three.js（MIT）</p>
+        <p>貼圖、角色、音效：程式即時產生，未使用外部素材</p>
+        <p>本作品純屬虛構，與任何真實公司、人物無關</p>
+      </div></div>`);
+    this.menu(s.querySelector('.win-body')!, [{ label: '返回', action: onBack }], 0, onBack);
+  }
+
+  /** 遊戲指引：「操作」「玩法」兩頁；←→／A D 換頁，↑↓ 捲動，Enter／Esc 關閉 */
+  showGuide(onBack: () => void, backLabel = '返回'): void {
+    const keys: [string, string][] = isTouch
+      ? [
+          ['移動', '左下搖桿'],
+          ['轉動視角', '右半螢幕滑動'],
+          ['攻擊／射擊', '攻擊鈕（拿訂書機時，準星對到敵人會自動開火）'],
+          ['跳躍', '跳躍鈕'],
+          ['閃避', '閃避鈕（短暫無敵）'],
+          ['手電筒', '手電筒鈕'],
+          ['互動・打卡・看筆記', '互動鈕'],
+          ['處決', '處決鈕（敵人「當機」時）'],
+          ['換彈', '換彈鈕'],
+          ['切換武器', '換武器鈕'],
+          ['暫停', '右上角 ❚❚'],
+        ]
+      : [
+          ['移動', 'W A S D／方向鍵'],
+          ['轉動視角', '滑鼠'],
+          ['攻擊／射擊', '左鍵'],
+          ['跳躍', '空白鍵'],
+          ['閃避', 'Shift（短暫無敵）'],
+          ['手電筒', '右鍵／L'],
+          ['互動・打卡・看筆記', 'E'],
+          ['處決', 'F（敵人「當機」時）'],
+          ['換彈', 'R'],
+          ['切換武器', 'Q／1（美工刀）／2（訂書機）'],
+          ['暫停', 'Esc'],
+        ];
+    const ctrl = `<table class="guide-keys">${keys.map(([a, k]) => `<tr><td>${a}</td><td><b>${k}</b></td></tr>`).join('')}</table>`;
+    const tips: [string, string][] = [
+      ['目標', '帶著離職單逃出創AI。畫面上方會顯示目前要去哪裡。'],
+      ['打卡＝存檔', '碰到打卡機會存檔，手電筒也會充滿。血量歸零會「被慰留」，從最後一次打卡重來。'],
+      ['手電筒', '照到的同事會變慢。開著會耗電，關掉時會慢慢回充。'],
+      ['處決', `把同事打到「當機」後靠近按${isTouch ? '處決鈕' : ' F'}：必定掉補給，加班費 +200。`],
+      ['武器', '美工刀不用彈藥；訂書機打得遠，但訂書針有限，記得撿彈藥盒。'],
+      ['閃避', '閃避有短暫無敵，冷卻 1.5 秒；被包圍時先閃開再反擊。'],
+      ['加班費', '處決 +200、擊倒 +50。可以到茶水間的「員工福利販賣機」買升級。'],
+      ['前離職者筆記', '散落在各樓層，共 15 張。全部收集才看得到真結局。'],
+      ['小提醒', '坐著打字的同事，不一定都在專心工作。'],
+    ];
+    const play = tips.map(([t, d]) => `<div class="guide-tip"><b>${t}</b><span>${d}</span></div>`).join('');
+    const s = this.open('dialog', `
+      <div class="win wide guide"><div class="win-title">${w('新進員工手冊', '遊戲指引')}</div><div class="win-body">
+        <div class="guide-tabs"><button data-t="0">操作</button><button data-t="1">玩法</button></div>
+        <div class="guide-page">${ctrl}</div>
+        <div class="guide-page">${play}</div>
+        <div class="guide-foot">${isTouch ? '點上方分頁切換' : '← → 切換分頁　↑ ↓ 捲動'}</div>
+        <button class="sbtn guide-ok">${backLabel}</button>
+      </div></div>`);
+    const tabs = Array.from(s.querySelectorAll<HTMLElement>('.guide-tabs button'));
+    const pages = Array.from(s.querySelectorAll<HTMLElement>('.guide-page'));
+    let cur = 0;
+    const show = (i: number, sound = true) => {
+      cur = (i + pages.length) % pages.length;
+      tabs.forEach((t, k) => t.classList.toggle('on', k === cur));
+      pages.forEach((p, k) => p.classList.toggle('hidden', k !== cur));
+      if (sound) sfx.menuMove();
+    };
+    show(0, false);
+    tabs.forEach((t, k) => t.addEventListener('click', () => show(k)));
+    let done = false;
+    const close = () => {
+      if (done) return;
+      done = true;
+      sfx.beep();
+      onBack();
+    };
+    s.querySelector('.guide-ok')!.addEventListener('click', close);
+    this.bindKeys((e) => {
+      if (['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(e.code)) show(cur + (e.code === 'ArrowLeft' || e.code === 'KeyA' ? -1 : 1));
+      else if (e.code === 'ArrowUp' || e.code === 'KeyW') pages[cur].scrollBy(0, -60);
+      else if (e.code === 'ArrowDown' || e.code === 'KeyS') pages[cur].scrollBy(0, 60);
+      else if (['Enter', 'Space', 'Escape', 'Backspace', 'KeyE'].includes(e.code)) {
+        e.preventDefault();
+        close();
+      }
+    });
+  }
+
+  showSettings(onBack: () => void, inGame = false): void {
+    const s = this.open('dialog', `
+      <div class="win wide"><div class="win-title">${w('辦公室規章', '設定')}</div><div class="win-body settings">
+        <label>主音量 <input type="range" min="0" max="100" data-k="master"><span></span></label>
+        <label>滑鼠／觸控靈敏度 <input type="range" min="0" max="100" data-k="sensitivity"><span></span></label>
+        <label>亮度 <input type="range" min="0" max="100" data-k="brightness"><span></span></label>
+        <label class="chk"><input type="checkbox" data-k="reduceFlicker"> 減少畫面閃爍與晃動</label>
+        <label class="chk"><input type="checkbox" data-k="officeWording"> 辦公室用語</label>
+        <div class="btn-row">
+          <button class="sbtn" data-act="reset">還原預設</button>
+          ${inGame ? '' : '<button class="sbtn warn" data-act="clear">清除所有資料</button>'}
+        </div>
+      </div></div>`);
+    const body = s.querySelector<HTMLElement>('.win-body')!;
+    const sync = () => {
+      body.querySelectorAll<HTMLInputElement>('input').forEach((inp) => {
+        const k = inp.dataset.k as keyof typeof settings;
+        if (inp.type === 'range') {
+          inp.value = String(settings[k]);
+          (inp.nextElementSibling as HTMLElement).textContent = String(settings[k]);
+        } else inp.checked = Boolean(settings[k]);
+      });
+    };
+    sync();
+    body.querySelectorAll<HTMLInputElement>('input').forEach((inp) => {
+      const k = inp.dataset.k as string;
+      if (inp.type === 'range') {
+        inp.addEventListener('input', () => {
+          (settings as unknown as Record<string, number>)[k] = Number(inp.value);
+          (inp.nextElementSibling as HTMLElement).textContent = inp.value;
+          if (k === 'master') sfx.applyVolume();
+        });
+        // 滑桿放開後寫入
+        inp.addEventListener('change', () => {
+          saveSettings();
+          sfx.menuMove();
+        });
+      } else {
+        inp.addEventListener('change', () => {
+          (settings as unknown as Record<string, boolean>)[k] = inp.checked;
+          saveSettings();
+          sfx.menuMove();
+        });
+      }
+    });
+    body.querySelector<HTMLElement>('[data-act="reset"]')!.addEventListener('click', () => {
+      resetSettings();
+      sync();
+      sfx.beep();
+    });
+    const clear = body.querySelector<HTMLElement>('[data-act="clear"]');
+    clear?.addEventListener('click', () => {
+      this.showConfirm('確定要清除所有存檔與設定？<br>此動作無法復原。', () => {
+        this.onClearData?.();
+      }, () => this.showSettings(onBack, inGame), '清除');
+    });
+    this.menu(body, [{ label: '返回', action: onBack }], 0, onBack);
+  }
+  onClearData?: () => void;
+
+  showPause(o: { onResume: () => void; onGuide: () => void; onSettings: () => void; onMenu: () => void }): void {
+    const s = this.open('pause', `<div class="win"><div class="win-title">${w('茶水間休息', '暫停')}</div><div class="win-body"></div></div>`);
+    this.menu(s.querySelector('.win-body')!, [
+      { label: '繼續', action: o.onResume },
+      { label: w('新進員工手冊', '遊戲指引'), action: o.onGuide },
+      { label: w('辦公室規章', '設定'), action: o.onSettings },
+      { label: w('回主選單', '回主選單'), action: o.onMenu },
+    ], 0, o.onResume);
+  }
+
+  showClickToResume(onClick: () => void): void {
+    const s = this.open('click-resume', `<div class="tap-text blink">點擊畫面回到工作</div>`);
+    s.addEventListener('click', onClick, { once: true });
+  }
+
+  /** 回傳關閉函式（滑鼠鎖定時點擊不會落在介面上，由遊戲用左鍵呼叫關閉） */
+  showNote(title: string, author: string, body: string, onClose: () => void): () => void {
+    const s = this.open('note', `
+      <div class="paper">
+        <div class="paper-title">${title}</div>
+        <div class="paper-author">${author}</div>
+        <div class="paper-body">${body}</div>
+        <div class="paper-close">［E］／點擊 關閉</div>
+      </div>`);
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      sfx.paper();
+      this.hideScreen();
+      onClose();
+    };
+    // 延遲一下，避免開啟的那次按鍵立刻關閉
+    setTimeout(() => {
+      if (closed) return;
+      s.addEventListener('click', close, { once: true });
+      this.bindKeys((e) => {
+        if (['KeyE', 'Escape', 'Enter', 'Space'].includes(e.code)) close();
+      });
+    }, 250);
+    return close;
+  }
+
+  /** 壞結局：被慰留（劇情文件 §6.1、UI 文件 §12） */
+  showRetained(first: boolean, info: { cause: string; time: string }, onRetry: () => void, onMenu: () => void): void {
+    const s = this.open('retained', `
+      <div class="ret-scene">
+        <div class="ret-line l1">「我們談談就好。」</div>
+        <div class="ret-line l2">早上 9:00　12F</div>
+        <div class="ret-line l3">【小創】歡迎回來！您的離職申請已撤回。</div>
+      </div>
+      <div class="ret-doc">
+        <div class="ret-head">留任通知書</div>
+        <div class="ret-body">
+          <p>員工：小穎</p>
+          <p>原因：${info.cause}</p>
+          <p>本次存活時間：${info.time}</p>
+          <p class="ret-fine">感謝您選擇繼續與我們一起成長。</p>
+        </div>
+        <div class="ret-stamp">${w('已留任', '失敗')}</div>
+        <div class="ret-menu"></div>
+      </div>`);
+    s.classList.add(first ? 'full' : 'short');
+    const showMenu = () => {
+      if (this.screen !== s || s.classList.contains('menu-on')) return;
+      s.classList.add('menu-on');
+      this.menu(s.querySelector('.ret-menu')!, [
+        { label: '回到最後打卡點', action: onRetry },
+        { label: '回主選單', action: onMenu },
+      ]);
+    };
+    const delay = first ? 8000 : 2000;
+    const timer = setTimeout(showMenu, delay);
+    // 任何按鍵可跳過演出
+    const skip = () => {
+      if (this.screen !== s) return;
+      clearTimeout(timer);
+      s.classList.add('skip');
+      showMenu();
+      s.removeEventListener('pointerdown', skip);
+      window.removeEventListener('keydown', skip);
+    };
+    setTimeout(() => {
+      s.addEventListener('pointerdown', skip);
+      window.addEventListener('keydown', skip, { once: true });
+    }, 400);
+  }
+
+  showEnd(stats: { time: string; kills: number; executions: number; deaths: number; notes: number }, onMenu: () => void): void {
+    const s = this.open('dialog', `
+      <div class="win wide"><div class="win-title">技術原型到此結束</div><div class="win-body credits">
+        <p>開放辦公區‧東與之後的內容會在下一個版本加入。</p>
+        <p class="kpi">遊玩時間 <b>${stats.time}</b>　擊倒 <b>${stats.kills}</b>　處決 <b>${stats.executions}</b>　被慰留 <b>${stats.deaths}</b>　筆記 <b>${stats.notes}/2</b></p>
+        <p>感謝試玩！</p>
+      </div></div>`);
+    this.menu(s.querySelector('.win-body')!, [{ label: '回主選單', action: onMenu }]);
+  }
+
+  showMap(onClose: () => void): () => void {
+    return this.showNote('逃生平面圖　12F', '總務處', `<pre class="map">
+┌────┬────────────┬──────┐
+│樓梯│  組長辦公室  │小會議│
+├────┴────────────┼──────┤
+│  開放辦公區‧東    │影印室│
+├── ✖ ─────────────┼──────┤
+│  開放辦公區‧西    │茶水間│
+│                  │  ⏰  │
+├───┤├─────────────┴──────┤
+│    電梯廳　★你在這裡       │
+└────────────────────────┘</pre>`, onClose);
+  }
+
+  // ───────────────────── HUD ─────────────────────
+  setHudVisible(v: boolean): void {
+    this.hud.classList.toggle('hidden', !v);
+    this.vm.classList.toggle('hidden', !v || !this.vmOn);
+    this.touchRoot.classList.toggle('hidden', !v || !isTouch);
+  }
+  private vmOn = false;
+  private vmCutter = '';
+  private vmStapler = '';
+  private vmStaplerFlash = '';
+  private flashTimer = 0;
+  setViewmodel(weapon: 'cutter' | 'stapler' | null): void {
+    this.vmOn = weapon !== null;
+    this.vm.classList.toggle('hidden', !this.vmOn || this.hud.classList.contains('hidden'));
+    this.vm.classList.toggle('stapler', weapon === 'stapler');
+    this.vm.classList.remove('swing', 'fire', 'reload');
+    this.vm.style.animationDuration = '';
+    this.vm.style.backgroundImage = weapon === 'stapler' ? this.vmStapler : this.vmCutter;
+  }
+  private restart(cls: string): void {
+    this.vm.classList.remove('swing', 'fire', 'reload');
+    void this.vm.offsetWidth;
+    this.vm.classList.add(cls);
+  }
+  swing(): void {
+    this.vm.style.animationDuration = '';
+    this.restart('swing');
+  }
+  /** 訂書機開火：槍口閃光一下＋往後彈 */
+  fire(): void {
+    this.vm.style.animationDuration = '';
+    this.restart('fire');
+    this.vm.style.backgroundImage = this.vmStaplerFlash;
+    clearTimeout(this.flashTimer);
+    this.flashTimer = window.setTimeout(() => {
+      if (this.vm.classList.contains('stapler')) this.vm.style.backgroundImage = this.vmStapler;
+    }, 60);
+  }
+  reloadAnim(sec: number): void {
+    this.vm.style.animationDuration = `${sec}s`;
+    this.restart('reload');
+  }
+
+  /** 處決／擊倒時跳出「+200 加班費」 */
+  payPopup(n: number): void {
+    const e = this.hud.querySelector<HTMLElement>('.paypop')!;
+    e.textContent = `+${n} 加班費`;
+    e.classList.remove('on');
+    void e.offsetWidth;
+    e.classList.add('on');
+  }
+
+  get shopOpen(): boolean {
+    return this.screen.classList.contains('shop');
+  }
+
+  /** 員工福利販賣機。回傳關閉函式 */
+  showShop(items: ShopItem[], pay: number, start: number, onBuy: (id: string, idx: number) => void, onClose: () => void): () => void {
+    const s = this.open('shop', `
+      <div class="win vend">
+        <div class="win-title">員工福利販賣機</div>
+        <div class="win-body">
+          <p class="vend-pay">加班費餘額：<b>${pay}</b></p>
+          <div class="vend-list"></div>
+          <p class="vend-help">${isTouch ? '點選品項購買' : 'W／S 選擇　E／Enter 購買　左鍵 離開'}</p>
+          <button class="vend-close">離開</button>
+        </div>
+      </div>`);
+    const list = s.querySelector<HTMLElement>('.vend-list')!;
+    let sel = Math.min(start, items.length - 1);
+    const tag = { buy: '', owned: '已購買', poor: '餘額不足', soldout: '已售完' } as const;
+    const rows = items.map((it, i) => {
+      const r = el('button', `vend-item ${it.state}`, `
+        <span class="cur">▶</span>
+        <span class="vn">${it.name}</span>
+        <span class="vd">${it.desc}</span>
+        <span class="vp">${it.state === 'soldout' ? '—' : `$${it.price}`}</span>
+        <span class="vt">${tag[it.state]}</span>`);
+      r.addEventListener('mouseenter', () => setSel(i));
+      r.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onBuy(it.id, i);
+      });
+      list.appendChild(r);
+      return r;
+    });
+    const setSel = (i: number) => {
+      rows.forEach((r) => r.classList.remove('sel'));
+      sel = i;
+      rows[sel].classList.add('sel');
+    };
+    setSel(sel);
+    let closed = false;
+    const close = () => {
+      if (closed || this.screen !== s) return;
+      closed = true;
+      sfx.back();
+      this.hideScreen();
+      onClose();
+    };
+    s.querySelector('.vend-close')!.addEventListener('click', close);
+    setTimeout(() => {
+      if (this.screen !== s) return;
+      this.bindKeys((e) => {
+        if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+          setSel((sel + 1) % rows.length);
+          sfx.menuMove();
+        } else if (e.code === 'ArrowUp' || e.code === 'KeyW') {
+          setSel((sel - 1 + rows.length) % rows.length);
+          sfx.menuMove();
+        } else if (['KeyE', 'Enter', 'Space'].includes(e.code)) {
+          e.preventDefault();
+          onBuy(items[sel].id, sel);
+        } else if (e.code === 'Backspace') close();
+      });
+    }, 200);
+    return close;
+  }
+
+  updateHud(st: HudState, dt: number): void {
+    const q = <T extends HTMLElement>(sel: string) => this.hud.querySelector<T>(sel)!;
+    q('.hp .fill').style.width = `${st.hp}%`;
+    q('.hp .num').textContent = String(Math.ceil(st.hp));
+    q('.hp').classList.toggle('low', st.hp < 30);
+    q('.armor').classList.toggle('hidden', st.armor <= 0);
+    q('.armor .fill').style.width = `${(st.armor / 50) * 100}%`;
+    q('.armor .num').textContent = String(Math.ceil(st.armor));
+    const showBat = st.hasFlashlight && (st.flashlightOn || st.battery < 0.3);
+    q('.battery').classList.toggle('hidden', !showBat);
+    q('.battery .fill').style.width = `${st.battery * 100}%`;
+    q('.battery .num').textContent = `${Math.floor(st.battery * 100)}%`;
+    q('.battery').classList.toggle('low', st.battery < 0.2);
+    this.hud.querySelectorAll('.stamps i').forEach((e, i) => e.classList.toggle('on', i < st.signatures));
+    const p = q('.prompt');
+    p.textContent = st.prompt ? `${isTouch ? '［互動］' : '［E］'}${st.prompt}` : '';
+    p.classList.toggle('on', !!st.prompt);
+    const ex = q('.exec');
+    ex.textContent = isTouch ? '［處決］' : '［F］處決';
+    ex.classList.toggle('on', st.executeHint);
+    q('.dmg').style.opacity = String(Math.max(0, (30 - st.hp) / 60));
+    const am = q('.ammo');
+    am.classList.toggle('hidden', st.weapon !== 'stapler');
+    if (st.weapon === 'stapler') {
+      q('.ammo .clip').textContent = st.reloading ? '換彈' : String(st.clip);
+      q('.ammo .res').textContent = `／${st.reserve}`;
+      am.classList.toggle('low', !st.reloading && st.clip <= 3);
+    }
+    q('.pay').classList.toggle('hidden', st.pay <= 0);
+    q('.pay b').textContent = String(st.pay);
+
+    this.subtitleTimer -= dt;
+    if (this.subtitleTimer <= 0) q('.subtitle').classList.remove('on');
+    this.hintTimer -= dt;
+    if (this.hintTimer <= 0) q('.hint').classList.remove('on');
+    this.toastTimer -= dt;
+    if (this.toastTimer <= 0) q('.toast').classList.remove('on');
+  }
+
+  subtitle(text: string, speaker = '', dur = 3.5): void {
+    const e = this.hud.querySelector<HTMLElement>('.subtitle')!;
+    e.innerHTML = speaker ? `<b>${speaker}</b>　${text}` : text;
+    e.classList.add('on');
+    this.subtitleTimer = dur;
+  }
+
+  hint(text: string, dur = 4): void {
+    const e = this.hud.querySelector<HTMLElement>('.hint')!;
+    e.textContent = text;
+    e.classList.add('on');
+    this.hintTimer = dur;
+  }
+
+  toast(app: string, text: string, dur = 5): void {
+    const e = this.hud.querySelector<HTMLElement>('.toast')!;
+    e.querySelector('b')!.textContent = app;
+    e.querySelector('.toast-body')!.textContent = text;
+    e.classList.add('on');
+    this.toastTimer = dur;
+    sfx.notify();
+  }
+
+  objective(text: string): void {
+    this.hud.querySelector<HTMLElement>('.objective')!.textContent = text ? `▸ ${text}` : '';
+  }
+
+  stampFx(text = '✓ 已打卡'): void {
+    const e = this.hud.querySelector<HTMLElement>('.stampfx')!;
+    e.textContent = text;
+    e.classList.remove('on');
+    void e.offsetWidth;
+    e.classList.add('on');
+  }
+
+  damageFlash(): void {
+    const e = this.hud.querySelector<HTMLElement>('.dmg')!;
+    e.classList.remove('hit');
+    void e.offsetWidth;
+    e.classList.add('hit');
+  }
+
+  fade(toBlack: boolean, ms = 600): Promise<void> {
+    this.fadeEl.style.transition = `opacity ${ms}ms linear`;
+    this.fadeEl.style.opacity = toBlack ? '1' : '0';
+    return new Promise((r) => setTimeout(r, ms));
+  }
+}

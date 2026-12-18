@@ -1,0 +1,267 @@
+// 玩家：移動、閃避、手電筒、美工刀（GDD §4、§5、§5.1）
+import * as THREE from 'three';
+import type { Level } from './level';
+import type { Input } from './input';
+import { settings } from './settings';
+import { sfx } from './audio';
+
+export const PLAYER = {
+  radius: 0.3,
+  eye: 1.6,
+  speed: 4.2,
+  maxHp: 100,
+  maxArmor: 50,
+  dodgeDist: 3,
+  dodgeTime: 0.18,
+  dodgeCooldown: 1.5,
+  dodgeInvuln: 0.2,
+  // 跳躍：最高約 0.6 公尺、滯空約 0.6 秒
+  jumpSpeed: 4.4,
+  gravity: 15,
+  // 手電筒：滿電 90 秒；關燈每秒回充 1%
+  batteryDrain: 1 / 90,
+  batteryRecharge: 0.01,
+  // 美工刀
+  meleeDamage: 25,
+  meleeRange: 1.9,
+  meleeCooldown: 0.45,
+};
+
+/** 訂書機（GDD §5：手槍，穩定單發，彈匣 12／備彈 96） */
+export const STAPLER = {
+  clip: 12,
+  maxReserve: 96,
+  damage: 15,
+  cooldown: 0.28,
+  reloadTime: 1.1,
+  range: 30,
+  boxAmmo: 24,
+};
+
+export type WeaponId = 'cutter' | 'stapler';
+
+export class Player {
+  current: WeaponId = 'cutter';
+  clip = 0;
+  reserve = 0;
+  reloadT = 0;
+  /** 後座力（鏡頭上抬，會慢慢回來） */
+  recoil = 0;
+  /** 販賣機買到的升級 */
+  readonly upgrades = new Set<string>();
+  overtimePay = 0;
+
+  get clipSize(): number {
+    return this.upgrades.has('raise') ? 16 : STAPLER.clip;
+  }
+  get reloadTime(): number {
+    return this.upgrades.has('tools') ? 0.75 : STAPLER.reloadTime;
+  }
+  get batteryDrain(): number {
+    return this.upgrades.has('energy') ? 1 / 120 : PLAYER.batteryDrain;
+  }
+  x = 0;
+  z = 0;
+  yaw = 0;
+  pitch = 0;
+  hp = PLAYER.maxHp;
+  armor = 0;
+  battery = 1;
+  flashlightOn = false;
+  hasFlashlight = false;
+  weapons: string[] = [];
+  /** 鎖住操作（過場、處決） */
+  frozen = false;
+  invuln = 0;
+  private dodgeT = 0;
+  private dodgeCd = 0;
+  private dodgeDX = 0;
+  private dodgeDZ = 0;
+  attackCd = 0;
+  private bob = 0;
+  /** 離地高度與垂直速度 */
+  jumpY = 0;
+  private vy = 0;
+  /** 落地時鏡頭往下沉一下 */
+  private landDip = 0;
+  get airborne(): boolean {
+    return this.jumpY > 0 || this.vy > 0;
+  }
+  shake = 0;
+  readonly camera: THREE.PerspectiveCamera;
+  readonly light: THREE.SpotLight;
+
+  constructor(camera: THREE.PerspectiveCamera) {
+    this.camera = camera;
+    // 衰減係數偏低：近距離不過曝、遠處仍照得到
+    this.light = new THREE.SpotLight(0xfff1d6, 0, 22, 0.42, 0.55, 0.8);
+    this.light.position.set(0.15, -0.15, 0);
+    this.light.target.position.set(0, -0.1, -1);
+    camera.add(this.light);
+    camera.add(this.light.target);
+  }
+
+  get moving(): boolean {
+    return this.lastMove > 0.1;
+  }
+  private lastMove = 0;
+
+  forward(): { x: number; z: number } {
+    return { x: -Math.sin(this.yaw), z: -Math.cos(this.yaw) };
+  }
+
+  update(dt: number, input: Input, level: Level): void {
+    this.invuln = Math.max(0, this.invuln - dt);
+    this.dodgeCd = Math.max(0, this.dodgeCd - dt);
+    this.attackCd = Math.max(0, this.attackCd - dt);
+    this.shake = Math.max(0, this.shake - dt * 3);
+
+    if (!this.frozen) {
+      this.yaw -= input.lookX;
+      this.pitch -= input.lookY;
+      this.pitch = Math.max(-1.3, Math.min(1.3, this.pitch));
+
+      const m = input.moveAxis();
+      const f = this.forward();
+      const rx = -f.z;
+      const rz = f.x;
+      let mx = (f.x * m.z + rx * m.x) * PLAYER.speed * dt;
+      let mz = (f.z * m.z + rz * m.x) * PLAYER.speed * dt;
+
+      if (input.consume('dodge') && this.dodgeCd <= 0) {
+        let dx = f.x * m.z + rx * m.x;
+        let dz = f.z * m.z + rz * m.x;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.1) {
+          // 沒有方向時往後閃
+          dx = -f.x;
+          dz = -f.z;
+        } else {
+          dx /= len;
+          dz /= len;
+        }
+        this.dodgeDX = dx;
+        this.dodgeDZ = dz;
+        this.dodgeT = PLAYER.dodgeTime;
+        this.dodgeCd = PLAYER.dodgeCooldown;
+        this.invuln = Math.max(this.invuln, PLAYER.dodgeInvuln);
+        sfx.dodge();
+      }
+      if (this.dodgeT > 0) {
+        const sp = PLAYER.dodgeDist / PLAYER.dodgeTime;
+        mx = this.dodgeDX * sp * dt;
+        mz = this.dodgeDZ * sp * dt;
+        this.dodgeT -= dt;
+      }
+      const pos = { x: this.x, z: this.z };
+      level.move(pos, mx, mz, PLAYER.radius);
+      this.lastMove = Math.hypot(pos.x - this.x, pos.z - this.z) / Math.max(dt, 1e-4);
+      this.x = pos.x;
+      this.z = pos.z;
+
+      if (input.consume('jump') && !this.airborne) {
+        this.vy = PLAYER.jumpSpeed;
+        sfx.jump();
+      }
+
+      if (this.hasFlashlight && input.consume('flashlight')) {
+        if (this.flashlightOn || this.battery > 0.02) {
+          this.flashlightOn = !this.flashlightOn;
+          sfx.menuMove();
+        }
+      }
+    } else {
+      input.consume('dodge');
+      input.consume('jump');
+      input.consume('flashlight');
+      this.lastMove = 0;
+    }
+
+    // 手電筒電量
+    if (this.flashlightOn) {
+      this.battery = Math.max(0, this.battery - this.batteryDrain * dt);
+      if (this.battery <= 0) this.flashlightOn = false;
+    } else {
+      this.battery = Math.min(1, this.battery + PLAYER.batteryRecharge * dt);
+    }
+    this.updateLight(dt);
+
+    // 跳躍（凍結時也讓人落地）
+    if (this.airborne) {
+      this.vy -= PLAYER.gravity * dt;
+      this.jumpY += this.vy * dt;
+      if (this.jumpY <= 0) {
+        this.jumpY = 0;
+        if (this.vy < -2) {
+          this.landDip = 0.08;
+          sfx.land();
+        }
+        this.vy = 0;
+      }
+    }
+    this.landDip = Math.max(0, this.landDip - dt * 0.5);
+
+    // 鏡頭（空中不晃）
+    const grounded = !this.airborne;
+    this.bob += dt * (this.moving && grounded ? 9 : 0);
+    const bobY = this.moving && grounded ? Math.sin(this.bob) * 0.035 : 0;
+    const sh = settings.reduceFlicker ? 0 : this.shake;
+    this.camera.position.set(
+      this.x + (Math.random() - 0.5) * sh * 0.15,
+      PLAYER.eye + this.jumpY - this.landDip + bobY + (Math.random() - 0.5) * sh * 0.15,
+      this.z,
+    );
+    this.recoil = Math.max(0, this.recoil - dt * 0.4);
+    this.camera.rotation.set(this.pitch + this.recoil, this.yaw, 0, 'YXZ');
+  }
+
+  private flick = 0;
+  private updateLight(dt: number): void {
+    if (!this.flashlightOn) {
+      this.light.intensity = 0;
+      return;
+    }
+    let intensity = 1.9;
+    let angle = 0.42;
+    if (this.battery < 0.2) {
+      // 電量不足：範圍縮小；未開啟「減少閃爍」時會閃
+      const k = this.battery / 0.2;
+      angle = 0.26 + 0.16 * k;
+      intensity = 1.1 + 0.8 * k;
+      if (!settings.reduceFlicker) {
+        this.flick -= dt;
+        if (this.flick <= 0) {
+          this.flick = 0.05 + Math.random() * 0.4;
+          if (Math.random() < 0.35) intensity *= 0.15;
+        }
+      }
+    }
+    this.light.intensity = intensity;
+    this.light.angle = angle;
+  }
+
+  /** 手電筒是否照到某點（用在敵人變慢） */
+  lightHits(x: number, z: number, level: Level): boolean {
+    if (!this.flashlightOn) return false;
+    const dx = x - this.x;
+    const dz = z - this.z;
+    const d = Math.hypot(dx, dz);
+    if (d > 14 || d < 0.01) return false;
+    const f = this.forward();
+    const cos = (dx * f.x + dz * f.z) / d;
+    if (cos < Math.cos(this.light.angle)) return false;
+    return level.lineOfSight(this.x, this.z, x, z);
+  }
+
+  /** 回傳實際受到的血量傷害 */
+  takeDamage(n: number): number {
+    if (this.invuln > 0) return 0;
+    const absorbed = Math.min(this.armor, n * 0.6);
+    this.armor -= absorbed;
+    const dmg = n - absorbed;
+    this.hp = Math.max(0, this.hp - dmg);
+    this.shake = 1;
+    this.invuln = 0.35;
+    return dmg;
+  }
+}
