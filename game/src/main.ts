@@ -75,7 +75,7 @@ function goMenu(): void {
     onNew: newGame,
     onSettings: () => ui.showSettings(goMenu),
     onGuide: () => ui.showGuide(goMenu),
-    onCredits: () => ui.showCredits(goMenu),
+    onCredits: () => ui.showCredits(goMenu, profile.endingsSeen),
   });
 }
 
@@ -188,7 +188,7 @@ function onEnding(ending: 'A' | 'B' | 'C', _carry: SaveData): void {
     saveProfile();
   }
   deleteSave();
-  ui.showEnding(ENDINGS[ending](stats), goMenu);
+  ui.showEnding({ ...ENDINGS[ending](stats), endings: profile.endingsSeen }, goMenu);
 }
 
 function fmtTimeLocal(sec: number): string {

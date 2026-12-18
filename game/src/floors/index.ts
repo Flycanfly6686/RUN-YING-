@@ -6,10 +6,12 @@ import { Floor12 } from './floor12';
 import { Floor9 } from './floor9';
 import { Floor7 } from './floor7';
 import { Floor4 } from './floor4';
+import { Floor2 } from './floor2';
+import { Floor1 } from './floor1';
 
 type FloorCtor = new (ui: UI, input: Input, cb: GameCallbacks) => Game;
 
-const FLOORS: FloorCtor[] = [Floor12, Floor9, Floor7, Floor4];
+const FLOORS: FloorCtor[] = [Floor12, Floor9, Floor7, Floor4, Floor2, Floor1];
 
 export const FLOOR_COUNT = FLOORS.length;
 

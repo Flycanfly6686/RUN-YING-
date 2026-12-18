@@ -1148,3 +1148,13 @@ body.touch-mode .ammo {
 @keyframes alertpulse {
   50% { opacity: 0.6; }
 }
+
+/* ── 選擇 ── */
+.choice .choice-speaker {
+  color: var(--warn);
+  margin-bottom: 4px;
+}
+.choice .choice-body {
+  line-height: 1.8;
+  margin-bottom: 12px;
+}

@@ -1037,7 +1037,7 @@ export abstract class Game {
       const click = this.input.consume('attack');
       const use = this.input.consume('interact');
       this.input.consume('jump');
-      if (click || (use && !shop)) this.closeNote?.();
+      if (!this.ui.choiceOpen && (click || (use && !shop))) this.closeNote?.();
       return;
     }
     if (this.dead) return;

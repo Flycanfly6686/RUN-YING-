@@ -245,7 +245,7 @@ export class UI {
         <div class="logo">小穎塊陶</div>
         <div class="logo-sub">XIAOYING, RUN</div>
       </div>
-      <div class="menu-foot"><span>v${VERSION}　技術原型</span></div>`);
+      <div class="menu-foot"><span>v${VERSION}</span></div>`);
     const items: MenuItem[] = [];
     if (o.hasSave) items.push({ label: w('回到工作崗位', '繼續遊戲'), action: o.onContinue });
     items.push({ label: w('開始上班', '開始遊戲'), action: o.onNew });
@@ -264,10 +264,13 @@ export class UI {
     ], 0, onNo);
   }
 
-  showCredits(onBack: () => void): void {
+  showCredits(onBack: () => void, endings: string[] = []): void {
+    const names: [string, string][] = [['A', '下班'], ['B', '被慰留'], ['C', '最後一次打卡']];
+    const seen = names.map(([k, n]) => (endings.includes(k) ? `<b>${k}　${n}</b>` : `${k}　？？？`)).join('　／　');
     const s = this.open('dialog', `
       <div class="win wide"><div class="win-title">${w('員工名冊', '製作資訊')}</div><div class="win-body credits">
-        <p><b>小穎塊陶</b>　技術原型 v${VERSION}</p>
+        <p><b>小穎塊陶</b>　v${VERSION}</p>
+        <p>已看過的結局：${seen}</p>
         <p>引擎：Three.js（MIT）</p>
         <p>貼圖、角色、音效：程式即時產生，未使用外部素材</p>
         <p>本作品純屬虛構，與任何真實公司、人物無關</p>
@@ -298,10 +301,11 @@ export class UI {
           ['跳躍', '空白鍵'],
           ['閃避', 'Shift（短暫無敵）'],
           ['手電筒', '右鍵／L'],
-          ['互動・打卡・看筆記', 'E'],
+          ['互動・打卡・看筆記・躲櫃子', 'E'],
           ['處決', 'F（敵人「當機」時）'],
           ['換彈', 'R'],
-          ['切換武器', 'Q／1（美工刀）／2（訂書機）'],
+          ['切換武器', 'Q／數字鍵 1–5'],
+          ['投擲碳粉匣', '拿著碳粉匣時按左鍵'],
           ['暫停', 'Esc'],
         ];
     const ctrl = `<table class="guide-keys">${keys.map(([a, k]) => `<tr><td>${a}</td><td><b>${k}</b></td></tr>`).join('')}</table>`;
@@ -310,9 +314,10 @@ export class UI {
       ['打卡＝存檔', '碰到打卡機會存檔，手電筒也會充滿。血量歸零會「被慰留」，從最後一次打卡重來。'],
       ['手電筒', '照到的同事會變慢。開著會耗電，關掉時會慢慢回充。'],
       ['處決', `把同事打到「當機」後靠近按${isTouch ? '處決鈕' : ' F'}：必定掉補給，加班費 +200。`],
-      ['武器', '美工刀不用彈藥；訂書機打得遠，但訂書針有限，記得撿彈藥盒。'],
+      ['武器', '美工刀不用彈藥；訂書機、碎紙機、釘槍、碳粉匣都要撿補給。往下走會拿到新武器。'],
+      ['人資長', '打不死，被碰到就是被慰留。躲進置物櫃、關掉手電筒、丟碳粉匣擋住他的視線。'],
       ['閃避', '閃避有短暫無敵，冷卻 1.5 秒；被包圍時先閃開再反擊。'],
-      ['加班費', '處決 +200、擊倒 +50。可以到茶水間的「員工福利販賣機」買升級。'],
+      ['加班費', '處決 +200、擊倒 +50。可以到每層的「員工福利販賣機」買升級。'],
       ['前離職者筆記', '散落在各樓層，共 15 張。全部收集才看得到真結局。'],
       ['小提醒', '坐著打字的同事，不一定都在專心工作。'],
     ];
@@ -433,6 +438,34 @@ export class UI {
   }
 
   /** 回傳關閉函式（滑鼠鎖定時點擊不會落在介面上，由遊戲用左鍵呼叫關閉） */
+  /** 遊戲中的選擇（例如 1F 人資長開條件）；回傳關閉函式（不選擇＝關閉） */
+  showChoice(title: string, speaker: string, body: string, options: Array<{ label: string; action: () => void }>, onClose: () => void): () => void {
+    const s = this.open('dialog choice', `
+      <div class="win wide"><div class="win-title">${title}</div><div class="win-body">
+        <p class="choice-speaker">${speaker}</p>
+        <div class="choice-body">${body}</div>
+      </div></div>`);
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      this.hideScreen();
+      onClose();
+    };
+    this.menu(
+      s.querySelector('.win-body')!,
+      options.map((o) => ({
+        label: o.label,
+        action: () => {
+          close();
+          o.action();
+        },
+      })),
+      0,
+    );
+    return close;
+  }
+
   showNote(title: string, author: string, body: string, onClose: () => void): () => void {
     const s = this.open('note', `
       <div class="paper">
@@ -507,9 +540,8 @@ export class UI {
 
   showEnd(stats: { time: string; kills: number; executions: number; deaths: number; notes: number }, onMenu: () => void): void {
     const s = this.open('dialog', `
-      <div class="win wide"><div class="win-title">技術原型到此結束</div><div class="win-body credits">
-        <p>陳組長的頭目戰與之後的內容會在下一個版本加入。</p>
-        <p class="kpi">遊玩時間 <b>${stats.time}</b>　擊倒 <b>${stats.kills}</b>　處決 <b>${stats.executions}</b>　被慰留 <b>${stats.deaths}</b>　筆記 <b>${stats.notes}/3</b></p>
+      <div class="win wide"><div class="win-title">下班</div><div class="win-body credits">
+        <p class="kpi">遊玩時間 <b>${stats.time}</b>　擊倒 <b>${stats.kills}</b>　處決 <b>${stats.executions}</b>　被慰留 <b>${stats.deaths}</b>　筆記 <b>${stats.notes}/15</b></p>
         <p>感謝試玩！</p>
       </div></div>`);
     this.menu(s.querySelector('.win-body')!, [{ label: '回主選單', action: onMenu }]);
@@ -572,7 +604,7 @@ export class UI {
 
   /** 結局畫面 */
   showEnding(
-    o: { title: string; lines: string[]; tag: string; stats: { time: string; kills: number; executions: number; deaths: number; notes: number } },
+    o: { title: string; lines: string[]; tag: string; endings?: string[]; stats: { time: string; kills: number; executions: number; deaths: number; notes: number } },
     onMenu: () => void,
   ): void {
     const s = this.open('dialog ending', `
@@ -581,7 +613,7 @@ export class UI {
         ${o.lines.map((l, i) => `<p class="end-line" style="animation-delay:${0.6 + i * 1.1}s">${l}</p>`).join('')}
         <p class="kpi">總遊玩時間 <b>${o.stats.time}</b>　擊倒 <b>${o.stats.kills}</b>　處決 <b>${o.stats.executions}</b>　被慰留 <b>${o.stats.deaths}</b>　筆記 <b>${o.stats.notes}/15</b></p>
       </div></div>`);
-    this.menu(s.querySelector('.win-body')!, [{ label: '製作名單', action: () => this.showCredits(onMenu) }, { label: '回主選單', action: onMenu }]);
+    this.menu(s.querySelector('.win-body')!, [{ label: '製作名單', action: () => this.showCredits(onMenu, o.endings) }, { label: '回主選單', action: onMenu }]);
   }
 
   showMap(onClose: () => void, title = '逃生平面圖　12F', map?: string): () => void {
@@ -651,6 +683,10 @@ export class UI {
     e.classList.remove('on');
     void e.offsetWidth;
     e.classList.add('on');
+  }
+
+  get choiceOpen(): boolean {
+    return this.screen.classList.contains('choice');
   }
 
   get shopOpen(): boolean {

@@ -1,0 +1,209 @@
+// 1F 大廳：人資長開條件 → 結局 A 下班／B 被慰留／C 最後一次打卡（15 張筆記）（劇情文件 §5）
+import * as THREE from 'three';
+import { Game, type GameCallbacks, type Checkpoint, wait } from '../game';
+import { Level1 } from '../levels/level1';
+import { HRChief } from '../enemies';
+import type { Input } from '../input';
+import type { UI } from '../ui';
+import { sfx } from '../audio';
+import { tex } from '../textures';
+import { profile, saveProfile } from '../save';
+
+const CHECKPOINTS: Record<string, Checkpoint> = {
+  l6_start: { x: 3.5, z: 3.5, yaw: Math.PI },
+  l6_clock: { x: 14.5, z: 16.3, yaw: 0 },
+};
+
+export class Floor1 extends Game {
+  readonly floor = 6;
+  readonly floorName = '1F 大廳';
+  readonly signatureName = '';
+  protected readonly checkpoints = CHECKPOINTS;
+  protected readonly noteIds: string[] = [];
+  protected readonly startCheckpoint = 'l6_start';
+  protected override darkAmbient = 0x5a4a30;
+  protected override fogColor = 0x0c0904;
+  protected override fogFar = 24;
+  readonly lv: Level1;
+  readonly hr: HRChief;
+  private clockGlow = new THREE.PointLight(0xffe08a, 0, 7, 1.3);
+  private outside = new THREE.PointLight(0xfff0d0, 0, 14, 1.1);
+  private ended = false;
+
+  constructor(ui: UI, input: Input, cb: GameCallbacks) {
+    super(ui, input, cb, new Level1());
+    const lv = (this.lv = this.level as Level1);
+    for (const [x, z, c, i] of [
+      [3, 3, 0x4dff88, 1.2],
+      [7, 10, 0xffd890, 1.3],
+      [22, 10, 0xffd890, 1.3],
+      [7, 18, 0xffd890, 1.3],
+      [22, 18, 0xffd890, 1.3],
+      [14.5, 9, 0xffe6b0, 1.4],
+    ] as Array<[number, number, number, number]>) {
+      const l = new THREE.PointLight(c, i, 11, 1.3);
+      l.position.set(x, 2.5, z);
+      this.scene.add(l);
+    }
+    this.clockGlow.position.set(14.5, 1.6, 15.6);
+    this.scene.add(this.clockGlow);
+    this.outside.position.set(14.5, 2, 23);
+    this.scene.add(this.outside);
+    lv.clockAt(...lv.mark('k'));
+    lv.exitAt(14.5, 20.5);
+    // 大門：玻璃
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(3, 2.6), lv.glassMat);
+    glass.position.set(14.5, 1.3, 21.5);
+    this.scene.add(glass);
+    const [hx, hz] = lv.mark('h');
+    this.hr = this.addCustomEnemy(new HRChief('l6_hr', hx, hz));
+    this.hr.hrMode = 'watch';
+    this.hr.hostile = false;
+    this.addProp(tex.card, 14.5, 0.78, 9.6, 0.25);
+    this.level.setDoorLocked('exit', true);
+    this.buildInteractables();
+  }
+
+  private allNotes(): boolean {
+    return this.notesTotal() >= 15;
+  }
+
+  private buildInteractables(): void {
+    const t = this.triggers;
+    this.add({
+      id: 'clock', x: 14.5, z: 15.5, r: 1.6,
+      label: () => (t.has('l6_refused') && this.allNotes() ? '最後一次打卡' : '打卡'),
+      act: () => {
+        if (t.has('l6_refused') && this.allNotes()) return void this.ending('C');
+        this.clockIn('l6_clock');
+      },
+    });
+    this.add({
+      id: 'reception', x: 14.5, z: 8.5, r: 1.8,
+      label: () => '櫃台',
+      act: () => this.openNote('櫃台的訪客登記簿', '1F 櫃台',
+        '訪客：（空白）<br>離開時間：（空白）<br><br>這本登記簿從開幕到現在，<b>沒有任何一個人簽過「離開時間」。</b>'),
+    });
+    this.add({
+      id: 'hr', x: 14.5, z: 18.6, r: 2.2,
+      label: () => (t.has('l6_offer') ? null : '人資長'),
+      act: () => void this.offer(),
+    });
+    this.add({
+      id: 'exit', x: 14.5, z: 20.6, r: 1.8,
+      label: () => (this.level.lockedDoors.has('exit') ? '大門' : null),
+      act: () => this.ui.subtitle('（門鎖著。人資長站在門前。）', '小穎', 3),
+    });
+  }
+
+  protected override onFloorStart(): void {
+    this.ui.floorCard('1F', '大廳');
+    setTimeout(() => this.ui.subtitle('……1 樓。大廳的燈是亮的。', '小穎', 4), 1500);
+    setTimeout(() => this.ui.subtitle('大門就在前面。門前站著一個人。', '小穎', 4), 5500);
+  }
+
+  private async offer(): Promise<void> {
+    if (this.cutscene || this.triggers.has('l6_offer')) return;
+    this.triggers.add('l6_offer');
+    this.cutscene = true;
+    const p = this.player;
+    p.frozen = true;
+    p.yaw = Math.atan2(-(this.hr.x - p.x), -(this.hr.z - p.z));
+    p.pitch = 0;
+    const lines: Array<[string, number]> = [
+      ['辛苦了，小穎。真的。', 2600],
+      ['五個簽名都拿到了。我們從來沒遇過像你這麼認真的員工。', 3600],
+      ['所以，我想跟你談一個條件。', 2600],
+    ];
+    for (const [l, ms] of lines) {
+      this.ui.subtitle(l, '人資長', ms / 1000);
+      await wait(ms);
+    }
+    this.cutscene = false;
+    p.frozen = false;
+    this.input.clear();
+    this.cb.setCursor?.(true);
+    this.cursorFree = true;
+    this.closeNote = this.ui.showChoice(
+      '人資長的條件',
+      '人資長',
+      '調薪 30%。彈性工時。<br>員工旅遊——這次不會取消。<br>你的位子，我們一直幫你留著。<br><br><b>你只要在這裡簽名。</b>',
+      [
+        { label: '接受條件（留任）', action: () => void this.ending('B') },
+        { label: '拒絕', action: () => void this.refuse() },
+      ],
+      this.onModalClosed,
+    );
+  }
+
+  private async refuse(): Promise<void> {
+    this.triggers.add('l6_refused');
+    this.cutscene = true;
+    this.ui.subtitle('……是嗎。', '人資長', 2.5);
+    await wait(2200);
+    this.ui.subtitle('那，路上小心。', '人資長', 2.5);
+    await wait(1800);
+    sfx.glitch();
+    this.hr.remove();
+    this.level.setDoorLocked('exit', false);
+    sfx.doorUnlock();
+    this.outside.intensity = 3;
+    this.cutscene = false;
+    await wait(800);
+    sfx.notify();
+    this.ui.subtitle('感謝您的服務。祝您有美好的一天。', '小創', 4);
+    if (this.allNotes()) {
+      await wait(4200);
+      this.clockGlow.intensity = 3;
+      sfx.chime();
+      this.ui.subtitle('（大廳中央的打卡鐘，亮了起來。……十五張筆記在口袋裡發燙。）', '', 5);
+    }
+    this.updateObjective();
+  }
+
+  private async ending(e: 'A' | 'B' | 'C'): Promise<void> {
+    if (this.ended) return;
+    this.ended = true;
+    this.cutscene = true;
+    this.player.frozen = true;
+    this.input.clear();
+    if (e === 'C') {
+      sfx.beep();
+      this.ui.stampFx('最後一次打卡');
+      await wait(1500);
+    }
+    if (e === 'B') sfx.scare();
+    await this.ui.fade(true, 1600);
+    profile.cleared = true;
+    saveProfile();
+    this.cb.onEnding?.(e, this.buildSave('end'));
+    await this.ui.fade(false, 10);
+  }
+
+  protected updateObjective(): void {
+    const t = this.triggers;
+    if (!t.has('l6_offer')) this.ui.objective('走向大門');
+    else if (!t.has('l6_refused')) this.ui.objective('……');
+    else if (this.allNotes()) this.ui.objective('離開大樓（或者，最後一次打卡）');
+    else this.ui.objective('離開大樓');
+  }
+
+  protected objectiveTarget(): { x: number; y: number; z: number } | null {
+    const t = this.triggers;
+    if (!t.has('l6_offer')) return { x: 14.5, y: 2.4, z: 19.5 };
+    if (t.has('l6_refused')) return { x: 14.5, y: 1.6, z: 23 };
+    return null;
+  }
+
+  protected override clockMinutes(): number {
+    return 287;
+  }
+
+  protected override updateFloor(): void {
+    const p = this.player;
+    const t = this.triggers;
+    if (!t.has('l6_offer') && p.z > 16.5 && Math.abs(p.x - 14.5) < 6) void this.offer();
+    if (t.has('l6_refused') && p.z > 21.6) void this.ending('A');
+  }
+}
+
