@@ -98,6 +98,20 @@ class Sfx {
     this.tone(1320, 0.14, 'sine', 0.18, undefined, 0.1);
   }
 
+  /** 召喚陣：低頻往上爬＋嘶嘶聲 */
+  summon(): void {
+    this.tone(70, 1.1, 'sawtooth', 0.22, 220);
+    this.tone(140, 1.1, 'square', 0.06, 440, 0.1);
+    this.noise(1.0, 0.18, 2600, 0.6);
+  }
+
+  /** 天花板廣播的提示音（叮～咚～叮） */
+  chime(): void {
+    this.tone(784, 0.35, 'sine', 0.22);
+    this.tone(622, 0.35, 'sine', 0.22, undefined, 0.38);
+    this.tone(523, 0.6, 'sine', 0.22, undefined, 0.76);
+  }
+
   /** 跳躍：衣服摩擦＋輕微吸氣 */
   jump(): void {
     this.noise(0.08, 0.18, 1400, 0.6);

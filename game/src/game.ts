@@ -13,6 +13,19 @@ import { PAY, SHOP_12F } from './upgrades';
 
 type ShopState = 'buy' | 'owned' | 'poor' | 'soldout';
 
+/** G 區 6 個有人的座位（x, z, 面向） */
+const G_SEATS: Array<[number, number, 1 | -1]> = [
+  [5.5, -9.5, -1],
+  [13.5, -12.5, 1],
+  [21.5, -9.5, -1],
+  [6.5, -5.5, 1],
+  [14.5, -2.5, -1],
+  [22.5, -5.5, 1],
+];
+
+/** 已收集的筆記（12F 目前有 3 張） */
+const NOTE_KEYS = ['note_found_01', 'note_found_02', 'note_found_03'];
+
 const ENEMY_DEFS: EnemyDef[] = [
   // 鄰座同事：劇情強制戰鬥（關卡文件 §4 B/C）
   { id: 'l1_neighbor', seatX: 11.5, seatZ: 10.5, dir: -1, outfit: 0, aggro: 0, leash: false },
@@ -22,7 +35,16 @@ const ENEMY_DEFS: EnemyDef[] = [
   { id: 'l1_clerk_c', seatX: 3.5, seatZ: 10.5, dir: -1, outfit: 3, aggro: 3, leash: true },
   // 影印機後方：驚嚇 #1（關卡文件 §4 E）
   { id: 'l1_ambusher', seatX: 36.5, seatZ: -7.2, dir: 1, outfit: 4, aggro: 0, leash: false },
+  // G 開放辦公區‧東：「全員起立」前都坐著打字（關卡文件 §4 G）
+  ...G_SEATS.map(([x, z, dir], i): EnemyDef => ({ id: `l1_g${i + 1}`, seatX: x, seatZ: z, dir, outfit: i % 5, aggro: 0, leash: false })),
+  // F 小會議室：10 秒後的增援（觸發前看不到）
+  { id: 'l1_f1', seatX: 30.5, seatZ: -13.5, dir: 1, outfit: 2, aggro: 0, leash: false },
+  { id: 'l1_f2', seatX: 31.5, seatZ: -11.4, dir: 1, outfit: 0, aggro: 0, leash: false },
 ];
+const G_IDS = ['l1_g1', 'l1_g2', 'l1_g3', 'l1_g4', 'l1_g5', 'l1_g6'];
+const F_IDS = ['l1_f1', 'l1_f2'];
+/** 全員起立後，增援多久從小會議室出來 */
+const REINFORCE_DELAY = 10;
 
 /** 「本月績效」海報：練習射擊用（影印室北牆） */
 const POSTER_X = [30.5, 31.7, 32.9, 34.1];
@@ -42,9 +64,10 @@ const BYE_LINES = ['掰掰，保重喔。', '下次見。', '我們會想你的�
 const CHECKPOINTS: Record<string, { x: number; z: number; yaw: number }> = {
   l1_start: { x: 9, z: 21.6, yaw: 0 },
   l1_clock_1: { x: 36.5, z: 2.4, yaw: Math.PI },
+  l1_clock_2: { x: 11.5, z: -14.2, yaw: Math.PI },
 };
 
-type PickupKind = 'medkit' | 'health' | 'battery' | 'ammo';
+type PickupKind = 'medkit' | 'health' | 'battery' | 'ammo' | 'armor';
 
 interface Poster {
   x: number;
@@ -52,6 +75,19 @@ interface Poster {
   down: boolean;
   fall: number;
 }
+
+/** 召喚陣：地上的綠圈＋光柱，時間到敵人才出現 */
+interface Summon {
+  e: Enemy;
+  delay: number;
+  t: number;
+  ring: THREE.Mesh;
+  column: THREE.Mesh;
+  light: THREE.PointLight;
+  done: boolean;
+}
+const SUMMON_TIME = 1.3;
+const SUMMON_FADE = 0.8;
 
 interface Impact {
   mesh: THREE.Mesh;
@@ -80,6 +116,8 @@ interface Interactable {
 export interface GameCallbacks {
   onDeath: (info: { cause: string; time: string }) => void;
   onEnd: (stats: { time: string; kills: number; executions: number; deaths: number; notes: number }) => void;
+  /** 販賣機：放開滑鼠鎖定讓游標可以點（false＝鎖回去） */
+  setCursor?: (free: boolean) => void;
 }
 
 export function fmtTime(sec: number): string {
@@ -106,7 +144,6 @@ export class Game {
   private lifeTime = 0;
   signatures = 0;
   checkpoint = 'l1_start';
-  private clockCount = 0;
   private field = new Int16Array(CELLS);
   private posters: Poster[] = [];
   private impacts: Impact[] = [];
@@ -114,6 +151,18 @@ export class Game {
   private impactMat = new THREE.MeshBasicMaterial({ color: 0xfff2b0, side: THREE.DoubleSide });
   private pagesProp: THREE.Mesh | null = null;
   private copierLight = new THREE.PointLight(0x9fd8ff, 0, 4.5, 1.2);
+  private projLight = new THREE.PointLight(0xbfd8ff, 0, 5, 1.4);
+  /** 全員起立：起身排程、增援倒數、清場後燈光閃一下 */
+  private riseQueue: Array<{ e: Enemy; t: number }> = [];
+  private summons: Summon[] = [];
+  private reinforceT = -1;
+  private gFlash = 0;
+  /** 目標箭頭（倒三角，永遠畫在最上層） */
+  private arrow = new THREE.Mesh(
+    new THREE.ConeGeometry(0.16, 0.34, 4).rotateX(Math.PI),
+    new THREE.MeshBasicMaterial({ color: 0xffc94d, transparent: true, opacity: 0.9, depthTest: false, fog: false }),
+  );
+  private clockCounts: Record<string, number> = {};
   private printerFlash = 0;
   private reloadHintShown = false;
   private emptyHintShown = false;
@@ -128,7 +177,12 @@ export class Game {
   private readonly onModalClosed = (): void => {
     this.closeNote = null;
     this.input.consume('jump');
+    if (this.cursorFree) {
+      this.cursorFree = false;
+      this.cb.setCursor?.(false);
+    }
   };
+  private cursorFree = false;
   private exec: { enemy: Enemy; t: number; done: boolean } | null = null;
   private dead = false;
   private deathCause = '';
@@ -145,7 +199,7 @@ export class Game {
     this.scene.add(this.camera);
     this.scene.add(this.ambient, this.hemi, this.clockLight);
     this.clockLight.position.set(36.5, 2.1, 1.8);
-    for (const [x, z] of [[7, 16.6], [27.4, 11]]) {
+    for (const [x, z] of [[7, 16.6], [27.4, 11], [14, -14.4]]) {
       const l = new THREE.PointLight(0x4dff88, 0, 7, 1.5);
       l.position.set(x, 2.5, z);
       this.exitLights.push(l);
@@ -162,6 +216,9 @@ export class Game {
     this.addPickup('l1_ammo_e1', 'ammo', 37.6, -2.4, true);
     this.addPickup('l1_ammo_e2', 'ammo', 30.6, -2.2, true);
     this.addPickup('l1_ammo_practice', 'ammo', 31.5, -8.3, true);
+    // F 小會議室：電池、識別證套（關卡文件 §4 F、§7.2）
+    this.addPickup('l1_battery_f', 'battery', 37.2, -14.4, true);
+    this.addPickup('l1_armor_f', 'armor', 29.8, -14.4, true);
     // 便利貼（筆記①）與歡送卡的模型
     this.addProp(tex.note, 11.8, 0.77, 9.7, 0.18);
     this.addProp(tex.card, 10.1, 0.77, 9.6, 0.22);
@@ -178,8 +235,18 @@ export class Game {
       this.scene.add(m);
       this.posters.push({ x, mesh: m, down: false, fall: 0 });
     }
-    // 往 G 區的門：撿起訂書機前鎖著
+    // 往 G 區的門：撿起訂書機前鎖著；小會議室等增援時才開；陳組長辦公室是下一個版本
     this.level.setDoorLocked('toG', true);
+    this.level.setDoorLocked('toF', true);
+    this.level.setDoorLocked('toH', true);
+    for (const id of F_IDS) this.enemyById(id).mesh.visible = false;
+    // 小會議室投影機的光
+    this.projLight.position.set(37.6, 1.6, -13);
+    this.scene.add(this.projLight);
+    // 目標箭頭
+    this.arrow.renderOrder = 999;
+    this.arrow.visible = false;
+    this.scene.add(this.arrow);
     // 影印機後方的永久員工：觸發前看不到
     this.enemyById('l1_ambusher').mesh.visible = false;
     this.buildInteractables();
@@ -210,7 +277,7 @@ export class Game {
     this.playTime = d.playTimeSec;
     this.checkpoint = d.checkpoint;
     this.signatures = d.player.signatures;
-    this.clockCount = this.triggers.has('l1_clock_1') ? 1 : 0;
+    for (const id of ['l1_clock_1', 'l1_clock_2']) if (this.triggers.has(id)) this.clockCounts[id] = 1;
     const p = this.player;
     p.hp = d.player.hp;
     p.armor = d.player.armor;
@@ -252,8 +319,39 @@ export class Game {
       amb.mesh.visible = true;
       amb.def.aggro = 3;
     }
+    // G／F：增援已經放出來的話，小會議室的門維持開著
+    if (this.triggers.has('l1_f_open')) {
+      this.level.setDoorLocked('toF', false);
+      for (const id of F_IDS) {
+        const e = this.enemyById(id);
+        if (e.alive) e.ambush();
+      }
+    }
     this.ui.setViewmodel(p.weapons.length ? p.current : null);
     this.updateObjective();
+  }
+
+  /** 測試捷徑（網址 ?at=g）：直接從影印室往 G 的門口開始，裝備齊全 */
+  warpTo(where: 'g'): void {
+    if (where !== 'g') return;
+    this.setMode('dark');
+    for (const t of ['p_pickup', 'l1_return', 'l1_hr_msg', 'l1_neighbor_fight', 'l1_clock_1', 'l1_seat_shift', 'l1_stapler', 'l1_printer', 'l1_door_g', 'l1_copier_scare'])
+      this.triggers.add(t);
+    for (const id of ['l1_neighbor', 'l1_ambusher']) this.enemyById(id).remove();
+    const p = this.player;
+    p.hasFlashlight = true;
+    p.weapons = ['cutter', 'stapler'];
+    p.clip = p.clipSize;
+    p.reserve = 72;
+    this.switchWeapon('stapler', true);
+    this.showPages();
+    this.level.setDoorLocked('toG', false);
+    p.x = 30;
+    p.z = -4;
+    p.yaw = Math.PI / 2; // 面向西
+    this.saveCheckpoint('l1_clock_1', true);
+    this.updateObjective();
+    this.ui.hint('測試捷徑：G 開放辦公區‧東（存檔點在茶水間）', 4);
   }
 
   // ───────────────────── 模式切換 ─────────────────────
@@ -278,6 +376,7 @@ export class Game {
       this.exitLights.forEach((l) => (l.intensity = 2.2));
       this.clockLight.intensity = 1.8;
       this.copierLight.intensity = 0.9;
+      this.projLight.intensity = 1.2;
       this.level.setDoorLocked('pantry', false);
       for (const e of this.enemies) {
         if (e.def.id.startsWith('p_')) e.remove();
@@ -307,7 +406,7 @@ export class Game {
   }
 
   private addPickup(id: string, kind: PickupKind, x: number, z: number, saved: boolean): void {
-    const t = kind === 'battery' ? tex.battery : kind === 'ammo' ? tex.ammo : tex.medkit;
+    const t = kind === 'battery' ? tex.battery : kind === 'ammo' ? tex.ammo : kind === 'armor' ? tex.badge : tex.medkit;
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(0.4, 0.4),
       new THREE.MeshLambertMaterial({ map: t, alphaTest: 0.5, side: THREE.DoubleSide, emissive: 0x222222 }),
@@ -324,6 +423,7 @@ export class Game {
     const p = this.player;
     if (pk.kind === 'medkit') p.hp = Math.min(PLAYER.maxHp, p.hp + 25);
     if (pk.kind === 'health') p.hp = Math.min(PLAYER.maxHp, p.hp + 15);
+    if (pk.kind === 'armor') p.armor = Math.min(PLAYER.maxArmor, p.armor + 25);
     if (pk.kind === 'battery') p.battery = Math.min(1, p.battery + (pk.saved ? 0.4 : 0.2));
     const ammoAmount = pk.saved ? STAPLER.boxAmmo : 12;
     if (pk.kind === 'ammo') p.reserve = Math.min(STAPLER.maxReserve, p.reserve + ammoAmount);
@@ -333,6 +433,7 @@ export class Game {
       health: '血量 +15',
       battery: '電池',
       ammo: `訂書針 +${ammoAmount}`,
+      armor: '識別證套：護甲 +25',
     };
     this.ui.hint(names[pk.kind], 1.5);
   }
@@ -400,7 +501,7 @@ export class Game {
     add({
       id: 'clock', x: 36.5, z: 1.9, r: 1.5,
       label: () => (isPro() ? null : '打卡'),
-      act: () => this.clockIn(),
+      act: () => this.clockIn('l1_clock_1'),
     });
     add({
       id: 'vending', x: 37.7, z: 3.5, r: 1.6,
@@ -421,18 +522,49 @@ export class Game {
     });
     add({
       id: 'door_g', x: 29.4, z: -4, r: 1.6,
-      label: () => (isPro() ? null : this.level.lockedDoors.has('toG') ? '門' : '前往 開放辦公區‧東'),
+      label: () => (!isPro() && this.level.lockedDoors.has('toG') ? '門' : null),
+      act: () => this.ui.subtitle('「權限不足」', '門禁面板'),
+    });
+    // ── G 開放辦公區‧東 ──
+    add({
+      id: 'clock_2', x: 11.5, z: -14.4, r: 1.5,
+      label: () => (isPro() ? null : '打卡'),
+      act: () => this.clockIn('l1_clock_2'),
+    });
+    add({
+      id: 'door_h', x: 14, z: -14.6, r: 1.6,
+      label: () => (isPro() ? null : '陳組長辦公室'),
       act: () => {
-        if (this.level.lockedDoors.has('toG')) return this.ui.subtitle('「權限不足」', '門禁面板');
+        if (!this.triggers.has('l1_g_clear')) return this.ui.subtitle('「晨會進行中，請勿打擾。」', '門牌');
         this.input.clear();
         this.cb.onEnd({
           time: fmtTime(this.playTime),
           kills: this.stats.kills,
           executions: this.stats.executions,
           deaths: this.stats.deaths,
-          notes: ['note_found_01', 'note_found_03'].filter((k) => this.flags[k]).length,
+          notes: this.notesFound(),
         });
       },
+    });
+    add({
+      id: 'door_f', x: 27.4, z: -12, r: 1.5,
+      label: () => (!isPro() && this.level.lockedDoors.has('toF') ? '小會議室' : null),
+      act: () => this.ui.subtitle('「會議進行中」', '門牌'),
+    });
+    // ── F 小會議室 ──
+    add({
+      id: 'note_02', x: 32, z: -14.3, r: 1.6,
+      label: () => (this.flags.note_found_02 ? '白板' : '閱讀 白板上的文件'),
+      act: () => {
+        if (this.flags.note_found_02) return this.ui.subtitle('（第 1 版到第 46 版，全部被紅筆劃掉。）', '小穎');
+        this.collectNote('note_02', '交接文件　第 47 版', '行政 小美',
+          '主管意見（第 46 次）：格式再調整一下。<br>主管意見（第 45 次）：內容再豐富一點。<br>主管意見（第 44 次）：太長了，精簡。<br>……<br><br>最後一頁，用原子筆寫的：<br><b>我走不了。</b>');
+      },
+    });
+    add({
+      id: 'projection', x: 37.6, z: -13, r: 1.8,
+      label: () => '看 投影片',
+      act: () => this.ui.subtitle('留才策略 Q4：讓每一位同仁，都找不到離開的理由。', '投影片', 5),
     });
     add({
       id: 'board', x: 20, z: 16.8, r: 1.6,
@@ -500,9 +632,49 @@ export class Game {
 
   private updateObjective(): void {
     if (this.mode === 'prologue') return;
-    if (!this.triggers.has('l1_clock_1')) this.ui.objective('穿過辦公區，找到茶水間的打卡鐘');
-    else if (!this.triggers.has('l1_stapler')) this.ui.objective('茶水間北側：影印室');
-    else this.ui.objective('從影印室西側的門離開');
+    const t = this.triggers;
+    if (!t.has('l1_clock_1')) this.ui.objective('穿過辦公區，找到茶水間的打卡鐘');
+    else if (!t.has('l1_stapler')) this.ui.objective('茶水間北側：影印室');
+    else if (!t.has('l1_g_enter')) this.ui.objective('從影印室西側的門離開');
+    else if (!t.has('l1_all_rise')) this.ui.objective('穿過開放辦公區‧東');
+    else if (!t.has('l1_g_clear')) {
+      const left = [...G_IDS, ...F_IDS].filter((id) => this.enemyById(id).alive).length;
+      this.ui.objective(`晨會：撐過去（還剩 ${left} 人）`);
+    } else if (!t.has('l1_clock_2')) this.ui.objective('到陳組長辦公室門口打卡');
+    else this.ui.objective('進入陳組長辦公室');
+  }
+
+  /** 目前任務的目標位置（箭頭與任務欄距離用）；null 表示不指引 */
+  private objectiveTarget(): { x: number; y: number; z: number } | null {
+    const t = this.triggers;
+    if (this.mode === 'prologue') {
+      if (!t.has('p_pickup')) return { x: 10.5, y: 1.5, z: 9.6 };
+      return { x: 11, y: 2.3, z: 22.4 };
+    }
+    if (!t.has('l1_clock_1')) return { x: 36.5, y: 2.1, z: 1.4 };
+    if (!t.has('l1_stapler')) return { x: 34.5, y: 1.6, z: -5.5 };
+    if (!t.has('l1_g_enter')) return { x: 28.5, y: 2.2, z: -4 };
+    if (!t.has('l1_all_rise')) return null; // 讓玩家自己走進去
+    if (!t.has('l1_g_clear')) return null; // 打架時不指引
+    if (!t.has('l1_clock_2')) return { x: 11.5, y: 2.1, z: -14.8 };
+    return { x: 14, y: 2.4, z: -15.2 };
+  }
+
+  private updateArrow(): void {
+    const tg = settings.guideArrow && !this.cutscene ? this.objectiveTarget() : null;
+    const p = this.player;
+    const d = tg ? Math.hypot(tg.x - p.x, tg.z - p.z) : null;
+    this.ui.taskDistance(d);
+    if (!tg || d! < 1.4) {
+      this.arrow.visible = false;
+      return;
+    }
+    this.arrow.visible = true;
+    const bob = Math.sin(this.playTime * 3.2) * 0.08;
+    this.arrow.position.set(tg.x, tg.y + bob, tg.z);
+    this.arrow.rotation.y += 0.04;
+    // 停電後顏色暗一點，不要太出戲
+    (this.arrow.material as THREE.MeshBasicMaterial).opacity = this.mode === 'dark' ? 0.7 : 0.9;
   }
 
   // ───────────────────── E 影印室 ─────────────────────
@@ -706,6 +878,13 @@ export class Game {
       ps.mesh.rotation.x = -ps.fall * (Math.PI / 2);
       ps.mesh.position.set(ps.x, POSTER_Y - ps.fall * (POSTER_Y - 0.02), POSTER_Z + ps.fall * 0.4);
     }
+    // G 清場：天花板燈閃一下又熄
+    if (this.gFlash > 0) {
+      this.gFlash -= dt;
+      const on = this.gFlash > 0 && (settings.reduceFlicker ? true : Math.floor(this.gFlash * 10) % 3 === 0);
+      this.level.ceilingLightMat.emissiveIntensity = on ? 0.8 : 0;
+      this.ambient.intensity += on ? 0.6 : 0;
+    }
     // 影印機啟動：面板燈閃爍
     if (this.printerFlash > 0) {
       this.printerFlash -= dt;
@@ -719,6 +898,7 @@ export class Game {
   private onKill(_e: Enemy): void {
     this.stats.kills++;
     this.addPay(PAY.kill);
+    this.updateObjective();
   }
 
   private addPay(n: number): void {
@@ -738,6 +918,10 @@ export class Game {
       price: u.price,
       state: (u.soldOut ? 'soldout' : p.upgrades.has(u.id) ? 'owned' : p.overtimePay < u.price ? 'poor' : 'buy') as ShopState,
     }));
+    if (!this.cursorFree) {
+      this.cursorFree = true;
+      this.cb.setCursor?.(true);
+    }
     this.closeNote = this.ui.showShop(items, p.overtimePay, sel, (id, idx) => this.buy(id, idx), this.onModalClosed);
   }
 
@@ -791,23 +975,28 @@ export class Game {
       saveProfile();
     }
     this.openNote(title, author, body);
-    const n = ['note_found_01', 'note_found_03'].filter((k) => this.flags[k]).length;
+    const n = this.notesFound();
     setTimeout(() => this.ui.hint(`前離職者筆記 ${n}／15`, 2.5), 300);
   }
 
-  private clockIn(): void {
-    const busy = this.enemies.some((e) => e.alive && (e.state === 'chase' || e.state === 'windup') && e.distTo(this.player) < 12);
+  private notesFound(): number {
+    return NOTE_KEYS.filter((k) => this.flags[k]).length;
+  }
+
+  private clockIn(id: 'l1_clock_1' | 'l1_clock_2'): void {
+    const busy = this.enemies.some((e) => e.alive && (e.state === 'chase' || e.state === 'windup' || e.state === 'rising') && e.distTo(this.player) < 12);
     if (busy) {
       this.ui.subtitle('系統忙碌中。', '打卡鐘');
       return;
     }
-    this.clockCount++;
-    const minutes = 2 + (this.clockCount - 1) * 35;
+    // 關卡文件 §4：⏰1 是 10 小時 2 分、⏰2 是 10 小時 37 分；重複打卡每次多 1 分
+    const n = (this.clockCounts[id] = (this.clockCounts[id] ?? 0) + 1);
+    const minutes = (id === 'l1_clock_2' ? 37 : 2) + (n - 1);
     sfx.beep();
     this.player.battery = 1;
     const first = !this.triggers.has('l1_clock_1');
-    this.triggers.add('l1_clock_1');
-    const ok = this.saveCheckpoint('l1_clock_1');
+    this.triggers.add(id);
+    const ok = this.saveCheckpoint(id);
     this.ui.stampFx(ok ? '✓ 已打卡' : '！檔案寫入失敗');
     this.ui.subtitle(`打卡成功。您今天已工作 10 小時 ${minutes} 分。`, '打卡鐘', 4);
     if (first) setTimeout(() => this.ui.hint('打卡＝存檔。手電筒也充滿了。', 4), 800);
@@ -898,8 +1087,10 @@ export class Game {
       for (const a of ['attack', 'interact', 'execute', 'reload', 'switch', 'w1', 'w2'] as const) this.input.consume(a);
     }
     this.updateEffects(dt);
+    this.updateSummons(dt);
     this.updatePickups(dt);
-    this.updateTriggers();
+    this.updateTriggers(dt);
+    this.updateArrow();
     this.updateAmbience(dt);
     this.sync();
   }
@@ -979,7 +1170,7 @@ export class Game {
     let best: Enemy | null = null;
     let bestD = Infinity;
     for (const e of this.enemies) {
-      if (!e.alive) continue;
+      if (!e.alive || !e.mesh.visible) continue;
       const dx = e.x - p.x;
       const dz = e.z - p.z;
       const d = Math.hypot(dx, dz);
@@ -1060,6 +1251,7 @@ export class Game {
       this.stats.executions++;
       this.addPay(PAY.execution);
       this.dropFromExecution(e);
+      this.updateObjective();
     }
     if (ex.t >= 1.0) {
       this.exec = null;
@@ -1116,6 +1308,7 @@ export class Game {
       if (Math.hypot(pk.x - p.x, pk.z - p.z) < 0.8) {
         if ((pk.kind === 'health' || pk.kind === 'medkit') && p.hp >= PLAYER.maxHp) continue;
         if (pk.kind === 'ammo' && (!p.weapons.includes('stapler') || p.reserve >= STAPLER.maxReserve)) continue;
+        if (pk.kind === 'armor' && p.armor >= PLAYER.maxArmor) continue;
         this.takePickup(pk);
       }
     }
@@ -1138,7 +1331,133 @@ export class Game {
     this.cb.onDeath({ cause: this.deathCause || '過勞', time: fmtTime(this.lifeTime) });
   }
 
-  private updateTriggers(): void {
+  /** 全員起立（關卡文件 §4 G）：6 隻陸續起身，10 秒後小會議室放出 2 隻 */
+  private triggerAllRise(): void {
+    this.triggers.add('l1_all_rise');
+    sfx.chime();
+    setTimeout(() => this.ui.subtitle('全員起立！現在開始晨會。', '小創（廣播）', 4), 900);
+    const order = G_IDS.map((id) => this.enemyById(id)).filter((e) => e.alive && e.state === 'seated')
+      .sort((a, b) => a.distTo(this.player) - b.distTo(this.player));
+    // 近的先站：1.4 秒後開始，每隻間隔 0.35 秒
+    order.forEach((e, i) => this.riseQueue.push({ e, t: 1.4 + i * 0.35 }));
+    this.reinforceT = REINFORCE_DELAY;
+    this.updateObjective();
+  }
+
+  private openMeetingRoom(): void {
+    this.triggers.add('l1_f_open');
+    this.level.setDoorLocked('toF', false);
+    sfx.doorUnlock();
+    // 增援在小會議室門口被「召喚」出來（綠色召喚陣）
+    this.summon(this.enemyById('l1_f1'), 26.4, -12.6, 0);
+    this.summon(this.enemyById('l1_f2'), 25.2, -10.9, 0.5);
+    this.ui.subtitle('（小會議室的門開了……地上亮起綠光。）', '', 3);
+  }
+
+  /** 在 (x, z) 畫召喚陣，delay 秒後開始，SUMMON_TIME 秒後敵人出現並開始追擊 */
+  summon(e: Enemy, x: number, z: number, delay = 0): void {
+    if (!e.alive) return;
+    e.x = x;
+    e.z = z;
+    e.mesh.visible = false;
+    const ring = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.4, 2.4),
+      new THREE.MeshBasicMaterial({ map: tex.summon, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, 0.03, z);
+    const column = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.75, 0.95, 3, 12, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0x4dff88, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }),
+    );
+    column.position.set(x, 1.5, z);
+    const light = new THREE.PointLight(0x4dff88, 0, 7, 1.3);
+    light.position.set(x, 0.6, z);
+    this.scene.add(ring, column, light);
+    this.summons.push({ e, delay, t: 0, ring, column, light, done: false });
+  }
+
+  private updateSummons(dt: number): void {
+    for (const s of this.summons) {
+      if (s.delay > 0) {
+        s.delay -= dt;
+        if (s.delay <= 0) sfx.summon();
+        continue;
+      }
+      if (s.t === 0) sfx.summon();
+      s.t += dt;
+      const ringMat = s.ring.material as THREE.MeshBasicMaterial;
+      const colMat = s.column.material as THREE.MeshBasicMaterial;
+      s.ring.rotation.z += dt * 2.2;
+      if (s.t < SUMMON_TIME) {
+        const k = s.t / SUMMON_TIME;
+        const pulse = settings.reduceFlicker ? 1 : 0.8 + 0.2 * Math.sin(s.t * 18);
+        s.ring.scale.setScalar(0.25 + 0.75 * Math.min(1, k * 2.5));
+        ringMat.opacity = Math.min(1, k * 3) * pulse;
+        colMat.opacity = 0.45 * k * pulse;
+        s.column.scale.set(1, 0.2 + 0.8 * k, 1);
+        s.column.position.y = 1.5 * (0.2 + 0.8 * k);
+        s.light.intensity = 3.5 * k * pulse;
+      } else {
+        if (!s.done) {
+          s.done = true;
+          s.e.ambush();
+          sfx.rise();
+          this.player.shake = Math.max(this.player.shake, 0.35);
+        }
+        const f = Math.max(0, 1 - (s.t - SUMMON_TIME) / SUMMON_FADE);
+        ringMat.opacity = f;
+        colMat.opacity = 0.45 * f;
+        s.light.intensity = 3.5 * f;
+      }
+    }
+    for (const s of this.summons) {
+      if (s.t < SUMMON_TIME + SUMMON_FADE) continue;
+      this.scene.remove(s.ring, s.column, s.light);
+      s.ring.geometry.dispose();
+      s.column.geometry.dispose();
+      (s.ring.material as THREE.Material).dispose();
+      (s.column.material as THREE.Material).dispose();
+    }
+    this.summons = this.summons.filter((s) => s.t < SUMMON_TIME + SUMMON_FADE);
+  }
+
+  private clearOffice(): void {
+    this.triggers.add('l1_g_clear');
+    this.gFlash = settings.reduceFlicker ? 0.25 : 0.7;
+    sfx.blackout();
+    setTimeout(() => this.ui.subtitle('……安靜下來了。', '小穎', 3), 900);
+    setTimeout(() => this.ui.hint('小會議室的門開著，可以進去看看（支線）', 4), 2600);
+    this.updateObjective();
+  }
+
+  private updateGFight(dt: number): void {
+    const p = this.player;
+    const t = this.triggers;
+    if (!t.has('l1_g_enter') && REGION.officeEast(p.x, p.z)) {
+      t.add('l1_g_enter');
+      this.updateObjective();
+    }
+    if (!t.has('l1_all_rise') && t.has('l1_g_enter')) {
+      // 走到區域中央，或先動手打了其中一隻
+      const provoked = G_IDS.some((id) => this.enemyById(id).state !== 'seated');
+      if ((REGION.officeEast(p.x, p.z) && p.x < 18) || provoked) this.triggerAllRise();
+    }
+    for (const q of this.riseQueue) {
+      q.t -= dt;
+      if (q.t <= 0) q.e.rise();
+    }
+    this.riseQueue = this.riseQueue.filter((q) => q.t > 0);
+    if (this.reinforceT > 0) {
+      this.reinforceT -= dt;
+      if (this.reinforceT <= 0 && !t.has('l1_f_open')) this.openMeetingRoom();
+    }
+    if (t.has('l1_f_open') && !t.has('l1_g_clear') && [...G_IDS, ...F_IDS].every((id) => !this.enemyById(id).alive)) {
+      this.clearOffice();
+    }
+  }
+
+  private updateTriggers(dt: number): void {
     if (this.mode !== 'dark') {
       // 序章：同事道別（都沒有轉頭）
       for (const e of this.enemies) {
@@ -1178,6 +1497,7 @@ export class Game {
     if (!this.triggers.has('l1_copier_scare') && this.triggers.has('l1_stapler') && REGION.copier(p.x, p.z) && p.x < 32) {
       this.triggerAmbush();
     }
+    this.updateGFight(dt);
     if (!this.triggers.has('l1_shop_hint') && this.triggers.has('l1_clock_1') && p.overtimePay > 0 && REGION.pantry(p.x, p.z)) {
       this.triggers.add('l1_shop_hint');
       this.ui.hint('茶水間的「員工福利販賣機」可以用加班費買升級', 4);

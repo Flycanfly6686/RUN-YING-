@@ -1,5 +1,5 @@
 // 輸入：鍵盤滑鼠（Pointer Lock）＋手機觸控（UI 文件 §8.3、§15、§16）
-import { lookSpeed } from './settings';
+import { lookSpeed, lookSpeedY } from './settings';
 
 export type Action =
   | 'attack'
@@ -67,7 +67,7 @@ export class Input {
     document.addEventListener('mousemove', (e) => {
       if (!this.enabled || !this.locked) return;
       this.lookX += e.movementX * lookSpeed();
-      this.lookY += e.movementY * lookSpeed();
+      this.lookY += e.movementY * lookSpeedY();
     });
   }
 
@@ -207,7 +207,7 @@ export class Input {
       for (const t of Array.from(e.changedTouches)) {
         if (t.identifier !== lookId) continue;
         this.lookX += (t.clientX - lx) * lookSpeed() * 1.6;
-        this.lookY += (t.clientY - ly) * lookSpeed() * 1.6;
+        this.lookY += (t.clientY - ly) * lookSpeedY() * 1.6;
         lx = t.clientX;
         ly = t.clientY;
       }

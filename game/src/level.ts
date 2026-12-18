@@ -1,4 +1,4 @@
-// 12F 地圖（關卡文件 §2）。目前做到 A 電梯廳、B/C 開放辦公區‧西、D 茶水間、E 影印室。
+// 12F 地圖（關卡文件 §2）。目前做到 A 電梯廳、B/C 開放辦公區‧西、D 茶水間、E 影印室、G 開放辦公區‧東、F 小會議室。
 // 座標：一格＝1 公尺。x 往東，z 往南（北＝-z）。格子 (x,z) 佔 [x,x+1]×[z,z+1]。
 // 茶水間以北的區域（影印室、之後的 G/H/F/I）用負的 z，現有座標不必改動。
 import * as THREE from 'three';
@@ -8,7 +8,7 @@ import { tex } from './textures';
 export const W = 40;
 export const H = 24;
 /** 最北邊的格子列 */
-export const Z_MIN = -10;
+export const Z_MIN = -16;
 export const NZ = H - Z_MIN;
 export const CELLS = W * NZ;
 export const WALL_H = 3;
@@ -41,12 +41,36 @@ const DESK_ROWS: Array<[number, number]> = [
   [3, 4],
   [8, 9],
 ];
+/** G 開放辦公區‧東：隔板座位 ×6（3 欄 × 2 排） */
+const CLUSTER_X_G: Array<[number, number]> = [
+  [4, 7],
+  [12, 15],
+  [20, 23],
+];
+const DESK_ROWS_G: Array<[number, number]> = [
+  [-12, -11],
+  [-5, -4],
+];
+/** 每一組隔板座位：x0–x1，北排桌子 zN、南排桌子 zS */
+const BLOCKS: Array<{ x0: number; x1: number; zN: number; zS: number }> = [
+  ...CLUSTER_X.flatMap(([x0, x1]) => DESK_ROWS.map(([zN, zS]) => ({ x0, x1, zN, zS }))),
+  ...CLUSTER_X_G.flatMap(([x0, x1]) => DESK_ROWS_G.map(([zN, zS]) => ({ x0, x1, zN, zS }))),
+];
+/** G 區的柱子（掩體） */
+export const PILLARS: Array<[number, number]> = [
+  [10, -8],
+  [18, -8],
+];
 
 export const REGION = {
   /** C 開放辦公區（含 B 小穎的座位） */
   officeWest: (x: number, z: number) => x > 1 && x < 28 && z > 1 && z < 15,
   pantry: (x: number, z: number) => x > 29 && x < 39 && z > 0 && z < 15,
-  copier: (x: number, z: number) => x > 29 && x < 39 && z < 0,
+  copier: (x: number, z: number) => x > 29 && x < 39 && z < 0 && z > -10,
+  /** G 開放辦公區‧東 */
+  officeEast: (x: number, z: number) => x > 1 && x < 28 && z < 0 && z > -16,
+  /** F 小會議室 */
+  meeting: (x: number, z: number) => x > 29 && x < 39 && z < -10,
   hall: (_x: number, z: number) => z > 16,
 };
 
@@ -55,6 +79,10 @@ export const DOORS: Record<string, DoorDef> = {
   pantry: { id: 'pantry', cells: [[28, 10], [28, 11]], x: 28.5, z: 11, alongX: false },
   // E 影印室 → G 開放辦公區‧東（撿起訂書機後解鎖）
   toG: { id: 'toG', cells: [[28, -5], [28, -4]], x: 28.5, z: -4, alongX: false },
+  // G → F 小會議室（「全員起立」10 秒後打開，放增援出來）
+  toF: { id: 'toF', cells: [[28, -13], [28, -12]], x: 28.5, z: -12, alongX: false },
+  // G → H 陳組長辦公室（頭目戰，下一個版本）
+  toH: { id: 'toH', cells: [[13, -16], [14, -16]], x: 14, z: -15.5, alongX: true },
 };
 
 export class Level {
@@ -69,6 +97,7 @@ export class Level {
   ceilingLightMat!: THREE.MeshLambertMaterial;
   exitSignMat!: THREE.MeshLambertMaterial;
   copierMat!: THREE.MeshLambertMaterial;
+  projectionMat!: THREE.MeshLambertMaterial;
 
   constructor() {
     this.buildGrid();
@@ -86,8 +115,8 @@ export class Level {
       for (let x = 0; x < W; x++) {
         let wall: boolean;
         if (z < 0) {
-          // 北側：目前只有 E 影印室（x 29–38），其餘之後再開
-          wall = z === Z_MIN || x <= 28 || x >= W - 1;
+          // 北側：G（x 1–27）｜E 影印室（x 29–38，z -9～-1）／F 小會議室（x 29–38，z -15～-11）
+          wall = z === Z_MIN || x === 0 || x === 28 || x >= W - 1 || (x > 28 && z === -10);
         } else {
           wall = z === 0 || z === H - 1 || x === 0 || x === W - 1 || z === 15 || (x === 28 && z < 15);
         }
@@ -98,15 +127,19 @@ export class Level {
         this.cells[this.idx(x, z)] = wall ? 1 : 0;
       }
     // 桌子與座位
-    for (const [x0, x1] of CLUSTER_X)
-      for (const [zN, zS] of DESK_ROWS) {
-        for (let x = x0; x <= x1; x++) {
-          this.cells[this.idx(x, zN)] = 2;
-          this.cells[this.idx(x, zS)] = 2;
-          this.seats.push({ x: x + 0.5, z: zN - 0.5, dir: 1, monitorZ: zN + 0.55 });
-          this.seats.push({ x: x + 0.5, z: zS + 1.5, dir: -1, monitorZ: zS + 0.45 });
-        }
+    for (const { x0, x1, zN, zS } of BLOCKS)
+      for (let x = x0; x <= x1; x++) {
+        this.cells[this.idx(x, zN)] = 2;
+        this.cells[this.idx(x, zS)] = 2;
+        this.seats.push({ x: x + 0.5, z: zN - 0.5, dir: 1, monitorZ: zN + 0.55 });
+        this.seats.push({ x: x + 0.5, z: zS + 1.5, dir: -1, monitorZ: zS + 0.45 });
       }
+    // G：柱子、靠北牆的影印機
+    for (const [x, z] of PILLARS) this.cells[this.idx(x, z)] = 1;
+    this.cells[this.idx(24, -15)] = 2;
+    this.cells[this.idx(25, -15)] = 2;
+    // F 小會議室：會議桌
+    for (let x = 32; x <= 35; x++) for (const z of [-13, -12]) this.cells[this.idx(x, z)] = 2;
     // 茶水間
     for (let z = 7; z <= 12; z++) this.cells[this.idx(38, z)] = 2; // 流理台
     for (const [x, z] of [[33, 6], [34, 6], [33, 7], [34, 7]]) this.cells[this.idx(x, z)] = 2; // 桌子
@@ -297,7 +330,7 @@ export class Level {
         wallGeos.push(g);
       }
     // 門口上方的橫樑
-    for (const [x, z] of [[6, 15], [7, 15], [28, 10], [28, 11], [33, 0], [34, 0], [28, -5], [28, -4]]) {
+    for (const [x, z] of [[6, 15], [7, 15], [28, 10], [28, 11], [33, 0], [34, 0], [28, -5], [28, -4], [28, -13], [28, -12], [13, -16], [14, -16]]) {
       const g = new THREE.BoxGeometry(1, 0.6, 1);
       g.translate(x + 0.5, WALL_H - 0.3, z + 0.5);
       wallGeos.push(g);
@@ -310,8 +343,8 @@ export class Level {
     const monGeos: THREE.BufferGeometry[] = [];
     const scrGeos: THREE.BufferGeometry[] = [];
     const chairGeos: THREE.BufferGeometry[] = [];
-    for (const [x0, x1] of CLUSTER_X)
-      for (const [zN, zS] of DESK_ROWS) {
+    for (const { x0, x1, zN, zS } of BLOCKS) {
+      {
         for (let x = x0; x <= x1; x++)
           for (const z of [zN, zS]) {
             const g = new THREE.BoxGeometry(1, 0.75, 1);
@@ -329,6 +362,7 @@ export class Level {
         capB.translate(len, 0, 0);
         partGeos.push(capA, capB);
       }
+    }
     for (const s of this.seats) {
       const mon = new THREE.BoxGeometry(0.5, 0.36, 0.06);
       mon.translate(s.x, 0.97, s.monitorZ);
@@ -432,6 +466,40 @@ export class Level {
     sign3.rotation.y = Math.PI / 2;
     sign3.position.set(29.01, 2.65, -4);
     this.group.add(sign3);
+
+    // ── G 開放辦公區‧東 ──
+    // 靠北牆的影印機（掩體）
+    const gCopier = new THREE.Mesh(new THREE.BoxGeometry(2, 1.2, 0.95), lambert(tex.copier));
+    gCopier.position.set(25, 0.6, -14.5);
+    this.group.add(gCopier);
+    // 打卡鐘 #2（陳組長辦公室門口，北牆）
+    const clock2 = new THREE.Mesh(
+      new THREE.BoxGeometry(0.5, 0.75, 0.2),
+      new THREE.MeshLambertMaterial({ map: tex.clock, emissive: 0x335533, emissiveMap: tex.clock }),
+    );
+    clock2.position.set(11.5, 1.35, -14.9);
+    this.group.add(clock2);
+    // 陳組長辦公室門上的出口燈
+    const sign4 = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.3), this.exitSignMat);
+    sign4.position.set(14, 2.65, -14.99);
+    this.group.add(sign4);
+
+    // ── F 小會議室 ──
+    const meetTable = new THREE.Mesh(new THREE.BoxGeometry(4, 0.75, 2), lambert(tex.desk));
+    meetTable.position.set(34, 0.375, -12);
+    this.group.add(meetTable);
+    const wb = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.2), lambert(tex.whiteboard));
+    wb.position.set(32, 1.5, -14.99);
+    this.group.add(wb);
+    // 投影：投在東牆上，自己發光
+    this.projectionMat = new THREE.MeshLambertMaterial({ map: tex.projection, emissive: 0xffffff, emissiveMap: tex.projection, emissiveIntensity: 0.85 });
+    const proj = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.5), this.projectionMat);
+    proj.rotation.y = -Math.PI / 2;
+    proj.position.set(38.99, 1.6, -13);
+    this.group.add(proj);
+    const projector = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.15, 0.3), lambert(tex.plastic));
+    projector.position.set(34.6, 0.83, -12.4);
+    this.group.add(projector);
 
     // 可上鎖的門
     for (const d of Object.values(DOORS)) {

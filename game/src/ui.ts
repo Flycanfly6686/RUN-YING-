@@ -62,8 +62,8 @@ export class UI {
         <div class="bar armor"><span class="lbl">護甲</span><div class="track"><div class="fill"></div></div><span class="num">0</span></div>
         <div class="bar battery"><span class="lbl">電量</span><div class="track"><div class="fill"></div></div><span class="num">100%</span></div>
         <div class="stamps"><span class="lbl">離職單</span><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="tasks hidden"><div class="tasks-head"></div><div class="task-done"></div><div class="task-now"><span class="task-text"></span><span class="task-dist"></span></div></div>
       </div>
-      <div class="objective"></div>
       <div class="crosshair"></div>
       <div class="prompt"></div>
       <div class="exec">［F］處決</div>
@@ -348,10 +348,12 @@ export class UI {
     const s = this.open('dialog', `
       <div class="win wide"><div class="win-title">${w('辦公室規章', '設定')}</div><div class="win-body settings">
         <label>主音量 <input type="range" min="0" max="100" data-k="master"><span></span></label>
-        <label>滑鼠／觸控靈敏度 <input type="range" min="0" max="100" data-k="sensitivity"><span></span></label>
+        <label>水平靈敏度 <input type="range" min="0" max="100" data-k="sensitivity"><span></span></label>
+        <label>垂直靈敏度 <input type="range" min="0" max="100" data-k="sensitivityY"><span></span></label>
         <label>亮度 <input type="range" min="0" max="100" data-k="brightness"><span></span></label>
         <label class="chk"><input type="checkbox" data-k="reduceFlicker"> 減少畫面閃爍與晃動</label>
         <label class="chk"><input type="checkbox" data-k="officeWording"> 辦公室用語</label>
+        <label class="chk"><input type="checkbox" data-k="guideArrow"> 目標箭頭</label>
         <div class="btn-row">
           <button class="sbtn" data-act="reset">還原預設</button>
           ${inGame ? '' : '<button class="sbtn warn" data-act="clear">清除所有資料</button>'}
@@ -495,8 +497,8 @@ export class UI {
   showEnd(stats: { time: string; kills: number; executions: number; deaths: number; notes: number }, onMenu: () => void): void {
     const s = this.open('dialog', `
       <div class="win wide"><div class="win-title">技術原型到此結束</div><div class="win-body credits">
-        <p>開放辦公區‧東與之後的內容會在下一個版本加入。</p>
-        <p class="kpi">遊玩時間 <b>${stats.time}</b>　擊倒 <b>${stats.kills}</b>　處決 <b>${stats.executions}</b>　被慰留 <b>${stats.deaths}</b>　筆記 <b>${stats.notes}/2</b></p>
+        <p>陳組長的頭目戰與之後的內容會在下一個版本加入。</p>
+        <p class="kpi">遊玩時間 <b>${stats.time}</b>　擊倒 <b>${stats.kills}</b>　處決 <b>${stats.executions}</b>　被慰留 <b>${stats.deaths}</b>　筆記 <b>${stats.notes}/3</b></p>
         <p>感謝試玩！</p>
       </div></div>`);
     this.menu(s.querySelector('.win-body')!, [{ label: '回主選單', action: onMenu }]);
@@ -580,7 +582,7 @@ export class UI {
         <div class="win-body">
           <p class="vend-pay">加班費餘額：<b>${pay}</b></p>
           <div class="vend-list"></div>
-          <p class="vend-help">${isTouch ? '點選品項購買' : 'W／S 選擇　E／Enter 購買　左鍵 離開'}</p>
+          <p class="vend-help">${isTouch ? '點選品項購買' : '滑鼠點選或 W／S＋E 購買　Esc 離開'}</p>
           <button class="vend-close">離開</button>
         </div>
       </div>`);
@@ -594,7 +596,8 @@ export class UI {
         <span class="vd">${it.desc}</span>
         <span class="vp">${it.state === 'soldout' ? '—' : `$${it.price}`}</span>
         <span class="vt">${tag[it.state]}</span>`);
-      r.addEventListener('mouseenter', () => setSel(i));
+      // 滑鼠真的移動才換選取（剛打開時游標停在畫面中央，不要搶走鍵盤的選取）
+      r.addEventListener('mousemove', () => sel !== i && setSel(i));
       r.addEventListener('click', (e) => {
         e.stopPropagation();
         onBuy(it.id, i);
@@ -617,6 +620,10 @@ export class UI {
       onClose();
     };
     s.querySelector('.vend-close')!.addEventListener('click', close);
+    // 點視窗外面也是離開
+    s.addEventListener('click', (e) => {
+      if (e.target === s) close();
+    });
     setTimeout(() => {
       if (this.screen !== s) return;
       this.bindKeys((e) => {
@@ -629,7 +636,7 @@ export class UI {
         } else if (['KeyE', 'Enter', 'Space'].includes(e.code)) {
           e.preventDefault();
           onBuy(items[sel].id, sel);
-        } else if (e.code === 'Backspace') close();
+        } else if (e.code === 'Backspace' || e.code === 'Escape') close();
       });
     }, 200);
     return close;
@@ -697,8 +704,28 @@ export class UI {
     sfx.notify();
   }
 
+  /** 任務欄：目前要做的事；換新任務時，上一個打勾劃掉 */
+  private taskNow = '';
   objective(text: string): void {
-    this.hud.querySelector<HTMLElement>('.objective')!.textContent = text ? `▸ ${text}` : '';
+    if (text === this.taskNow) return;
+    const box = this.hud.querySelector<HTMLElement>('.tasks')!;
+    box.querySelector<HTMLElement>('.tasks-head')!.textContent = w('今日待辦', '任務');
+    const done = box.querySelector<HTMLElement>('.task-done')!;
+    done.textContent = this.taskNow ? `☑ ${this.taskNow}` : '';
+    this.taskNow = text;
+    box.querySelector<HTMLElement>('.task-text')!.textContent = text ? `☐ ${text}` : '';
+    box.classList.toggle('hidden', !text);
+    const now = box.querySelector<HTMLElement>('.task-now')!;
+    now.classList.remove('fresh');
+    void now.offsetWidth;
+    now.classList.add('fresh');
+  }
+
+  /** 任務欄的距離（公尺）；null 表示不顯示 */
+  taskDistance(m: number | null): void {
+    const e = this.hud.querySelector<HTMLElement>('.task-dist')!;
+    const t = m === null || m < 2 ? '' : `${Math.round(m)} m`;
+    if (e.textContent !== t) e.textContent = t;
   }
 
   stampFx(text = '✓ 已打卡'): void {

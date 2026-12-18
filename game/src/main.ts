@@ -82,6 +82,14 @@ function newGame(): void {
 }
 
 function startNew(): void {
+  // 測試捷徑：網址加 ?at=g 直接從 G 區開始
+  if (new URLSearchParams(location.search).get('at') === 'g') {
+    deleteSave();
+    createGame();
+    game!.warpTo('g');
+    enterPlay();
+    return;
+  }
   // 第一次開新遊戲：先看一次遊戲指引（關閉的點擊／按鍵也能用來鎖定滑鼠）
   if (!profile.guideSeen) {
     profile.guideSeen = true;
@@ -109,7 +117,7 @@ function continueGame(): void {
 
 function createGame(): void {
   disposeGame();
-  game = new Game(ui, input, { onDeath, onEnd });
+  game = new Game(ui, input, { onDeath, onEnd, setCursor });
   resize();
 }
 
@@ -128,6 +136,19 @@ function enterPlay(): void {
   input.enabled = true;
   setState('playing');
   if (!isTouch) {
+    void input.requestLock().then((ok) => {
+      if (!ok && state === 'playing') waitForClick();
+    });
+  }
+}
+
+/** 販賣機開著時放開滑鼠（不算暫停）；關掉後鎖回去 */
+let cursorFree = false;
+function setCursor(free: boolean): void {
+  if (isTouch) return;
+  cursorFree = free;
+  if (free) input.releaseLock();
+  else if (state === 'playing') {
     void input.requestLock().then((ok) => {
       if (!ok && state === 'playing') waitForClick();
     });
@@ -178,7 +199,7 @@ document.addEventListener('pointerlockchange', () => {
   if (isTouch) return;
   if (input.locked) {
     if (state === 'paused') backToPlay();
-  } else if (state === 'playing') {
+  } else if (state === 'playing' && !cursorFree) {
     // Esc 會強制解除鎖定 → 直接開暫停選單
     pause();
   }
@@ -196,7 +217,9 @@ window.addEventListener('blur', () => {
 });
 
 // 遊戲中離開頁面的提示
+// 開發版（start.bat）每次存檔會自動重新整理，不跳離開確認
 window.addEventListener('beforeunload', (e) => {
+  if (import.meta.env.DEV) return;
   if (state === 'playing' || state === 'paused') e.preventDefault();
 });
 

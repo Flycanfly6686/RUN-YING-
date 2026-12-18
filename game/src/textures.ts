@@ -357,6 +357,111 @@ export const tex = {
     for (let y = 4; y < 11; y += 2) g.fillRect(2, y, 6 + ((y * 7) % 6), 1);
   }),
 
+  // 護甲：識別證套（藍色掛繩＋透明卡套）
+  badge: canvasTexture(16, 16, (g) => {
+    g.fillStyle = '#2f5d8a';
+    g.fillRect(4, 0, 2, 6);
+    g.fillRect(10, 0, 2, 6);
+    g.fillStyle = '#cfd8e0';
+    g.fillRect(3, 5, 10, 10);
+    g.fillStyle = '#f4f6f8';
+    g.fillRect(4, 6, 8, 8);
+    g.fillStyle = '#6ee07a';
+    g.fillRect(5, 7, 3, 3); // 照片
+    g.fillStyle = '#555';
+    g.fillRect(9, 8, 2, 1);
+    g.fillRect(5, 12, 6, 1);
+  }),
+
+  // F 小會議室白板：被紅筆改了很多次的交接文件
+  whiteboard: canvasTexture(48, 24, (g, w, h) => {
+    g.fillStyle = '#9aa0a6';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#eef0f0';
+    g.fillRect(1, 1, w - 2, h - 2);
+    g.fillStyle = '#2a3b6a';
+    for (let y = 4; y < 20; y += 3) g.fillRect(4, y, 14 + ((y * 5) % 9), 1);
+    g.fillStyle = '#d2352c';
+    for (let i = 0; i < 5; i++) g.fillRect(4, 5 + i * 3, 18, 1); // 一條條劃掉
+    g.fillRect(28, 4, 14, 1);
+    g.fillRect(28, 6, 10, 1);
+    g.fillStyle = '#f2efe4';
+    g.fillRect(30, 10, 12, 10); // 夾著的文件
+    g.fillStyle = '#7a6f55';
+    g.fillRect(32, 12, 8, 1);
+    g.fillRect(32, 14, 6, 1);
+    g.fillRect(32, 16, 7, 1);
+    g.fillStyle = '#333';
+    g.fillRect(35, 9, 2, 2);
+  }),
+
+  // 投影機投在牆上的畫面：「留才策略 Q4」（預告 9F）
+  projection: canvasTexture(64, 36, (g, w, h) => {
+    g.fillStyle = '#d6e4f0';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#2a4f7a';
+    g.fillRect(0, 0, w, 10);
+    // 「Q4」手畫像素字
+    g.fillStyle = '#ffffff';
+    g.fillRect(4, 2, 5, 1); g.fillRect(4, 7, 5, 1); g.fillRect(3, 3, 1, 4); g.fillRect(9, 3, 1, 4); g.fillRect(8, 7, 2, 2);
+    g.fillRect(13, 2, 1, 4); g.fillRect(13, 5, 5, 1); g.fillRect(16, 2, 1, 7);
+    g.fillStyle = '#9fc0e0';
+    g.fillRect(22, 4, 30, 2);
+    // 長條圖：一路往下
+    g.fillStyle = '#2a4f7a';
+    g.fillRect(5, 14, 5, 18);
+    g.fillRect(13, 19, 5, 13);
+    g.fillRect(21, 24, 5, 8);
+    g.fillRect(29, 29, 5, 3);
+    g.fillStyle = '#d2352c';
+    g.fillRect(38, 14, 22, 2);
+    g.fillRect(38, 19, 16, 2);
+    g.fillRect(38, 24, 19, 2);
+    g.fillStyle = '#e8a33d';
+    g.fillRect(40, 28, 14, 5);
+  }),
+
+  // 召喚陣：綠色雙圈＋符文（敵人出現前畫在地上）
+  summon: canvasTexture(64, 64, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    const c = 32;
+    const ring = (r: number, t: number, col: string) => {
+      g.fillStyle = col;
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) {
+          const d = Math.hypot(x + 0.5 - c, y + 0.5 - c);
+          if (d >= r - t && d < r) g.fillRect(x, y, 1, 1);
+        }
+    };
+    ring(31, 2, '#7dffb0');
+    ring(26, 1, '#3fe07a');
+    ring(14, 1, '#3fe07a');
+    // 六芒星
+    g.strokeStyle = '#5cff98';
+    g.lineWidth = 1;
+    for (const off of [0, Math.PI / 3]) {
+      g.beginPath();
+      for (let k = 0; k <= 3; k++) {
+        const a = off + (k * 2 * Math.PI) / 3 - Math.PI / 2;
+        const x = c + Math.cos(a) * 25;
+        const y = c + Math.sin(a) * 25;
+        if (k === 0) g.moveTo(x, y);
+        else g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+    // 外圈符文
+    g.fillStyle = '#b8ffd2';
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      const x = Math.round(c + Math.cos(a) * 28.5);
+      const y = Math.round(c + Math.sin(a) * 28.5);
+      g.fillRect(x - 1, y - 1, 2, 2);
+    }
+    g.fillStyle = '#e8fff0';
+    g.fillRect(c - 2, c - 2, 4, 4);
+  }),
+
   note: canvasTexture(8, 8, (g) => {
     g.fillStyle = '#f6eeb8';
     g.fillRect(0, 0, 8, 8);

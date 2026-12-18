@@ -3,10 +3,13 @@
 export interface Settings {
   version: number;
   master: number; // 0–100
-  sensitivity: number; // 0–100
+  sensitivity: number; // 0–100（水平）
+  sensitivityY: number; // 0–100（垂直）
   brightness: number; // 0–100
   reduceFlicker: boolean;
   officeWording: boolean;
+  /** 目標箭頭＋任務欄距離 */
+  guideArrow: boolean;
 }
 
 const KEY = 'xyk_settings';
@@ -16,9 +19,11 @@ export const DEFAULT_SETTINGS: Settings = {
   version: SETTINGS_VERSION,
   master: 70,
   sensitivity: 50,
+  sensitivityY: 50,
   brightness: 50,
   reduceFlicker: false,
   officeWording: true,
+  guideArrow: true,
 };
 
 function load(): Settings {
@@ -26,7 +31,10 @@ function load(): Settings {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       // 新增設定時自動補預設值
-      return { ...DEFAULT_SETTINGS, ...JSON.parse(raw), version: SETTINGS_VERSION };
+      const saved = JSON.parse(raw);
+      // 舊設定只有一個靈敏度：垂直沿用同一個值
+      if (saved.sensitivityY === undefined && typeof saved.sensitivity === 'number') saved.sensitivityY = saved.sensitivity;
+      return { ...DEFAULT_SETTINGS, ...saved, version: SETTINGS_VERSION };
     }
   } catch {
     /* 無痕模式或資料損毀：用預設值 */
@@ -56,7 +64,12 @@ export function resetSettings(): void {
   saveSettings();
 }
 
-/** 滑鼠靈敏度：每像素旋轉的弧度 */
+/** 滑鼠靈敏度：每像素旋轉的弧度（水平） */
 export function lookSpeed(): number {
   return 0.0006 + (settings.sensitivity / 100) * 0.004;
+}
+
+/** 垂直靈敏度 */
+export function lookSpeedY(): number {
+  return 0.0006 + (settings.sensitivityY / 100) * 0.004;
 }

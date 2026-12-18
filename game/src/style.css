@@ -388,18 +388,44 @@ body {
   background: var(--sel);
   border-color: #ff6a5c;
 }
-.objective {
-  position: absolute;
-  right: max(16px, env(safe-area-inset-right));
-  top: max(14px, env(safe-area-inset-top));
-  max-width: 40vw;
-  text-align: right;
+/* 任務欄（左側，血條下方） */
+.tasks {
+  margin-top: 4px;
+  max-width: min(300px, 34vw);
+  background: rgba(8, 9, 14, 0.55);
+  border-left: 3px solid var(--warn);
+  padding: 5px 10px 6px;
   font-size: 0.85em;
-  color: var(--text);
-  opacity: 0.85;
+  line-height: 1.5;
+  text-shadow: 1px 1px 0 #000;
 }
-body.touch-mode .objective {
-  right: 70px;
+.tasks-head {
+  font-size: 0.8em;
+  color: var(--warn);
+  letter-spacing: 2px;
+}
+.task-done {
+  color: var(--sub);
+  text-decoration: line-through;
+  font-size: 0.9em;
+}
+.task-done:empty {
+  display: none;
+}
+.task-now {
+  color: var(--text);
+}
+.task-now.fresh {
+  animation: taskIn 1.2s steps(6);
+}
+@keyframes taskIn {
+  0% { color: var(--warn); transform: translateX(-6px); }
+  50% { color: var(--warn); transform: none; }
+}
+.task-dist {
+  margin-left: 8px;
+  color: var(--warn);
+  font-size: 0.85em;
 }
 body.touch-mode .toast {
   top: 64px;
@@ -596,9 +622,6 @@ body.touch-mode .toast {
   color: var(--warn);
 }
 .pay {
-  position: absolute;
-  left: max(16px, env(safe-area-inset-left));
-  top: calc(max(12px, env(safe-area-inset-top)) + 108px);
   color: var(--warn);
   font-size: 0.9em;
   text-shadow: 2px 2px 0 #000;
@@ -625,8 +648,9 @@ body.touch-mode .toast {
 /* 手機：左下是搖桿，彈藥放到血條下方 */
 body.touch-mode .ammo {
   bottom: auto;
-  top: calc(max(12px, env(safe-area-inset-top)) + 136px);
-  left: max(16px, env(safe-area-inset-left));
+  left: auto;
+  top: max(12px, env(safe-area-inset-top));
+  right: calc(max(10px, env(safe-area-inset-right)) + 56px);
 }
 
 /* ───────── 員工福利販賣機 ───────── */
