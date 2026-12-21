@@ -28,8 +28,16 @@ export class Input {
   stickX = 0;
   stickY = 0;
   attackHeld = false;
-  /** 右鍵按住：武器副功能（撐傘） */
+  /** 右鍵按住：武器副功能（撐傘／瞄準） */
   altHeld = false;
+  /** 觸控的「瞄準」切換鈕 */
+  aimToggle = false;
+  private aimBtn: HTMLButtonElement | null = null;
+  /** 觸控瞄準狀態（換武器、暫停時由遊戲關掉） */
+  setAimToggle(on: boolean): void {
+    this.aimToggle = on;
+    this.aimBtn?.classList.toggle('on', on);
+  }
   enabled = false;
 
   constructor(private canvas: HTMLCanvasElement) {
@@ -136,6 +144,7 @@ export class Input {
     this.keys.clear();
     this.attackHeld = false;
     this.altHeld = false;
+    this.setAimToggle(false);
     this.stickX = 0;
     this.stickY = 0;
   }
@@ -155,6 +164,7 @@ export class Input {
       <button class="tbtn t-execute" data-a="execute">處決</button>
       <button class="tbtn t-reload" data-a="reload">換彈</button>
       <button class="tbtn t-switch" data-a="switch">換武器</button>
+      <button class="tbtn t-aim" data-a="aim">瞄準</button>
       <button class="tbtn t-pause" data-a="pause">❚❚</button>`;
     root.appendChild(wrap);
 
@@ -226,6 +236,14 @@ export class Input {
     look.addEventListener('touchend', () => (lookId = null));
 
     wrap.querySelectorAll<HTMLButtonElement>('.tbtn').forEach((b) => {
+      if (b.dataset.a === 'aim') {
+        this.aimBtn = b;
+        b.addEventListener('touchstart', (e) => {
+          this.setAimToggle(!this.aimToggle);
+          e.preventDefault();
+        }, { passive: false });
+        return;
+      }
       b.addEventListener('touchstart', (e) => {
         const a = b.dataset.a as Action;
         this.press(a);

@@ -39,7 +39,7 @@ class Sfx {
     if (this.master) this.master.gain.value = this.muted ? 0 : settings.master / 100;
   }
 
-  private tone(freq: number, dur: number, type: Wave = 'square', vol = 0.2, slideTo?: number, delay = 0): void {
+  private tone(freq: number, dur: number, type: Wave = 'square', vol = 0.2, slideTo?: number, delay = 0, dest?: AudioNode): void {
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
     const t = ctx.currentTime + delay;
@@ -50,12 +50,12 @@ class Sfx {
     if (slideTo !== undefined) osc.frequency.exponentialRampToValueAtTime(Math.max(1, slideTo), t + dur);
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    osc.connect(g).connect(this.master);
+    osc.connect(g).connect(dest ?? this.master);
     osc.start(t);
     osc.stop(t + dur + 0.02);
   }
 
-  private noise(dur: number, vol: number, freq: number, q = 1, delay = 0, type: BiquadFilterType = 'bandpass'): void {
+  private noise(dur: number, vol: number, freq: number, q = 1, delay = 0, type: BiquadFilterType = 'bandpass', dest?: AudioNode): void {
     const ctx = this.ctx;
     if (!ctx || !this.master || !this.noiseBuf) return;
     const t = ctx.currentTime + delay;
@@ -69,9 +69,82 @@ class Sfx {
     const g = ctx.createGain();
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(f).connect(g).connect(this.master);
+    src.connect(f).connect(g).connect(dest ?? this.master);
     src.start(t, Math.random() * 0.5);
     src.stop(t + dur + 0.02);
+  }
+
+  // ── 槍聲匯流排：飽和＋壓縮（厚重感）＋辦公室殘響 ──
+  private gunIn: GainNode | null = null;
+  private gun(): AudioNode | null {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return null;
+    if (this.gunIn) return this.gunIn;
+    const input = ctx.createGain();
+    // 軟削波：把瞬間的衝擊壓得更「肥」
+    const shaper = ctx.createWaveShaper();
+    const curve = new Float32Array(1024);
+    for (let i = 0; i < curve.length; i++) {
+      const x = (i / (curve.length - 1)) * 2 - 1;
+      curve[i] = Math.tanh(x * 2.2) / Math.tanh(2.2);
+    }
+    shaper.curve = curve;
+    shaper.oversample = '2x';
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -16;
+    comp.knee.value = 6;
+    comp.ratio.value = 5;
+    comp.attack.value = 0.002;
+    comp.release.value = 0.18;
+    const out = ctx.createGain();
+    out.gain.value = 0.9;
+    input.connect(shaper).connect(comp).connect(out).connect(this.master);
+    // 殘響：1.3 秒、高頻衰減比較快（像水泥牆的辦公室）
+    const rate = ctx.sampleRate;
+    const len = Math.floor(rate * 1.3);
+    const ir = ctx.createBuffer(2, len, rate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < len; i++) {
+        const tt = i / len;
+        const damp = 0.25 + 0.7 * tt;
+        lp += (Math.random() * 2 - 1 - lp) * (1 - damp);
+        d[i] = lp * Math.pow(1 - tt, 2.6) * (i < rate * 0.008 ? 0 : 1);
+      }
+    }
+    const verb = ctx.createConvolver();
+    verb.buffer = ir;
+    const wet = ctx.createGain();
+    wet.gain.value = 0.35;
+    comp.connect(verb).connect(wet).connect(this.master);
+    this.gunIn = input;
+    return input;
+  }
+  /** 一發槍響的共通層：爆裂＋火藥＋低頻重擊＋次低頻＋尾音 */
+  private shot(o: { crack: number; body: number; bodyF: number; bodyDur: number; thump: number; thumpF: number; sub: number; tail: number; tailDur: number }): void {
+    const bus = this.gun();
+    if (!bus) return;
+    const v = 0.94 + Math.random() * 0.12; // 每發音高略有不同
+    this.noise(0.012, o.crack, 3800 * v, 0.7, 0, 'highpass', bus); // 槍口爆裂
+    this.noise(o.bodyDur, o.body, o.bodyF * v, 0.6, 0.002, 'lowpass', bus); // 火藥
+    this.tone(o.thumpF * v, 0.16, 'sine', o.thump, 38, 0, bus); // 胸口那一下
+    this.tone(o.thumpF * 0.5 * v, 0.1, 'triangle', o.thump * 0.5, 30, 0.004, bus);
+    this.tone(55 * v, 0.34, 'sine', o.sub, 26, 0.006, bus); // 次低頻
+    this.noise(o.tailDur, o.tail, 700 * v, 0.5, 0.03, 'lowpass', bus); // 回音尾巴
+  }
+  /** 金屬零件的「喀」 */
+  private clack(vol: number, delay: number, freq = 2600): void {
+    const bus = this.gun() ?? undefined;
+    this.noise(0.025, vol, freq, 5, delay, 'bandpass', bus);
+    this.tone(freq * 0.42, 0.03, 'triangle', vol * 0.5, freq * 0.3, delay, bus);
+    this.tone(190, 0.05, 'sine', vol * 0.6, 120, delay, bus);
+  }
+  /** 彈殼／訂書針掉在地上 */
+  private tink(delay: number): void {
+    const f = 3800 + Math.random() * 1400;
+    this.tone(f, 0.06, 'sine', 0.04, undefined, delay);
+    this.tone(f * 1.33, 0.05, 'sine', 0.025, undefined, delay + 0.07);
   }
 
   // ── UI ──
@@ -105,15 +178,20 @@ class Sfx {
     this.noise(1.0, 0.18, 2600, 0.6);
   }
 
-  /** 碎紙機：一陣碎紙聲 */
+  /** 碎紙霰彈槍：最重的一聲＋碎紙＋泵動上膛 */
   shredder(): void {
-    this.noise(0.18, 0.45, 1200, 0.6);
-    this.tone(90, 0.12, 'square', 0.18, 50);
+    this.shot({ crack: 0.9, body: 0.9, bodyF: 1100, bodyDur: 0.26, thump: 0.95, thumpF: 95, sub: 0.75, tail: 0.32, tailDur: 1.1 });
+    this.noise(0.12, 0.12, 1600, 0.8, 0.01, 'bandpass', this.gun() ?? undefined); // 碎紙
+    // 泵動：往後、往前
+    this.clack(0.35, 0.2, 1700);
+    this.clack(0.42, 0.37, 2200);
+    this.tink(0.6);
   }
-  /** 釘槍：短促「啪」 */
+  /** 釘槍：氣動的重「碰」＋排氣聲 */
   nail(): void {
-    this.noise(0.04, 0.3, 3500, 1.5);
-    this.tone(420, 0.03, 'square', 0.08, 200);
+    this.shot({ crack: 0.6, body: 0.55, bodyF: 2400, bodyDur: 0.07, thump: 0.6, thumpF: 170, sub: 0.3, tail: 0.14, tailDur: 0.45 });
+    this.noise(0.05, 0.08, 6000, 0.7, 0.03, 'highpass', this.gun() ?? undefined); // 排氣
+    if (Math.random() < 0.4) this.tink(0.35 + Math.random() * 0.2);
   }
   /** 碳粉匣爆開 */
   explode(): void {
@@ -173,18 +251,25 @@ class Sfx {
     this.tone(70, 0.35, 'sine', 0.6, 35, 0.05);
   }
   /** 訂書機「喀嚓」 */
+  /** 訂書手槍：手槍級的「碰」＋滑套回位＋訂書針落地 */
   staple(): void {
-    this.noise(0.04, 0.5, 3000, 1.2);
-    this.tone(220, 0.08, 'square', 0.25, 90);
-    this.noise(0.06, 0.3, 900, 2, 0.03);
+    this.shot({ crack: 0.75, body: 0.7, bodyF: 1800, bodyDur: 0.12, thump: 0.75, thumpF: 140, sub: 0.45, tail: 0.22, tailDur: 0.75 });
+    this.clack(0.18, 0.045, 3000);
+    this.tink(0.4 + Math.random() * 0.15);
   }
+  /** 空膛：乾乾的「喀」 */
   empty(): void {
-    this.noise(0.03, 0.25, 2500, 4);
+    this.noise(0.02, 0.35, 2400, 8);
+    this.tone(900, 0.015, 'triangle', 0.12, 500);
   }
+  /** 換彈：退匣、插匣、拉滑套 */
   reload(): void {
-    this.noise(0.05, 0.3, 1800, 3);
-    this.tone(500, 0.05, 'square', 0.1, undefined, 0.35);
-    this.noise(0.06, 0.35, 2200, 3, 0.7);
+    this.clack(0.3, 0, 1500);
+    this.noise(0.12, 0.08, 900, 1.5, 0.05); // 彈匣滑出
+    this.clack(0.4, 0.38, 1900); // 插進去
+    this.tone(140, 0.08, 'sine', 0.2, 80, 0.38);
+    this.clack(0.35, 0.68, 2600); // 拉滑套
+    this.clack(0.45, 0.78, 3200); // 回位
   }
   doorUnlock(): void {
     this.noise(0.05, 0.4, 1500, 3);

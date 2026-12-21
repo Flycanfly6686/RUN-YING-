@@ -143,6 +143,8 @@ function modPart(g: THREE.Object3D, id: string): THREE.Group {
 // ───────────────────── 模型 ─────────────────────
 export interface WeaponModel {
   root: THREE.Group;
+  /** 槍身頂端的高度（瞄準時對齊準星用） */
+  adsTop?: number;
   /** 會動的零件（沒有就是 undefined） */
   slide?: THREE.Object3D;
   pump?: THREE.Object3D;
@@ -213,6 +215,7 @@ export function buildWeaponModel(id: WeaponId, hands = true): WeaponModel {
       box(laser, 0.004, 0.004, 3, halo(0xff2020), 0.058, 0.03, -1.72).name = 'laser_beam';
       if (hands) rightHand(g, 0, -0.06, 0.03);
       m.muzzle.set(0, 0.02, -0.28);
+      m.adsTop = 0.082;
       m.pos.set(0.19, -0.17, -0.42);
       m.rot.set(0.02, 0.05, 0);
       break;
@@ -260,6 +263,7 @@ export function buildWeaponModel(id: WeaponId, hands = true): WeaponModel {
         leftHand(g, -0.01, -0.06, -0.28);
       }
       m.muzzle.set(0, 0.09, -0.4);
+      m.adsTop = 0.142;
       m.pos.set(0.2, -0.21, -0.52);
       m.rot.set(0.03, 0.06, 0);
       break;
@@ -300,6 +304,7 @@ export function buildWeaponModel(id: WeaponId, hands = true): WeaponModel {
         leftHand(g, -0.005, -0.005, -0.3);
       }
       m.muzzle.set(0, 0.035, -0.45);
+      m.adsTop = 0.122;
       m.pos.set(0.2, -0.2, -0.5);
       m.rot.set(0.02, 0.05, 0);
       break;
@@ -423,8 +428,8 @@ export interface ViewInfo {
   blocking: boolean;
   /** 0..1：高爾夫球桿蓄力 */
   charge: number;
-  /** 拿槍時按住右鍵（觸控：按住攻擊）＝瞄準 */
-  aiming: boolean;
+  /** 0..1：瞄準（槍移到畫面中間） */
+  aim: number;
 }
 
 const smooth = (a: number, b: number, x: number) => {
@@ -537,7 +542,7 @@ export class ViewModel {
     const glow = 0.8 + 0.2 * Math.sin(this.pulse * 4);
     for (const n of neonMats) n.m.color.copy(n.base).multiplyScalar(glow);
     const beam = m.root.getObjectByName('laser_beam');
-    if (beam) beam.visible = v.aiming;
+    if (beam) beam.visible = v.aim > 0.5;
     t.equip = Math.min(1, t.equip + dt / 0.3);
     t.fire += dt;
     if (t.reload >= 0) {
@@ -573,10 +578,18 @@ export class ViewModel {
 
     const p = new THREE.Vector3().copy(m.pos);
     const r = new THREE.Vector3(m.rot.x, m.rot.y, m.rot.z);
-    p.x += Math.sin(this.bob) * 0.012 * bobAmt + this.sway.x;
-    p.y += -Math.abs(Math.cos(this.bob)) * 0.014 * bobAmt + this.sway.y + (v.airborne ? 0.02 : 0);
-    r.y += this.sway.x * 1.5;
-    r.x += this.sway.y * 1.5;
+    // 瞄準：槍移到畫面中間、抬高，晃動變小
+    const aim = v.aim;
+    const still = 1 - 0.7 * aim;
+    if (m.adsTop !== undefined && aim > 0) p.lerp(new THREE.Vector3(0, -m.adsTop - 0.012, m.pos.z - 0.12), aim);
+    // 槍尾往右下偏一點，手臂才不會整片擋在畫面下方
+    r.y = r.y * (1 - aim) + 0.16 * aim;
+    r.x = r.x * (1 - aim) + 0.1 * aim;
+    r.z *= 1 - aim;
+    p.x += (Math.sin(this.bob) * 0.012 * bobAmt + this.sway.x) * still;
+    p.y += (-Math.abs(Math.cos(this.bob)) * 0.014 * bobAmt + this.sway.y + (v.airborne ? 0.02 : 0)) * still;
+    r.y += this.sway.x * 1.5 * still;
+    r.x += this.sway.y * 1.5 * still;
     // 呼吸
     const now = performance.now() / 1000;
     p.y += Math.sin(now * 1.6) * 0.003;

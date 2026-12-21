@@ -4,7 +4,8 @@ import type { Level } from './level';
 import type { Input } from './input';
 import { settings } from './settings';
 import { sfx } from './audio';
-import { WEAPONS, WEAPON_ORDER, type WeaponId } from './weapons';
+import { WEAPONS, WEAPON_ORDER, isMelee, type WeaponId } from './weapons';
+import { isTouch } from './input';
 
 export type { WeaponId } from './weapons';
 
@@ -53,6 +54,10 @@ export class Player {
     this.ammo[this.current].reserve = v;
   }
   reloadT = 0;
+  /** 瞄準中（拿槍＋右鍵／觸控瞄準鈕；換彈會中斷） */
+  aiming = false;
+  /** 0..1：瞄準的過渡（鏡頭拉近、散布、移動速度都跟著它） */
+  aimT = 0;
   /** 後座力：鏡頭上抬／左右偏（停手 0.1 秒後回正）；子彈方向跟著鏡頭走 */
   recoil = 0;
   recoilYaw = 0;
@@ -154,9 +159,13 @@ export class Player {
     this.attackCd = Math.max(0, this.attackCd - dt);
     this.shake = Math.max(0, this.shake - dt * 3);
 
+    this.aiming = !this.frozen && !this.hiding && this.reloadT <= 0 && this.weapons.includes(this.current) && !isMelee(this.current) &&
+      (isTouch ? input.aimToggle : input.altHeld);
+    this.aimT += ((this.aiming ? 1 : 0) - this.aimT) * Math.min(1, dt * 14);
     if (!this.frozen) {
-      this.yaw -= input.lookX;
-      this.pitch -= input.lookY;
+      const lookK = 1 - 0.35 * this.aimT;
+      this.yaw -= input.lookX * lookK;
+      this.pitch -= input.lookY * lookK;
       this.pitch = Math.max(-1.3, Math.min(1.3, this.pitch));
 
       const m = input.moveAxis();
@@ -164,7 +173,7 @@ export class Player {
       const rx = -f.z;
       const rz = f.x;
       const stuck = this.rootT > 0 || this.hiding;
-      const spd = stuck ? 0 : PLAYER.speed;
+      const spd = stuck ? 0 : PLAYER.speed * (1 - 0.4 * this.aimT);
       let mx = (f.x * m.z + rx * m.x) * spd * dt;
       let mz = (f.z * m.z + rz * m.x) * spd * dt;
 
@@ -259,6 +268,12 @@ export class Player {
     }
     this.bloom *= Math.exp(-dt * 5);
     this.camera.rotation.set(this.pitch + this.recoil, this.yaw + this.recoilYaw, 0, 'YXZ');
+    // 瞄準：鏡頭拉近
+    const fov = 68 - 20 * this.aimT;
+    if (Math.abs(this.camera.fov - fov) > 0.01) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   private flick = 0;

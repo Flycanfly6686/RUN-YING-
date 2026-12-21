@@ -507,6 +507,7 @@ export abstract class Game {
   }
 
   protected switchWeapon(w: WeaponId, silent = false): void {
+    this.input.setAimToggle(false);
     const p = this.player;
     if (!p.weapons.includes(w) || (p.current === w && !silent)) return;
     p.current = w;
@@ -631,9 +632,11 @@ export abstract class Game {
     p.attackCd = gs.cooldown;
     // 後座力：手機版減半（沒有滑鼠可以壓槍）
     const rm = isTouch ? 0.5 : 1;
-    p.recoil = Math.min(0.3, p.recoil + gs.recoil * rm * (0.85 + Math.random() * 0.3));
-    p.recoilYaw = Math.max(-0.12, Math.min(0.12, p.recoilYaw + (Math.random() - 0.5) * 2 * gs.recoilH * rm));
-    const spread = gs.spread + p.bloom + (p.moving ? 0.012 * gs.moveSpread : 0) + (p.airborne ? 0.05 : 0);
+    // 瞄準：後座力 −25%、散布 −55%
+    const aimR = 1 - 0.25 * p.aimT;
+    p.recoil = Math.min(0.3, p.recoil + gs.recoil * rm * aimR * (0.85 + Math.random() * 0.3));
+    p.recoilYaw = Math.max(-0.12, Math.min(0.12, p.recoilYaw + (Math.random() - 0.5) * 2 * gs.recoilH * rm * aimR));
+    const spread = (gs.spread + p.bloom + (p.moving ? 0.012 * gs.moveSpread : 0) + (p.airborne ? 0.05 : 0)) * (1 - 0.55 * p.aimT);
     p.bloom = Math.min(gs.bloomMax, p.bloom + gs.bloom);
     p.sinceShot = 0;
     if (spec.id === 'shredder') p.shake = Math.max(p.shake, 0.12);
@@ -1332,7 +1335,9 @@ export abstract class Game {
           const sp = p.weapons.length ? WEAPONS[p.current] : null;
           if (!sp || sp.kind !== 'hitscan') return null;
           const gs = gunStats(sp.id, p.upgrades);
-          return gs.spread + p.bloom + (p.moving ? 0.012 * gs.moveSpread : 0) + (p.airborne ? 0.05 : 0);
+          // 準星大小：散布跟著瞄準縮小，但鏡頭拉近後同樣角度在畫面上比較大
+          const sp2 = (gs.spread + p.bloom + (p.moving ? 0.012 * gs.moveSpread : 0) + (p.airborne ? 0.05 : 0)) * (1 - 0.55 * p.aimT);
+          return sp2 * (Math.tan((68 * Math.PI) / 360) / Math.tan((this.camera.fov * Math.PI) / 360));
         })(),
         pay: p.overtimePay,
         owned: p.weapons,
@@ -1494,7 +1499,7 @@ export abstract class Game {
       light: Math.min(1, base + (p.flashlightOn ? 0.35 : 0)),
       blocking: p.blocking,
       charge: p.charge,
-      aiming: !isMelee(p.current) && !p.frozen && (isTouch ? this.input.attackHeld : this.input.altHeld),
+      aim: p.aimT,
     };
   }
 
