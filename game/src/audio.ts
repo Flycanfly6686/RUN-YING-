@@ -278,6 +278,11 @@ class Sfx {
     this.noise(0.015, 0.5, 6000, 0.8, 0, 'highpass'); // 撞擊瞬間
     this.tone(160, 0.09, 'sine', 0.35, 70); // 悶擊
   }
+  /** 日光燈閃的時候「滋」一聲（很小聲） */
+  lampBuzz(): void {
+    this.tone(120, 0.06, 'sawtooth', 0.025);
+    this.noise(0.03, 0.04, 4000, 2);
+  }
   /** 空膛：乾乾的「喀」 */
   empty(): void {
     this.noise(0.02, 0.35, 2400, 8);

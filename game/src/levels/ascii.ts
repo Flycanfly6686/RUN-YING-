@@ -17,6 +17,8 @@ export interface AsciiSpec {
   tint?: number;
   floorTint?: number;
   lightStep?: [number, number];
+  /** 這些格子不放預設的天花板燈（樓層自己放） */
+  skipLight?: (x: number, z: number) => boolean;
 }
 
 const SOLID = 'TBCGSLV';
@@ -40,7 +42,7 @@ export class AsciiLevel extends Level {
         if (SOLID.includes(c)) this.solid(x, z);
         if (c >= 'a' && c <= 'z') (this.marks[c] ??= []).push([x + 0.5, z + 0.5]);
       }
-    this.buildShell({ floor: spec.floor, wall: spec.wall, lightStep: spec.lightStep });
+    this.buildShell({ floor: spec.floor, wall: spec.wall, lightStep: spec.lightStep, skipLight: spec.skipLight });
     if (spec.tint !== undefined || spec.floorTint !== undefined) {
       this.group.traverse((o) => {
         if (!(o instanceof THREE.Mesh)) return;

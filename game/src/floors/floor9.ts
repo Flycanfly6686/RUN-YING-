@@ -1,7 +1,9 @@
 // 9F 會議室層：碎紙機、業務、玻璃後的人資長、會議室 D 的「會議」、頭目林經理（劇情文件 §3.2）
 import * as THREE from 'three';
 import { Game, type GameCallbacks, type Checkpoint, wait } from '../game';
-import { Level9 } from '../levels/level9';
+import { Level9, X, Z, isCorridor9 } from '../levels/level9';
+import { settings } from '../settings';
+import { WALL_H } from '../level';
 import type { Enemy } from '../enemy';
 import { Sales, HRChief } from '../enemies';
 import { LinBoss } from '../boss';
@@ -13,10 +15,10 @@ import { SHOP_9F } from '../upgrades';
 import { isTouch } from '../input';
 
 const CHECKPOINTS: Record<string, Checkpoint> = {
-  l2_start: { x: 31.5, z: 5.5, yaw: Math.PI },
-  l2_clock_1: { x: 28.5, z: 12.2, yaw: 0 },
-  l2_clock_2: { x: 15.5, z: 12.2, yaw: 0 },
-  l2_boss: { x: 12.5, z: 7.5, yaw: Math.PI / 2 },
+  l2_start: { x: X(31.5), z: 5.5, yaw: Math.PI },
+  l2_clock_1: { x: X(28.5), z: 12.2, yaw: 0 },
+  l2_clock_2: { x: X(15.5), z: 12.2, yaw: 0 },
+  l2_boss: { x: X(12.5), z: 7.5, yaw: Math.PI / 2 },
 };
 
 export class Floor9 extends Game {
@@ -39,32 +41,33 @@ export class Floor9 extends Game {
   private bossAdds: Enemy[] = [];
   private addSeq = 0;
   private projLight = new THREE.PointLight(0xfff0c0, 0, 12, 1.3);
+  /** 走廊的舊日光燈：偏暗，偶爾閃一閃（壞掉的幾盞閃得比較勤） */
+  private lamps: Array<{ mat: THREE.MeshBasicMaterial; light: THREE.PointLight | null; base: number; next: number; flick: number; step: number; on: boolean; broken: boolean; x: number; z: number }> = [];
 
   constructor(ui: UI, input: Input, cb: GameCallbacks) {
     super(ui, input, cb, new Level9());
     const lv = (this.lv = this.level as Level9);
-    // 照明：走廊的緊急照明（藍白）、玻璃會議室、出口燈
+    // 照明：玻璃會議室、茶水間、出口燈（走廊改成會閃的日光燈，見 buildCorridorLamps）
     const lights: Array<[number, number, number, number]> = [
-      [31.5, 12, 0x9fb8ff, 1.6],
-      [2, 12, 0x9fb8ff, 1.2],
-      [2, 26.5, 0x9fb8ff, 1.2],
-      [33.5, 26.5, 0x9fb8ff, 1.2],
       [17.5, 15.5, 0xcfe0ff, 1.3],
       [30, 30, 0xffd9a0, 1.4],
       [4.5, 5, 0x4dff88, 1.6],
     ];
-    for (const [x, z, c, i] of lights) {
+    for (const [x0, z0, c, i] of lights) {
+      const x = X(x0);
+      const z = Z(z0);
       const l = new THREE.PointLight(c, i, 9, 1.4);
       l.position.set(x, 2.5, z);
       this.scene.add(l);
     }
-    this.projLight.position.set(17.5, 2.2, 3);
+    this.projLight.position.set(X(17.5), 2.2, 3);
+    this.buildCorridorLamps();
     this.scene.add(this.projLight);
     lv.clockAt(...lv.mark('k'));
     lv.clockAt(...lv.mark('l'));
-    lv.exitAt(4.5, 9.5);
+    lv.exitAt(X(4.5), 9.5);
     // 大會議室的投影幕（北牆）
-    lv.onWall(new THREE.MeshLambertMaterial({ map: tex.projection, emissive: 0xffffff, emissiveMap: tex.projection, emissiveIntensity: 0.7 }), 5, 2.8, 17.9, 1.5, 1.6);
+    lv.onWall(new THREE.MeshLambertMaterial({ map: tex.projection, emissive: 0xffffff, emissiveMap: tex.projection, emissiveIntensity: 0.7 }), 5, 2.8, X(17.9), 1.5, 1.6);
     // 會議室 C 的白板（筆記⑤）
     lv.onWall(tex.whiteboard, 1.6, 1, ...lv.mark('r'), 1.5);
 
@@ -86,7 +89,7 @@ export class Floor9 extends Game {
     this.hr.mesh.visible = false;
     // 林經理
     const [bx, bz] = lv.mark('b');
-    this.boss = this.addCustomEnemy(new LinBoss(bx, bz, 10.5, 24.5, 1));
+    this.boss = this.addCustomEnemy(new LinBoss(bx, bz, X(10.5), X(24.5), 1));
     this.scene.add(this.boss.fx);
     this.boss.onEvent = (ev) => this.onBossEvent(ev);
 
@@ -100,18 +103,76 @@ export class Floor9 extends Game {
     this.addProp(tex.note, ...this.xz('o'), 0.2);
     this.addProp(tex.note, ...this.xz('q'), 0.2);
     this.addPickup('l2_ammo_a', 'ammo', ...lv.mark('a'), true);
-    this.addPickup('l2_ammo_n', 'ammo', 25.5, 11.6, true);
-    this.addPickup('l2_med_e', 'medkit', 34, 23.5, true);
-    this.addPickup('l2_paper_f', 'paper', 24.5, 17.2, true);
-    this.addPickup('l2_paper_p', 'paper', 27.5, 31.4, true);
-    this.addPickup('l2_battery_c', 'battery', 4.6, 24.4, true);
-    this.addPickup('l2_armor_d', 'armor', 18.6, 24.4, true);
-    this.addPickup('l2_paper_b1', 'paper', 11.5, 8.5, true);
-    this.addPickup('l2_med_b', 'medkit', 23.5, 8.5, true);
+    this.addPickup('l2_ammo_n', 'ammo', X(25.5), 11.6, true);
+    this.addPickup('l2_med_e', 'medkit', X(34), Z(23.5), true);
+    this.addPickup('l2_paper_f', 'paper', X(24.5), Z(17.2), true);
+    this.addPickup('l2_paper_p', 'paper', X(27.5), Z(31.4), true);
+    this.addPickup('l2_battery_c', 'battery', X(4.6), Z(24.4), true);
+    this.addPickup('l2_armor_d', 'armor', X(18.6), Z(24.4), true);
+    this.addPickup('l2_paper_b1', 'paper', X(11.5), 8.5, true);
+    this.addPickup('l2_med_b', 'medkit', X(23.5), 8.5, true);
 
     this.level.setDoorLocked('toBoss', true);
     this.level.setDoorLocked('toStairs', true);
     this.buildInteractables();
+  }
+
+  private buildCorridorLamps(): void {
+    const spots: Array<[number, number, boolean]> = [];
+    // 北、南走廊（3 格寬，燈在中線）
+    for (const z of [12.5, 28.5]) for (const x of [3, 8, 13, 18, 23, 28, 33]) spots.push([x, z, x % 10 === 3]);
+    // 西、東走廊
+    for (const x of [2.5, 35.5]) for (const z of [16.5, 20.5, 24.5]) spots.push([x, z, z === 20.5]);
+    const broken = new Set([2, 9, 17]);
+    spots.forEach(([x, z, withLight], i) => {
+      if (!isCorridor9(Math.floor(x), Math.floor(z))) return;
+      const mat = new THREE.MeshBasicMaterial({ map: tex.ceilingLight, color: 0x8a93a0 });
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.45), mat);
+      m.rotation.x = Math.PI / 2;
+      m.position.set(x, WALL_H - 0.02, z);
+      this.scene.add(m);
+      let light: THREE.PointLight | null = null;
+      if (withLight) {
+        light = new THREE.PointLight(0xc8d6ff, 1.15, 8, 1.5);
+        light.position.set(x, WALL_H - 0.3, z);
+        this.scene.add(light);
+      }
+      const b = broken.has(i);
+      this.lamps.push({ mat, light, base: 1.15, next: b ? 1 + Math.random() * 3 : 6 + Math.random() * 24, flick: 0, step: 0, on: true, broken: b, x, z });
+    });
+  }
+
+  private updateLamps(dt: number): void {
+    const calm = settings.reduceFlicker;
+    const p = this.player;
+    for (const l of this.lamps) {
+      if (calm) {
+        if (!l.on) this.setLamp(l, true);
+        continue;
+      }
+      if (l.flick > 0) {
+        l.flick -= dt;
+        l.step -= dt;
+        if (l.step <= 0) {
+          l.step = 0.03 + Math.random() * 0.09;
+          this.setLamp(l, l.flick <= 0 ? true : !l.on);
+          if (!l.on && Math.hypot(p.x - l.x, p.z - l.z) < 7) sfx.lampBuzz();
+        }
+        continue;
+      }
+      l.next -= dt;
+      if (l.next <= 0) {
+        l.flick = l.broken ? 0.4 + Math.random() * 1.2 : 0.15 + Math.random() * 0.5;
+        l.next = l.broken ? 1.5 + Math.random() * 4 : 6 + Math.random() * 16;
+        l.step = 0;
+      }
+    }
+  }
+
+  private setLamp(l: Floor9['lamps'][number], on: boolean): void {
+    l.on = on;
+    l.mat.color.setHex(on ? 0x8a93a0 : 0x1c2026);
+    if (l.light) l.light.intensity = on ? l.base : l.base * 0.08;
   }
 
   /** 標記位置（地上道具的高度另外給） */
@@ -127,7 +188,7 @@ export class Floor9 extends Game {
     this.add({ id: 'clock2', ...this.at('l'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l2_clock_2') });
     this.add({ id: 'vending', ...this.at('m'), r: 1.6, label: () => '員工福利販賣機', act: () => this.openShop() });
     // 近戰武器：會議室角落
-    this.placeWeapon('umbrella', 11.5, 14.5);
+    this.placeWeapon('umbrella', X(11.5), Z(14.5));
     this.add({
       id: 'shredder', ...this.at('h'), r: 1.5,
       label: () => (t.has('l2_shredder') ? null : '拿起碎紙機'),
@@ -139,7 +200,7 @@ export class Floor9 extends Game {
       act: () => this.takeInvite(),
     });
     this.add({
-      id: 'door_boss', x: 18, z: 11.4, r: 1.6,
+      id: 'door_boss', x: X(18), z: 11.4, r: 1.6,
       label: () => (this.level.lockedDoors.has('toBoss') && !t.has('l2_boss_intro') ? '大會議室' : null),
       act: () => {
         if (!t.has('l2_invite')) return this.ui.subtitle('「會議進行中：留才策略 Q4（主持人：林經理）。與會者請持邀請函入場。」', '門牌', 4);
@@ -151,7 +212,7 @@ export class Floor9 extends Game {
       },
     });
     this.add({
-      id: 'door_stairs', x: 9.5, z: 5, r: 1.6,
+      id: 'door_stairs', x: X(9.5), z: 5, r: 1.6,
       label: () => (this.level.lockedDoors.has('toStairs') ? '樓梯間' : null),
       act: () => this.ui.subtitle('「需要部門經理簽核」', '門禁面板'),
     });
@@ -177,7 +238,7 @@ export class Floor9 extends Game {
         '人資長會隔著玻璃看你。<br>不要跟他對到眼太久。<br><br>他現在還不會追你。<br><b>到了 4 樓就會了。</b>'),
     });
     this.add({
-      id: 'stairs', x: 4.5, z: 4.5, r: 2.6,
+      id: 'stairs', x: X(4.5), z: 4.5, r: 2.6,
       label: () => (t.has('l2_boss_down') ? '下樓（7F）' : null),
       act: () => this.clearFloor(),
     });
@@ -258,7 +319,7 @@ export class Floor9 extends Game {
     if (!t.has('l2_invite')) return m('i', 1.2);
     if (!t.has('l2_meeting_done')) return null;
     if (!t.has('l2_clock_2')) return m('l', 2.1);
-    if (!t.has('l2_boss_intro')) return { x: 18, y: 2.4, z: 10.5 };
+    if (!t.has('l2_boss_intro')) return { x: X(18), y: 2.4, z: 10.5 };
     if (!t.has('l2_boss_down')) return null;
     return m('x', 1.6);
   }
@@ -327,8 +388,8 @@ export class Floor9 extends Game {
 
   private callAdds(): void {
     const spots: Array<[number, number]> = [
-      [12.5, 8.5],
-      [22.5, 8.5],
+      [X(12.5), 8.5],
+      [X(22.5), 8.5],
     ];
     const alive = this.bossAdds.filter((e) => e.alive).length;
     for (let i = alive; i < 2; i++) {
@@ -379,8 +440,9 @@ export class Floor9 extends Game {
   protected override updateFloor(dt: number): void {
     const p = this.player;
     const t = this.triggers;
+    this.updateLamps(dt);
     // 人資長隔著玻璃看著你（拿到碎紙機之後，第一次走過北走廊）
-    if (!t.has('l2_hr_watch') && t.has('l2_shredder') && p.z > 10.5 && p.z < 13 && p.x > 12 && p.x < 23) {
+    if (!t.has('l2_hr_watch') && t.has('l2_shredder') && p.z > 10.5 && p.z < Z(13) && p.x > X(12) && p.x < X(23)) {
       t.add('l2_hr_watch');
       this.hr.mesh.visible = true;
       this.hr.hrMode = 'watch';
@@ -397,13 +459,13 @@ export class Floor9 extends Game {
       }
     }
     // 走廊繞圈的錯覺
-    if (!t.has('l2_loop') && t.has('l2_clock_1') && p.x < 3 && p.z > 20) {
+    if (!t.has('l2_loop') && t.has('l2_clock_1') && p.x < X(3) && p.z > Z(20)) {
       t.add('l2_loop');
       this.ui.subtitle('……這條走廊，剛剛是不是走過了？', '小穎', 3);
     }
-    if (!t.has('l2_boss_intro') && t.has('l2_invite') && p.z < 9.3 && p.x > 9 && p.x < 27) void this.startBoss();
+    if (!t.has('l2_boss_intro') && t.has('l2_invite') && p.z < 9.3 && p.x > X(9) && p.x < X(27)) void this.startBoss();
     if (this.boss.active && this.boss.alive) this.ui.bossBar(this.boss.title, this.boss.frac);
-    if (t.has('l2_boss_down') && p.x < 7.5 && p.z < 9.5 && !t.has('l2_stairs')) {
+    if (t.has('l2_boss_down') && p.x < X(7.5) && p.z < 9.5 && !t.has('l2_stairs')) {
       t.add('l2_stairs');
       this.clearFloor();
     }
