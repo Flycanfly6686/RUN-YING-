@@ -792,6 +792,40 @@ body.touch-mode .toast {
   text-shadow: 2px 2px 0 #000;
   padding-left: 4px;
 }
+/* 命中傷害數字 */
+.dmgnum {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  color: #f2f6ff;
+  font-weight: bold;
+  font-size: 15px;
+  text-shadow: 2px 2px 0 #000;
+  pointer-events: none;
+  animation: dmgnum 0.8s ease-out forwards;
+}
+.dmgnum.head {
+  color: #ff4a4a;
+  font-size: 21px;
+}
+.dmgnum.head::before {
+  content: '✚ ';
+  font-size: 0.7em;
+  vertical-align: 0.15em;
+}
+@keyframes dmgnum {
+  0% { opacity: 0; transform: translate(-50%, -30%) scale(1.5); }
+  15% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  70% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -160%); }
+}
+/* 爆頭：準星閃紅 */
+.crosshair.headhit i,
+.crosshair.headhit {
+  animation: headhit 0.35s ease-out;
+}
+@keyframes headhit {
+  0%, 40% { background: #ff4a4a; box-shadow: 0 0 0 1px #000, 0 0 8px #ff4a4a; }
+}
 .paypop {
   position: absolute;
   left: 50%;

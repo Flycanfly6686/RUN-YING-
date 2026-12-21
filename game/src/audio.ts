@@ -265,6 +265,19 @@ class Sfx {
     this.clack(0.18, 0.045, 3000);
     this.tink(0.4 + Math.random() * 0.15);
   }
+  /** 爆頭：清脆的金屬「叮」（打到頭盔那種）＋一下悶擊 */
+  headshot(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    // 非整數倍的泛音＝金屬感
+    const f = 1850 + Math.random() * 80;
+    this.tone(f, 0.32, 'sine', 0.32);
+    this.tone(f * 2.76, 0.18, 'sine', 0.16);
+    this.tone(f * 5.4, 0.08, 'sine', 0.08);
+    this.tone(f * 1.5, 0.22, 'triangle', 0.06, f * 1.45);
+    this.noise(0.015, 0.5, 6000, 0.8, 0, 'highpass'); // 撞擊瞬間
+    this.tone(160, 0.09, 'sine', 0.35, 70); // 悶擊
+  }
   /** 空膛：乾乾的「喀」 */
   empty(): void {
     this.noise(0.02, 0.35, 2400, 8);

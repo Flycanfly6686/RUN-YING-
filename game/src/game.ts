@@ -564,13 +564,14 @@ export abstract class Game {
   }
 
   /** 從鏡頭射出的子彈：回傳打到的敵人與距離 */
-  protected traceShot(assist: number, dir?: THREE.Vector3, range = 30): { enemy: Enemy | null; t: number; hitOther: boolean } {
+  protected traceShot(assist: number, dir?: THREE.Vector3, range = 30): { enemy: Enemy | null; t: number; hitOther: boolean; head?: boolean } {
     const o = this.camera.position;
     const d = dir ?? new THREE.Vector3();
     if (!dir) this.camera.getWorldDirection(d);
     const wallT = this.level.rayDistance(o.x, o.y, o.z, d.x, d.y, d.z, range);
     let best: Enemy | null = null;
     let bestT = wallT;
+    let head = false;
     for (const e of this.enemies) {
       if (!e.alive || !e.mesh.visible || !e.hittable) continue;
       // 敵人當成直立圓柱
@@ -588,6 +589,11 @@ export abstract class Game {
       if (y < 0 || y > top) continue;
       best = e;
       bestT = t;
+      // 爆頭：打在頭的高度，而且要打在中間（擦過邊緣不算）
+      const tc = -b / (2 * a);
+      const miss = Math.hypot(ox + d.x * tc, oz + d.z * tc);
+      const [h0, h1] = e.headRange();
+      head = y >= h0 && y <= h1 && miss < e.radius * 0.6;
     }
     // 手機：輔助瞄準（準星附近的敵人會吸附）
     if (!best && assist > 0) {
@@ -607,7 +613,7 @@ export abstract class Game {
     }
     let hitOther = false;
     if (!best) hitOther = this.onShotMiss(o, d, wallT);
-    return { enemy: best, t: best ? bestT : wallT, hitOther };
+    return { enemy: best, t: best ? bestT : wallT, hitOther, head };
   }
 
   /** 槍類開火（訂書機、碎紙機、釘槍） */
@@ -653,7 +659,9 @@ export abstract class Game {
       .add(new THREE.Vector3(1, 0, 0).applyQuaternion(q).multiplyScalar(0.2))
       .add(new THREE.Vector3(0, 1, 0).applyQuaternion(q).multiplyScalar(-0.12))
       .addScaledVector(base, 0.9);
-    const hits = new Map<Enemy, number>();
+    // 每一發（霰彈每一片）各自算：距離衰減、爆頭倍率
+    const hits = new Map<Enemy, { dmg: number; head: number; n: number; t: number }>();
+    const fo = spec.falloff;
     for (let i = 0; i < spec.pellets; i++) {
       const d = base.clone();
       if (spread > 0) {
@@ -665,12 +673,29 @@ export abstract class Game {
       const hit = this.traceShot(isTouch && i === 0 ? 0.12 : 0, d, spec.range);
       // 雷射光束：從槍口射到命中點
       this.spawnTracer(muzzle, o.x + d.x * hit.t, o.y + d.y * hit.t, o.z + d.z * hit.t, LASER[spec.id] ?? 0x6fe8ff, spec.pellets > 1);
-      if (hit.enemy) hits.set(hit.enemy, (hits.get(hit.enemy) ?? 0) + gs.damage);
+      if (hit.enemy) {
+        const fall = fo && hit.t > fo[0] ? Math.max(fo[2], 1 - ((hit.t - fo[0]) / (fo[1] - fo[0])) * (1 - fo[2])) : 1;
+        const head = !!hit.head;
+        const h = hits.get(hit.enemy) ?? { dmg: 0, head: 0, n: 0, t: hit.t };
+        h.dmg += gs.damage * fall * (head ? spec.headMul ?? 1 : 1);
+        if (head) h.head++;
+        h.n++;
+        hits.set(hit.enemy, h);
+      }
       else if (!hit.hitOther && hit.t < spec.range - 0.01) this.spawnScorch(o, d, hit.t, spec.pellets > 1 ? 0.32 : spec.id === 'nailgun' ? 0.42 : 0.55);
     }
     this.makeNoise(p.x, p.z, spec.id === 'nailgun' ? 12 : 16);
-    if (hits.size) setTimeout(() => sfx.hit(), 40);
-    for (const [e, dmg] of hits) this.damageEnemy(e, dmg);
+    let anyHead = false;
+    for (const [e, h] of hits) {
+      const dmg = Math.max(1, Math.round(h.dmg));
+      if (h.head) anyHead = true;
+      // 傷害數字飄在敵人頭上
+      const [, top] = e.headRange();
+      this.ui.damageNumber(this.toScreen(e.x, top + 0.15, e.z), dmg, h.head > 0);
+      this.damageEnemy(e, dmg);
+    }
+    if (anyHead) sfx.headshot();
+    else if (hits.size) setTimeout(() => sfx.hit(), 40);
     if (p.clip === 0 && p.reserve > 0) {
       if (!this.reloadHintShown) {
         this.reloadHintShown = true;
@@ -678,6 +703,13 @@ export abstract class Game {
       }
       setTimeout(() => this.startReload(), 250);
     }
+  }
+
+  /** 世界座標 → 螢幕座標（CSS 像素；在鏡頭後面時回傳 null） */
+  protected toScreen(x: number, y: number, z: number): { x: number; y: number } | null {
+    const v = new THREE.Vector3(x, y, z).project(this.camera);
+    if (v.z > 1) return null;
+    return { x: ((v.x + 1) / 2) * window.innerWidth, y: ((1 - v.y) / 2) * window.innerHeight };
   }
 
   protected damageEnemy(e: Enemy, dmg: number): void {

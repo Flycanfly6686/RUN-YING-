@@ -160,6 +160,13 @@ export class Enemy {
     this.timer = 0;
   }
 
+  /** 頭部的高度範圍（打頭判定；坐著時整個人比較低） */
+  headRange(): [number, number] {
+    const px = this.planeH / SPR_H;
+    const top = this.state === 'seated' && !this.standIdle ? 10 : 2;
+    return [this.planeH - (top + 10) * px, this.planeH - (top - 0.5) * px];
+  }
+
   /** 回傳 true 表示這一擊打死了 */
   damage(n: number, from: { x: number; z: number }): boolean {
     if (!this.alive) return false;

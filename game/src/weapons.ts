@@ -8,8 +8,12 @@ export interface WeaponSpec {
   slot: number;
   kind: 'melee' | 'hitscan' | 'throw';
   damage: number;
-  /** 每次射擊的子彈數（碎紙機＝8 片） */
+  /** 每次射擊的子彈數（碎紙機＝8 片；每片各自算命中、距離、爆頭） */
   pellets: number;
+  /** 打頭的傷害倍率 */
+  headMul?: number;
+  /** 距離衰減：[開始衰減的距離, 衰減到底的距離, 最低倍率] */
+  falloff?: [number, number, number];
   /** 散布（弧度） */
   spread: number;
   /** 兩發之間的間隔（秒） */
@@ -77,17 +81,17 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     hitDelay: 0.1, arc: 0.5, targets: 1, knock: 1.4, bossMul: 1.6, chargeMul: 3.4, desc: '按住蓄力、放開揮擊，打頭目特別痛',
   },
   stapler: {
-    id: 'stapler', name: '訂書手槍', slot: 2, kind: 'hitscan', damage: 15, pellets: 1, spread: 0, cooldown: 0.28, auto: false,
+    id: 'stapler', name: '訂書手槍', slot: 2, kind: 'hitscan', damage: 15, pellets: 1, headMul: 2.5, falloff: [12, 30, 0.7], spread: 0, cooldown: 0.28, auto: false,
     clip: 12, maxReserve: 96, reloadTime: 1.1, range: 30, boxAmmo: 24, ammoName: '訂書針',
     recoil: 0.045, recoilH: 0.012, bloom: 0.014, bloomMax: 0.045, vmKick: 1,
   },
   shredder: {
-    id: 'shredder', name: '碎紙霰彈槍', slot: 3, kind: 'hitscan', damage: 8, pellets: 8, spread: 0.1, cooldown: 0.75, auto: false,
+    id: 'shredder', name: '碎紙霰彈槍', slot: 3, kind: 'hitscan', damage: 9, pellets: 8, headMul: 1.5, falloff: [4, 12, 0.3], spread: 0.1, cooldown: 0.75, auto: false,
     clip: 4, maxReserve: 24, reloadTime: 1.5, range: 12, boxAmmo: 8, ammoName: '廢紙捆',
     recoil: 0.13, recoilH: 0.035, bloom: 0, bloomMax: 0, vmKick: 2.4,
   },
   nailgun: {
-    id: 'nailgun', name: '釘槍', slot: 4, kind: 'hitscan', damage: 8, pellets: 1, spread: 0.03, cooldown: 0.125, auto: true,
+    id: 'nailgun', name: '釘槍', slot: 4, kind: 'hitscan', damage: 8, pellets: 1, headMul: 2, falloff: [12, 25, 0.6], spread: 0.03, cooldown: 0.125, auto: true,
     clip: 30, maxReserve: 150, reloadTime: 1.6, range: 25, boxAmmo: 40, ammoName: '釘子',
     recoil: 0.022, recoilH: 0.016, bloom: 0.005, bloomMax: 0.06, vmKick: 0.6,
   },

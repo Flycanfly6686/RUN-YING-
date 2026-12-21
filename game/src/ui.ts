@@ -755,6 +755,26 @@ export class UI {
     this.hud.querySelector('.tracker')!.classList.toggle('jam', t.noise > 0.5);
   }
 
+  /** 命中時的傷害數字（爆頭是紅色、比較大） */
+  damageNumber(at: { x: number; y: number } | null, n: number, head: boolean): void {
+    if (!at) return;
+    const e = document.createElement('div');
+    e.className = head ? 'dmgnum head' : 'dmgnum';
+    e.textContent = `${n}`;
+    e.style.left = `${at.x + (Math.random() - 0.5) * 24}px`;
+    e.style.top = `${at.y}px`;
+    this.hud.appendChild(e);
+    setTimeout(() => e.remove(), 800);
+    if (head) {
+      const xh = this.hud.querySelector<HTMLElement>('.crosshair');
+      if (xh) {
+        xh.classList.remove('headhit');
+        void xh.offsetWidth;
+        xh.classList.add('headhit');
+      }
+    }
+  }
+
   /** 處決／擊倒時跳出「+200 加班費」 */
   payPopup(n: number): void {
     const e = this.hud.querySelector<HTMLElement>('.paypop')!;
