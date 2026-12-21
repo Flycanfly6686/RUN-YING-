@@ -173,8 +173,10 @@ export class Enemy {
     this.flash = 0.15;
     if (this.state === 'seated') this.rise();
     const stunAt = this.maxHp * ENEMY.stunRatio;
+    // 一擊就打死、而且這一下至少半條血（貼臉霰彈、補刀爆頭）：直接倒，不進「當機」
+    const bigKill = this.hp - n <= 0 && n >= this.maxHp * 0.5;
     this.hp -= n;
-    if (!this.everStunned && this.hp <= stunAt) {
+    if (!this.everStunned && this.hp <= stunAt && !bigKill) {
       // 第一次掉到 25% 以下一定先「當機」，讓玩家有機會處決
       this.hp = Math.max(1, this.hp);
       this.everStunned = true;
