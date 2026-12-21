@@ -108,3 +108,74 @@ export function isMelee(w: WeaponId): boolean {
 export function usesClip(w: WeaponId): boolean {
   return WEAPONS[w].clip > 0;
 }
+
+// ───────────────────── 武器改裝（IT 部設備改裝，在販賣機買） ─────────────────────
+export interface GunMod {
+  id: string;
+  weapon: WeaponId;
+  name: string;
+  desc: string;
+  price: number;
+  /** 倍率（乘上原本的值） */
+  recoil?: number;
+  bloom?: number;
+  bloomMax?: number;
+  cooldown?: number;
+  spread?: number;
+  /** 走路時的散布倍率 */
+  moveSpread?: number;
+  /** 傷害加多少 */
+  damage?: number;
+}
+
+export const MODS: GunMod[] = [
+  { id: 'mod_stapler_grip', weapon: 'stapler', name: '防滑握把貼', desc: '後座力 −35%', price: 300, recoil: 0.65 },
+  { id: 'mod_stapler_spring', weapon: 'stapler', name: '強化彈簧', desc: '射速 +40%', price: 400, cooldown: 0.71 },
+  { id: 'mod_stapler_laser', weapon: 'stapler', name: '雷射指示器', desc: '連射散布 −50%，走路射擊更準', price: 350, bloom: 0.5, bloomMax: 0.5, moveSpread: 0.4 },
+  { id: 'mod_shredder_choke', weapon: 'shredder', name: '集束進紙口', desc: '散布 −35%（打得更遠）', price: 400, spread: 0.65 },
+  { id: 'mod_shredder_stock', weapon: 'shredder', name: '減震槍托', desc: '後座力 −40%', price: 300, recoil: 0.6 },
+  { id: 'mod_shredder_turbo', weapon: 'shredder', name: '渦輪馬達', desc: '射速 +35%', price: 450, cooldown: 0.74 },
+  { id: 'mod_nailgun_grip', weapon: 'nailgun', name: '前握把', desc: '後座力 −35%', price: 350, recoil: 0.65 },
+  { id: 'mod_nailgun_battery', weapon: 'nailgun', name: '高速電池', desc: '射速 +30%', price: 450, cooldown: 0.77 },
+  { id: 'mod_nailgun_barrel', weapon: 'nailgun', name: '加長槍管', desc: '散布上限 −40%，傷害 +2', price: 400, bloomMax: 0.6, spread: 0.6, damage: 2 },
+];
+
+/** 套用改裝後的槍數值 */
+export interface GunStats {
+  damage: number;
+  cooldown: number;
+  spread: number;
+  recoil: number;
+  recoilH: number;
+  bloom: number;
+  bloomMax: number;
+  moveSpread: number;
+}
+
+export function gunStats(w: WeaponId, owned: { has(id: string): boolean }): GunStats {
+  const s = WEAPONS[w];
+  const st: GunStats = {
+    damage: s.damage,
+    cooldown: s.cooldown,
+    spread: s.spread,
+    recoil: s.recoil,
+    recoilH: s.recoilH,
+    bloom: s.bloom,
+    bloomMax: s.bloomMax,
+    moveSpread: 1,
+  };
+  for (const m of MODS) {
+    if (m.weapon !== w || !owned.has(m.id)) continue;
+    if (m.recoil) {
+      st.recoil *= m.recoil;
+      st.recoilH *= m.recoil;
+    }
+    if (m.bloom) st.bloom *= m.bloom;
+    if (m.bloomMax) st.bloomMax *= m.bloomMax;
+    if (m.cooldown) st.cooldown *= m.cooldown;
+    if (m.spread) st.spread *= m.spread;
+    if (m.moveSpread) st.moveSpread *= m.moveSpread;
+    if (m.damage) st.damage += m.damage;
+  }
+  return st;
+}

@@ -5,13 +5,13 @@ import { WALL_H, type Level } from './level';
 import { Player, PLAYER, type WeaponId } from './player';
 import { Enemy, type EnemyDef, type EnemyHost, type ProjKind } from './enemy';
 import { type Input, isTouch } from './input';
-import type { UI } from './ui';
+import type { UI, ShopItem } from './ui';
 import { sfx } from './audio';
 import { settings } from './settings';
 import { tex } from './textures';
 import { type SaveData, SAVE_VERSION, writeSave, readSave, profile, saveProfile } from './save';
 import { PAY, type Upgrade } from './upgrades';
-import { WEAPONS, WEAPON_ORDER, MELEE, isMelee, usesClip, type WeaponSpec } from './weapons';
+import { WEAPONS, WEAPON_ORDER, MELEE, MODS, gunStats, isMelee, usesClip, type WeaponSpec } from './weapons';
 import { buildWeaponModel, type ViewInfo } from './viewmodel';
 import { HRChief } from './enemies';
 
@@ -387,6 +387,7 @@ export abstract class Game {
     p.overtimePay = d.overtimePay ?? 0;
     p.upgrades.clear();
     (d.upgrades ?? []).forEach((u) => p.upgrades.add(u));
+    this.ui.setMods(p.upgrades);
     this.signatures = d.signatures;
   }
 
@@ -626,13 +627,14 @@ export abstract class Game {
       return;
     }
     p.clip--;
-    p.attackCd = spec.cooldown;
+    const gs = gunStats(spec.id, p.upgrades);
+    p.attackCd = gs.cooldown;
     // 後座力：手機版減半（沒有滑鼠可以壓槍）
     const rm = isTouch ? 0.5 : 1;
-    p.recoil = Math.min(0.3, p.recoil + spec.recoil * rm * (0.85 + Math.random() * 0.3));
-    p.recoilYaw = Math.max(-0.12, Math.min(0.12, p.recoilYaw + (Math.random() - 0.5) * 2 * spec.recoilH * rm));
-    const spread = spec.spread + p.bloom + (p.moving ? 0.012 : 0) + (p.airborne ? 0.05 : 0);
-    p.bloom = Math.min(spec.bloomMax, p.bloom + spec.bloom);
+    p.recoil = Math.min(0.3, p.recoil + gs.recoil * rm * (0.85 + Math.random() * 0.3));
+    p.recoilYaw = Math.max(-0.12, Math.min(0.12, p.recoilYaw + (Math.random() - 0.5) * 2 * gs.recoilH * rm));
+    const spread = gs.spread + p.bloom + (p.moving ? 0.012 * gs.moveSpread : 0) + (p.airborne ? 0.05 : 0);
+    p.bloom = Math.min(gs.bloomMax, p.bloom + gs.bloom);
     p.sinceShot = 0;
     if (spec.id === 'shredder') p.shake = Math.max(p.shake, 0.12);
     if (spec.id === 'shredder') sfx.shredder();
@@ -660,7 +662,7 @@ export abstract class Game {
       const hit = this.traceShot(isTouch && i === 0 ? 0.12 : 0, d, spec.range);
       // 雷射光束：從槍口射到命中點
       this.spawnTracer(muzzle, o.x + d.x * hit.t, o.y + d.y * hit.t, o.z + d.z * hit.t, LASER[spec.id] ?? 0x6fe8ff, spec.pellets > 1);
-      if (hit.enemy) hits.set(hit.enemy, (hits.get(hit.enemy) ?? 0) + spec.damage);
+      if (hit.enemy) hits.set(hit.enemy, (hits.get(hit.enemy) ?? 0) + gs.damage);
       else if (!hit.hitOther && hit.t < spec.range - 0.01) this.spawnScorch(o, d, hit.t, spec.pellets > 1 ? 0.32 : spec.id === 'nailgun' ? 0.42 : 0.55);
     }
     this.makeNoise(p.x, p.z, spec.id === 'nailgun' ? 12 : 16);
@@ -1011,13 +1013,26 @@ export abstract class Game {
     if (sel === 0) sfx.menuMove();
     this.input.clear();
     const p = this.player;
-    const items = this.shopItems.map((u) => ({
+    const items: ShopItem[] = this.shopItems.map((u) => ({
       id: u.id,
       name: u.name,
       desc: u.desc,
       price: u.price,
       state: (u.soldOut ? 'soldout' : p.upgrades.has(u.id) ? 'owned' : p.overtimePay < u.price ? 'poor' : 'buy') as ShopState,
+      group: '員工福利',
     }));
+    // IT 部設備改裝：身上有的槍才會列出來
+    for (const m of MODS) {
+      if (!p.weapons.includes(m.weapon)) continue;
+      items.push({
+        id: m.id,
+        name: m.name,
+        desc: m.desc,
+        price: m.price,
+        state: p.upgrades.has(m.id) ? 'owned' : p.overtimePay < m.price ? 'poor' : 'buy',
+        group: `IT 部設備改裝：${WEAPONS[m.weapon].name}`,
+      });
+    }
     if (!this.cursorFree) {
       this.cursorFree = true;
       this.cb.setCursor?.(true);
@@ -1027,6 +1042,23 @@ export abstract class Game {
 
   protected buy(id: string, idx: number): void {
     const p = this.player;
+    const mod = MODS.find((m) => m.id === id);
+    if (mod) {
+      if (p.upgrades.has(id)) sfx.empty();
+      else if (p.overtimePay < mod.price) {
+        sfx.empty();
+        this.ui.subtitle('加班費不足。處決可以拿到比較多。', '販賣機');
+      } else {
+        p.overtimePay -= mod.price;
+        p.upgrades.add(id);
+        sfx.reload();
+        this.ui.subtitle(`IT 部已完成改裝：${WEAPONS[mod.weapon].name}・${mod.name}（${mod.desc}）`, '販賣機', 3);
+        this.flags[`upg_${id}`] = true;
+        this.ui.setMods(p.upgrades);
+      }
+      this.openShop(idx);
+      return;
+    }
     const u = this.shopItems.find((x) => x.id === id);
     if (!u) return;
     if (u.soldOut) {
@@ -1299,7 +1331,8 @@ export abstract class Game {
         spread: (() => {
           const sp = p.weapons.length ? WEAPONS[p.current] : null;
           if (!sp || sp.kind !== 'hitscan') return null;
-          return sp.spread + p.bloom + (p.moving ? 0.012 : 0) + (p.airborne ? 0.05 : 0);
+          const gs = gunStats(sp.id, p.upgrades);
+          return gs.spread + p.bloom + (p.moving ? 0.012 * gs.moveSpread : 0) + (p.airborne ? 0.05 : 0);
         })(),
         pay: p.overtimePay,
         owned: p.weapons,

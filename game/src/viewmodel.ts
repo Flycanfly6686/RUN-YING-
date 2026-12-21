@@ -103,6 +103,15 @@ function leftHand(g: THREE.Object3D, x: number, y: number, z: number): void {
   g.add(h);
 }
 
+/** 改裝零件：預設隱藏，買了才顯示（名字＝改裝 id） */
+function modPart(g: THREE.Object3D, id: string): THREE.Group {
+  const m = new THREE.Group();
+  m.name = id;
+  m.visible = false;
+  g.add(m);
+  return m;
+}
+
 // ───────────────────── 模型 ─────────────────────
 export interface WeaponModel {
   root: THREE.Group;
@@ -156,6 +165,15 @@ export function buildWeaponModel(id: WeaponId, hands = true): WeaponModel {
       box(mag, 0.058, 0.022, 0.078, 0xe08a2a, 0, -0.145, 0.05, -0.25); // 匣底（橘）
       g.add(mag);
       m.mag = mag;
+      // 改裝：防滑握把貼、強化彈簧、雷射指示器
+      const grip = modPart(g, 'mod_stapler_grip');
+      box(grip, 0.06, 0.09, 0.078, 0x3f7a46, 0, -0.075, 0.028, -0.25);
+      for (let i = 0; i < 3; i++) box(grip, 0.062, 0.008, 0.08, 0x2a5530, 0, -0.05 - i * 0.025, 0.02 + i * 0.006, -0.25);
+      const spring = modPart(g, 'mod_stapler_spring');
+      for (let i = 0; i < 4; i++) box(spring, 0.03, 0.03, 0.008, 0xd8a040, 0.0, 0.085, 0.0 + i * 0.016, 0, 0, 0, true);
+      const laser = modPart(g, 'mod_stapler_laser');
+      box(laser, 0.035, 0.03, 0.09, 0x202024, 0, -0.03, -0.19);
+      box(laser, 0.014, 0.014, 0.006, 0xff3030, 0, -0.03, -0.238, 0, 0, 0, true);
       if (hands) rightHand(g, 0, -0.06, 0.03);
       m.muzzle.set(0, 0.02, -0.28);
       m.pos.set(0.19, -0.17, -0.42);
@@ -183,6 +201,16 @@ export function buildWeaponModel(id: WeaponId, hands = true): WeaponModel {
       box(mag, 0.092, 0.008, 0.112, 0x7a5a30, 0, -0.012, -0.1);
       g.add(mag);
       m.mag = mag;
+      // 改裝：集束進紙口、減震槍托、渦輪馬達
+      const choke = modPart(g, 'mod_shredder_choke');
+      box(choke, 0.14, 0.05, 0.06, 0x4a4d55, 0, 0.09, -0.41);
+      box(choke, 0.1, 0.012, 0.062, 0x050505, 0, 0.09, -0.411);
+      const stock = modPart(g, 'mod_shredder_stock');
+      box(stock, 0.095, 0.11, 0.035, 0x151515, 0, 0.05, 0.145);
+      box(stock, 0.088, 0.02, 0.1, 0xc84a2a, 0, 0.1, 0.09);
+      const turbo = modPart(g, 'mod_shredder_turbo');
+      box(turbo, 0.02, 0.08, 0.12, 0x30343a, 0.075, 0.07, -0.2);
+      for (let i = 0; i < 3; i++) box(turbo, 0.022, 0.012, 0.1, 0x5fd8ff, 0.076, 0.045 + i * 0.024, -0.2, 0, 0, 0, true);
       if (hands) {
         rightHand(g, 0, -0.06, 0.03, -0.3);
         leftHand(g, -0.01, -0.06, -0.28);
@@ -208,6 +236,15 @@ export function buildWeaponModel(id: WeaponId, hands = true): WeaponModel {
       box(mag, 0.032, 0.015, 0.24, 0xc5c9cf, 0, -0.015, -0.2, 0.35);
       g.add(mag);
       m.mag = mag;
+      // 改裝：前握把、高速電池、加長槍管
+      const fg = modPart(g, 'mod_nailgun_grip');
+      box(fg, 0.035, 0.09, 0.04, 0x1c1c1f, 0, -0.03, -0.33);
+      const bat = modPart(g, 'mod_nailgun_battery');
+      box(bat, 0.1, 0.06, 0.14, 0x1d3a6a, 0, -0.14, 0.06);
+      box(bat, 0.102, 0.012, 0.142, 0x5fd8ff, 0, -0.115, 0.06, 0, 0, 0, true);
+      const brl = modPart(g, 'mod_nailgun_barrel');
+      box(brl, 0.042, 0.042, 0.13, 0x3a3a3e, 0, 0.035, -0.5);
+      for (let i = 0; i < 3; i++) box(brl, 0.046, 0.046, 0.012, 0x555559, 0, 0.035, -0.46 - i * 0.035);
       if (hands) {
         rightHand(g, 0, -0.065, 0.045, -0.2);
         leftHand(g, -0.005, -0.005, -0.3);
@@ -377,6 +414,7 @@ export class ViewModel {
     this.camera.updateProjectionMatrix();
   }
 
+  private mods = new Set<string>();
   private model(id: WeaponId): WeaponModel {
     let m = this.models.get(id);
     if (!m) {
@@ -384,8 +422,19 @@ export class ViewModel {
       m.root.visible = false;
       this.holder.add(m.root);
       this.models.set(id, m);
+      this.applyMods(m);
     }
     return m;
+  }
+  private applyMods(m: WeaponModel): void {
+    m.root.traverse((o) => {
+      if (o.name.startsWith('mod_')) o.visible = this.mods.has(o.name);
+    });
+  }
+  /** 顯示買了的改裝零件 */
+  setMods(owned: Set<string>): void {
+    this.mods = owned;
+    for (const m of this.models.values()) this.applyMods(m);
   }
 
   equip(id: WeaponId | null): void {
@@ -411,6 +460,7 @@ export class ViewModel {
     (this.flash.material as THREE.MeshBasicMaterial).color.setHex(col);
     this.flashLight.color.setHex(col);
     this.flash.position.copy(this.cur.muzzle);
+    if (this.curId === 'nailgun' && this.mods.has('mod_nailgun_barrel')) this.flash.position.z -= 0.13;
     this.flash.scale.setScalar(0.7 + kick * 0.5 + Math.random() * 0.4);
     this.flash.rotation.z = Math.random() * Math.PI;
   }
@@ -549,7 +599,9 @@ export class ViewModel {
 
     m.root.position.copy(p);
     m.root.rotation.set(r.x, r.y, r.z);
-    this.flash.position.copy(m.muzzle).applyEuler(m.root.rotation).add(p);
+    const mz = m.muzzle.clone();
+    if (this.curId === 'nailgun' && this.mods.has('mod_nailgun_barrel')) mz.z -= 0.13;
+    this.flash.position.copy(mz).applyEuler(m.root.rotation).add(p);
     this.flashLight.position.copy(this.flash.position);
   }
 

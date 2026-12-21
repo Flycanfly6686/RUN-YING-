@@ -12,6 +12,8 @@ export interface ShopItem {
   desc: string;
   price: number;
   state: 'buy' | 'owned' | 'poor' | 'soldout';
+  /** 分區標題（換區時插一行） */
+  group?: string;
 }
 
 type MenuItem = { label: string; action: () => void; disabled?: boolean; note?: string };
@@ -324,7 +326,7 @@ export class UI {
       ['武器', '近戰武器不用彈藥，各樓層撿得到更多把（鍵盤、雨傘、滅火器、球桿）；訂書手槍、碎紙霰彈槍、釘槍、碳粉匣要撿補給。'],
       ['人資長', '打不死，被碰到就是被慰留。躲進置物櫃、關掉手電筒、丟碳粉匣擋住他的視線。'],
       ['閃避', '閃避有短暫無敵，冷卻 1.5 秒；被包圍時先閃開再反擊。'],
-      ['加班費', '處決 +200、擊倒 +50。可以到每層的「員工福利販賣機」買升級。'],
+      ['加班費', '處決 +200、擊倒 +50。可以到每層的「員工福利販賣機」買升級，還有「IT 部設備改裝」：每把槍 3 種改裝（後座力、射速、準度），裝上去模型也會變。'],
       ['前離職者筆記', '散落在各樓層，共 15 張。全部收集才看得到真結局。'],
       ['小提醒', '坐著打字的同事，不一定都在專心工作。'],
     ];
@@ -664,6 +666,10 @@ export class UI {
   reloadAnim(sec: number): void {
     this.vm3d.reload(sec);
   }
+  /** 買了改裝：手上的槍模型也要裝上去 */
+  setMods(owned: Iterable<string>): void {
+    this.vm3d.setMods(new Set(owned));
+  }
 
   private lastArmor = 0;
   private trkSweep = 0;
@@ -781,7 +787,12 @@ export class UI {
     const list = s.querySelector<HTMLElement>('.vend-list')!;
     let sel = Math.min(start, items.length - 1);
     const tag = { buy: '', owned: '已購買', poor: '餘額不足', soldout: '已售完' } as const;
+    let lastGroup = '';
     const rows = items.map((it, i) => {
+      if (it.group && it.group !== lastGroup) {
+        lastGroup = it.group;
+        list.appendChild(el('div', `vend-group${it.group.startsWith('IT') ? ' it' : ''}`, it.group));
+      }
       const r = el('button', `vend-item ${it.state}`, `
         <span class="cur">▶</span>
         <span class="vn">${it.name}</span>
@@ -801,6 +812,7 @@ export class UI {
       rows.forEach((r) => r.classList.remove('sel'));
       sel = i;
       rows[sel].classList.add('sel');
+      rows[sel].scrollIntoView({ block: 'nearest' });
     };
     setSel(sel);
     let closed = false;

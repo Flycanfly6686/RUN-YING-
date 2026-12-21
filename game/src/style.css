@@ -1362,3 +1362,18 @@ body.ingame .vend-item.sel {
 body.ingame .vend-item .cur {
   color: #6fdcff;
 }
+
+/* 販賣機分區：員工福利／IT 部設備改裝 */
+.vend-list {
+  max-height: min(60vh, 460px);
+  overflow-y: auto;
+}
+.vend-group {
+  margin: 8px 0 2px;
+  font-size: 0.75em;
+  letter-spacing: 2px;
+  color: var(--warn);
+}
+.vend-group.it {
+  color: #6fdcff;
+}
