@@ -126,6 +126,8 @@ export class Floor9 extends Game {
     this.add({ id: 'clock1', ...this.at('k'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l2_clock_1') });
     this.add({ id: 'clock2', ...this.at('l'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l2_clock_2') });
     this.add({ id: 'vending', ...this.at('m'), r: 1.6, label: () => '員工福利販賣機', act: () => this.openShop() });
+    // 近戰武器：會議室角落
+    this.placeWeapon('umbrella', 11.5, 14.5);
     this.add({
       id: 'shredder', ...this.at('h'), r: 1.5,
       label: () => (t.has('l2_shredder') ? null : '拿起碎紙機'),
@@ -200,7 +202,7 @@ export class Floor9 extends Game {
   private takeShredder(): void {
     this.triggers.add('l2_shredder');
     this.shredderProp.visible = false;
-    this.giveWeapon('shredder', 12, isTouch ? '取得：碎紙機（霰彈：近距離威力大）' : '取得：碎紙機（霰彈：近距離威力大）　數字鍵 3 切換');
+    this.giveWeapon('shredder', 12, isTouch ? '取得：碎紙霰彈槍（霰彈：近距離威力大）' : '取得：碎紙霰彈槍（霰彈：近距離威力大）　數字鍵 3 切換');
     // 文件室伏擊
     const amb = this.enemyById('l2_file_amb');
     setTimeout(() => {

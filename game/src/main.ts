@@ -46,6 +46,7 @@ function setState(s: State): void {
 function resize(): void {
   const aspect = window.innerWidth / window.innerHeight;
   renderer.setSize(Math.round(INTERNAL_H * aspect), INTERNAL_H, false);
+  ui.vm3d.resize(aspect);
   if (game) {
     game.camera.aspect = aspect;
     game.camera.updateProjectionMatrix();
@@ -140,7 +141,10 @@ function createGame(floor: number): void {
 
 /** 測試用：直接跳到某層時給的裝備 */
 function testCarry(floor: number): SaveData {
-  const weapons = ['cutter', 'stapler', 'shredder', 'nailgun', 'toner'].slice(0, Math.min(5, floor + 1));
+  // 近戰：鍵盤 12F、雨傘 9F、滅火器 7F、球桿 2F；槍：每過一層多一把
+  const melee = ['cutter', 'keyboard', 'umbrella', 'extinguisher', 'extinguisher', 'golf'].slice(0, floor);
+  const guns = ['stapler', 'shredder', 'nailgun', 'toner'].slice(0, Math.min(4, floor));
+  const weapons = [...new Set(melee), ...guns];
   return {
     version: SAVE_VERSION, slot: 1, savedAt: new Date().toISOString(), playTimeSec: 0, difficulty: 'normal', level: floor, checkpoint: 'next',
     player: {
@@ -387,6 +391,15 @@ function frame(now: number): void {
       else game.update(dt);
     } else game.sync();
     renderer.render(game.scene, game.camera);
+    // 第一人稱武器：清掉深度再畫，永遠在最上面
+    const vm = ui.vm3d;
+    if (vm.visible) {
+      vm.update(state === 'playing' ? dt : 0, game.viewInfo());
+      renderer.autoClear = false;
+      renderer.clearDepth();
+      renderer.render(vm.scene, vm.camera);
+      renderer.autoClear = true;
+    }
   } else {
     renderer.clear();
   }

@@ -193,6 +193,15 @@ export class Enemy {
     return false;
   }
 
+  /** 被重擊打到踉蹌：停下來幾秒（打斷蓄力） */
+  stagger(sec: number): void {
+    if (!this.alive || this.isBoss) return;
+    if (this.state === 'chase' || this.state === 'windup' || this.state === 'recover') {
+      this.state = 'recover';
+      this.timer = Math.max(this.timer, sec);
+    }
+  }
+
   kill(): void {
     this.state = 'dead';
     this.hp = 0;

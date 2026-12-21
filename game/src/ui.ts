@@ -3,7 +3,7 @@ import { settings, saveSettings, resetSettings } from './settings';
 import { sfx } from './audio';
 import { VERSION } from './version';
 import { isTouch } from './input';
-import { viewmodelDataUrl, staplerViewmodelDataUrl, gunViewmodelDataUrl } from './sprites';
+import { ViewModel } from './viewmodel';
 import { WEAPONS, type WeaponId } from './weapons';
 
 export interface ShopItem {
@@ -55,7 +55,6 @@ export class UI {
   private hintTimer = 0;
   private toastTimer = 0;
   readonly fadeEl: HTMLElement;
-  private vm: HTMLElement;
   touchRoot: HTMLElement;
 
   constructor(root: HTMLElement) {
@@ -72,7 +71,7 @@ export class UI {
       </div>
       <div class="crosshair"><i></i><i></i><i></i><i></i></div>
       <div class="prompt"></div>
-      <div class="exec">［F］處決</div>
+      <div class="exec">［E］處決</div>
       <div class="hint"></div>
       <div class="subtitle"></div>
       <div class="toast"><div class="toast-app">📱 <b></b></div><div class="toast-body"></div></div>
@@ -84,17 +83,6 @@ export class UI {
       <div class="bossbar hidden"><div class="boss-name"></div><div class="boss-track"><div class="boss-fill"></div></div></div>
       <div class="floorcard"><div class="fc-floor"></div><div class="fc-name"></div></div>`;
     root.appendChild(this.hud);
-    this.vm = el('div', 'viewmodel hidden');
-    const u = (s: string) => `url(${s})`;
-    this.vmImg = {
-      cutter: [u(viewmodelDataUrl()), u(viewmodelDataUrl())],
-      stapler: [u(staplerViewmodelDataUrl()), u(staplerViewmodelDataUrl(true))],
-      shredder: [u(gunViewmodelDataUrl('shredder')), u(gunViewmodelDataUrl('shredder', true))],
-      nailgun: [u(gunViewmodelDataUrl('nailgun')), u(gunViewmodelDataUrl('nailgun', true))],
-      toner: [u(gunViewmodelDataUrl('toner')), u(gunViewmodelDataUrl('toner'))],
-    };
-    this.vm.style.backgroundImage = this.vmImg.cutter[0];
-    root.appendChild(this.vm);
     this.screen = el('div', 'screen hidden');
     root.appendChild(this.screen);
     this.fadeEl = el('div', 'fade');
@@ -302,11 +290,13 @@ export class UI {
           ['攻擊／射擊', '左鍵'],
           ['跳躍', '空白鍵'],
           ['閃避', 'Shift（短暫無敵）'],
-          ['手電筒', '右鍵／L'],
+          ['手電筒', 'F／L'],
           ['互動・打卡・看筆記・躲櫃子', 'E'],
-          ['處決', 'F（敵人「當機」時）'],
+          ['處決', 'E（敵人「當機」時，優先於互動）'],
           ['換彈', 'R'],
-          ['切換武器', 'Q／數字鍵 1–5'],
+          ['切換武器', 'Q／數字鍵 1–5（1 連按：輪流切換近戰武器）'],
+          ['武器副功能', '右鍵（雨傘：按住撐傘擋子彈）'],
+          ['高爾夫球桿', '按住左鍵蓄力，放開揮擊'],
           ['投擲碳粉匣', '拿著碳粉匣時按左鍵'],
           ['暫停', 'Esc'],
         ];
@@ -315,8 +305,8 @@ export class UI {
       ['目標', '帶著離職單逃出創AI。畫面上方會顯示目前要去哪裡。'],
       ['打卡＝存檔', '碰到打卡機會存檔，手電筒也會充滿。血量歸零會「被慰留」，從最後一次打卡重來。'],
       ['手電筒', '照到的同事會變慢。開著會耗電，關掉時會慢慢回充。'],
-      ['處決', `把同事打到「當機」後靠近按${isTouch ? '處決鈕' : ' F'}：必定掉補給，加班費 +200。`],
-      ['武器', '美工刀不用彈藥；訂書機、碎紙機、釘槍、碳粉匣都要撿補給。往下走會拿到新武器。'],
+      ['處決', `把同事打到「當機」後靠近按${isTouch ? '處決鈕' : ' E'}：必定掉補給，加班費 +200。`],
+      ['武器', '近戰武器不用彈藥，各樓層撿得到更多把（鍵盤、雨傘、滅火器、球桿）；訂書手槍、碎紙霰彈槍、釘槍、碳粉匣要撿補給。'],
       ['人資長', '打不死，被碰到就是被慰留。躲進置物櫃、關掉手電筒、丟碳粉匣擋住他的視線。'],
       ['閃避', '閃避有短暫無敵，冷卻 1.5 秒；被包圍時先閃開再反擊。'],
       ['加班費', '處決 +200、擊倒 +50。可以到每層的「員工福利販賣機」買升級。'],
@@ -636,47 +626,28 @@ export class UI {
   // ───────────────────── HUD ─────────────────────
   setHudVisible(v: boolean): void {
     this.hud.classList.toggle('hidden', !v);
-    this.vm.classList.toggle('hidden', !v || !this.vmOn);
+    this.hudOn = v;
+    this.vm3d.visible = v && this.vmOn;
     this.touchRoot.classList.toggle('hidden', !v || !isTouch);
   }
   private vmOn = false;
-  private vmImg!: Record<WeaponId, [string, string]>;
-  private vmWeapon: WeaponId = 'cutter';
-  private flashTimer = 0;
+  private hudOn = false;
+  /** 第一人稱武器（main.ts 疊在遊戲畫面上畫） */
+  readonly vm3d = new ViewModel();
   setViewmodel(weapon: WeaponId | null): void {
     this.vmOn = weapon !== null;
-    this.vm.classList.toggle('hidden', !this.vmOn || this.hud.classList.contains('hidden'));
-    // 槍類共用「stapler」的位置與動畫
-    this.vm.classList.toggle('stapler', weapon !== null && weapon !== 'cutter');
-    this.vm.classList.remove('swing', 'fire', 'reload');
-    this.vm.style.animationDuration = '';
-    this.vmWeapon = weapon ?? 'cutter';
-    this.vm.style.backgroundImage = this.vmImg[this.vmWeapon][0];
-  }
-  private restart(cls: string): void {
-    this.vm.classList.remove('swing', 'fire', 'reload');
-    void this.vm.offsetWidth;
-    this.vm.classList.add(cls);
+    this.vm3d.visible = this.vmOn && this.hudOn;
+    this.vm3d.equip(weapon);
   }
   swing(): void {
-    this.vm.style.animationDuration = '';
-    this.restart('swing');
+    this.vm3d.swing();
   }
-  /** 開火：槍口閃光一下＋往後彈（kick 越大彈越多） */
+  /** 開火：槍口閃光＋往後彈（kick 越大彈越多） */
   fire(kick = 1): void {
-    this.vm.style.setProperty('--kick', String(kick));
-    this.vm.style.animationDuration = `${0.12 + kick * 0.06}s`;
-    this.restart('fire');
-    const w = this.vmWeapon;
-    this.vm.style.backgroundImage = this.vmImg[w][1];
-    clearTimeout(this.flashTimer);
-    this.flashTimer = window.setTimeout(() => {
-      if (this.vmWeapon === w) this.vm.style.backgroundImage = this.vmImg[w][0];
-    }, 60);
+    this.vm3d.fire(kick);
   }
   reloadAnim(sec: number): void {
-    this.vm.style.animationDuration = `${sec}s`;
-    this.restart('reload');
+    this.vm3d.reload(sec);
   }
 
   /** 處決／擊倒時跳出「+200 加班費」 */
@@ -782,7 +753,7 @@ export class UI {
     p.textContent = st.prompt ? `${isTouch ? '［互動］' : '［E］'}${st.prompt}` : '';
     p.classList.toggle('on', !!st.prompt);
     const ex = q('.exec');
-    ex.textContent = isTouch ? '［處決］' : '［F］處決';
+    ex.textContent = isTouch ? '［處決］' : '［E］處決';
     ex.classList.toggle('on', st.executeHint);
     q('.dmg').style.opacity = String(Math.max(0, (30 - st.hp) / 60));
     // 準星跟著散布張開

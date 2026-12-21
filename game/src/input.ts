@@ -28,6 +28,8 @@ export class Input {
   stickX = 0;
   stickY = 0;
   attackHeld = false;
+  /** 右鍵按住：武器副功能（撐傘） */
+  altHeld = false;
   enabled = false;
 
   constructor(private canvas: HTMLCanvasElement) {
@@ -37,7 +39,7 @@ export class Input {
       if (!this.enabled) return;
       const map: Record<string, Action> = {
         KeyE: 'interact',
-        KeyF: 'execute',
+        KeyF: 'flashlight',
         Space: 'jump',
         ShiftLeft: 'dodge',
         ShiftRight: 'dodge',
@@ -63,12 +65,13 @@ export class Input {
         this.pressed.add('attack');
         this.attackHeld = true;
       }
-      if (e.button === 2) this.pressed.add('flashlight');
+      if (e.button === 2) this.altHeld = true;
     });
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) this.attackHeld = false;
+      if (e.button === 2) this.altHeld = false;
     });
-    // 右鍵是手電筒，擋掉選單
+    // 右鍵是武器副功能，擋掉選單
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     document.addEventListener('mousemove', (e) => {
       if (!this.enabled || !this.locked) return;
@@ -132,6 +135,7 @@ export class Input {
     this.pressed.clear();
     this.keys.clear();
     this.attackHeld = false;
+    this.altHeld = false;
     this.stickX = 0;
     this.stickY = 0;
   }

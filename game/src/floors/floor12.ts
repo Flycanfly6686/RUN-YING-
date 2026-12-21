@@ -330,6 +330,8 @@ export class Floor12 extends Game {
     });
     add({ id: 'clock', x: 36.5, z: 1.9, r: 1.5, label: () => (isPro() ? null : '打卡'), act: () => this.clockIn('l1_clock_1') });
     add({ id: 'vending', x: 37.7, z: 3.5, r: 1.6, label: () => (isPro() ? null : '員工福利販賣機'), act: () => this.openShop() });
+    // 近戰武器：G 區入口的地上（全員起立前撿得到）
+    this.placeWeapon('keyboard', 25.5, -7.5);
     // ── E 影印室 ──
     add({
       id: 'stapler_drawer', x: 34.5, z: -4.6, r: 1.6,
@@ -446,7 +448,7 @@ export class Floor12 extends Game {
     this.player.frozen = false;
     this.cutscene = false;
     this.ui.subtitle('……門打開了。還是 12 樓。', '小穎', 4);
-    this.ui.hint('右鍵（手機：手電筒鈕）開關手電筒', 6);
+    this.ui.hint(isTouch ? '按手電筒鈕開關手電筒' : 'F 鍵開關手電筒', 6);
     this.updateObjective();
     setTimeout(() => {
       if (this.triggers.has('l1_hr_msg')) return;
@@ -509,7 +511,7 @@ export class Floor12 extends Game {
 
   // ───────────────────── E 影印室 ─────────────────────
   private takeStapler(): void {
-    this.giveWeapon('stapler', 24, isTouch ? '取得：訂書機　攻擊鈕射擊，對準敵人會自動開火' : '取得：訂書機　左鍵射擊　Q／1、2 切換武器');
+    this.giveWeapon('stapler', 24, isTouch ? '取得：訂書手槍　攻擊鈕射擊，對準敵人會自動開火' : '取得：訂書手槍　左鍵射擊　Q／1、2 切換武器');
     this.triggers.add('l1_stapler');
     this.updateObjective();
     setTimeout(() => {

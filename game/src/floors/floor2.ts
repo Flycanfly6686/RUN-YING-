@@ -104,6 +104,8 @@ export class Floor2 extends Game {
     this.add({ id: 'clock1', ...this.at('k'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l5_clock_1') });
     this.add({ id: 'clock2', ...this.at('l'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l5_clock_2') });
     this.add({ id: 'vending', ...this.at('m'), r: 1.6, label: () => '員工福利販賣機', act: () => this.openShop() });
+    // 近戰武器：右上的辦公室
+    this.placeWeapon('golf', 24.5, 2.5);
     this.add({
       id: 'door_arena', x: 12.5, z: 15, r: 1.6,
       label: () => (this.level.lockedDoors.has('arena') ? '執行長室' : null),

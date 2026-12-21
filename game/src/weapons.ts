@@ -1,5 +1,5 @@
 // 武器數值（GDD §5）。起始值，之後依試玩調整。
-export type WeaponId = 'cutter' | 'stapler' | 'shredder' | 'nailgun' | 'toner';
+export type WeaponId = 'cutter' | 'keyboard' | 'umbrella' | 'extinguisher' | 'golf' | 'stapler' | 'shredder' | 'nailgun' | 'toner';
 
 export interface WeaponSpec {
   id: WeaponId;
@@ -33,20 +33,56 @@ export interface WeaponSpec {
   bloomMax: number;
   /** 槍枝畫面往後彈的強度 */
   vmKick: number;
+  /** 近戰：揮出去多久才打中（秒） */
+  hitDelay?: number;
+  /** 近戰：前方多寬（與正前方夾角的 cos，越小越寬） */
+  arc?: number;
+  /** 近戰：一次最多打幾個 */
+  targets?: number;
+  /** 近戰：擊退幾公尺 */
+  knock?: number;
+  /** 近戰：讓敵人踉蹌幾秒 */
+  stagger?: number;
+  /** 近戰：打頭目的倍率 */
+  bossMul?: number;
+  /** 近戰：按住蓄力（滿蓄力的傷害倍率） */
+  chargeMul?: number;
+  /** 近戰：右鍵撐開可以擋前方飛來的東西 */
+  block?: boolean;
+  /** 撿到時的說明 */
+  desc?: string;
 }
+
+const MELEE_BASE = { pellets: 1, spread: 0, auto: true, clip: 0, maxReserve: 0, reloadTime: 0, boxAmmo: 0, ammoName: '', recoil: 0, recoilH: 0, bloom: 0, bloomMax: 0, vmKick: 0, slot: 1, kind: 'melee' as const };
 
 export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   cutter: {
-    id: 'cutter', name: '美工刀', slot: 1, kind: 'melee', damage: 25, pellets: 1, spread: 0, cooldown: 0.45, auto: true,
-    clip: 0, maxReserve: 0, reloadTime: 0, range: 1.9, boxAmmo: 0, ammoName: '', recoil: 0, recoilH: 0, bloom: 0, bloomMax: 0, vmKick: 0,
+    ...MELEE_BASE, id: 'cutter', name: '美工刀', damage: 25, cooldown: 0.4, range: 1.9,
+    hitDelay: 0.06, arc: 0.55, targets: 1, desc: '最快，傷害低',
+  },
+  keyboard: {
+    ...MELEE_BASE, id: 'keyboard', name: '鍵盤', damage: 20, cooldown: 0.62, range: 2.2,
+    hitDelay: 0.2, arc: 0.1, targets: 3, knock: 1.1, desc: '橫掃，一次打到 3 個人並擊退',
+  },
+  umbrella: {
+    ...MELEE_BASE, id: 'umbrella', name: '長柄雨傘', damage: 18, cooldown: 0.5, range: 3.0,
+    hitDelay: 0.1, arc: 0.8, targets: 1, knock: 0.5, block: true, desc: '攻擊最遠；按住右鍵撐傘，擋住前方的名片和投影片',
+  },
+  extinguisher: {
+    ...MELEE_BASE, id: 'extinguisher', name: '滅火器', damage: 50, cooldown: 1.15, range: 2.1,
+    hitDelay: 0.42, arc: 0.4, targets: 2, knock: 0.6, stagger: 1.6, desc: '很慢很痛，打中會讓人踉蹌，還會噴出白霧',
+  },
+  golf: {
+    ...MELEE_BASE, id: 'golf', name: '高爾夫球桿', damage: 22, cooldown: 0.7, range: 2.4, auto: false,
+    hitDelay: 0.1, arc: 0.5, targets: 1, knock: 1.4, bossMul: 1.6, chargeMul: 3.4, desc: '按住蓄力、放開揮擊，打頭目特別痛',
   },
   stapler: {
-    id: 'stapler', name: '訂書機', slot: 2, kind: 'hitscan', damage: 15, pellets: 1, spread: 0, cooldown: 0.28, auto: false,
+    id: 'stapler', name: '訂書手槍', slot: 2, kind: 'hitscan', damage: 15, pellets: 1, spread: 0, cooldown: 0.28, auto: false,
     clip: 12, maxReserve: 96, reloadTime: 1.1, range: 30, boxAmmo: 24, ammoName: '訂書針',
     recoil: 0.045, recoilH: 0.012, bloom: 0.014, bloomMax: 0.045, vmKick: 1,
   },
   shredder: {
-    id: 'shredder', name: '碎紙機', slot: 3, kind: 'hitscan', damage: 8, pellets: 8, spread: 0.1, cooldown: 0.75, auto: false,
+    id: 'shredder', name: '碎紙霰彈槍', slot: 3, kind: 'hitscan', damage: 8, pellets: 8, spread: 0.1, cooldown: 0.75, auto: false,
     clip: 4, maxReserve: 24, reloadTime: 1.5, range: 12, boxAmmo: 8, ammoName: '廢紙捆',
     recoil: 0.13, recoilH: 0.035, bloom: 0, bloomMax: 0, vmKick: 2.4,
   },
@@ -61,7 +97,12 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   },
 };
 
-export const WEAPON_ORDER: WeaponId[] = ['cutter', 'stapler', 'shredder', 'nailgun', 'toner'];
+export const MELEE: WeaponId[] = ['cutter', 'keyboard', 'umbrella', 'extinguisher', 'golf'];
+export const WEAPON_ORDER: WeaponId[] = [...MELEE, 'stapler', 'shredder', 'nailgun', 'toner'];
+
+export function isMelee(w: WeaponId): boolean {
+  return WEAPONS[w].kind === 'melee';
+}
 
 /** 用彈匣的武器 */
 export function usesClip(w: WeaponId): boolean {

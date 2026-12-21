@@ -111,6 +111,8 @@ export class Floor7 extends Game {
     this.add({ id: 'clock1', ...this.at('k'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l3_clock_1') });
     this.add({ id: 'clock2', ...this.at('l'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l3_clock_2') });
     this.add({ id: 'vending', ...this.at('m'), r: 1.6, label: () => '員工福利販賣機', act: () => this.openShop() });
+    // 近戰武器：機房牆邊
+    this.placeWeapon('extinguisher', 33.5, 12.5);
     this.add({
       id: 'server_door', x: 29, z: 9.4, r: 1.6,
       label: () => (this.level.lockedDoors.has('server') ? '敲門（機房）' : null),
@@ -160,7 +162,7 @@ export class Floor7 extends Game {
   protected override onFloorStart(): void {
     this.ui.floorCard('7F', '檔案室');
     setTimeout(() => this.ui.subtitle('……全黑的。只有走廊盡頭有一點紅光。', '小穎', 4), 1500);
-    setTimeout(() => this.ui.hint(isTouch ? '7 樓沒有燈：用手電筒。歸檔者怕光（被照到會變慢、受傷 ×1.5）' : '7 樓沒有燈：右鍵開手電筒。歸檔者怕光（被照到會變慢、受傷 ×1.5）', 6), 5000);
+    setTimeout(() => this.ui.hint(isTouch ? '7 樓沒有燈：用手電筒。歸檔者怕光（被照到會變慢、受傷 ×1.5）' : '7 樓沒有燈：按 F 開手電筒。歸檔者怕光（被照到會變慢、受傷 ×1.5）', 6), 5000);
   }
 
   private async knock(): Promise<void> {

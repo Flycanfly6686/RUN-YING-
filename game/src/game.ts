@@ -11,7 +11,8 @@ import { settings } from './settings';
 import { tex } from './textures';
 import { type SaveData, SAVE_VERSION, writeSave, readSave, profile, saveProfile } from './save';
 import { PAY, type Upgrade } from './upgrades';
-import { WEAPONS, WEAPON_ORDER, usesClip } from './weapons';
+import { WEAPONS, WEAPON_ORDER, MELEE, isMelee, usesClip, type WeaponSpec } from './weapons';
+import { buildWeaponModel, type ViewInfo } from './viewmodel';
 import { HRChief } from './enemies';
 
 type ShopState = 'buy' | 'owned' | 'poor' | 'soldout';
@@ -506,7 +507,10 @@ export abstract class Game {
     const p = this.player;
     if (!p.weapons.includes(w) || (p.current === w && !silent)) return;
     p.current = w;
+    if (isMelee(w)) p.lastMelee = w;
     p.reloadT = 0;
+    p.charge = 0;
+    this.pendingHit = null;
     p.attackCd = Math.max(p.attackCd, 0.25);
     this.ui.setViewmodel(w);
     if (!silent) sfx.menuMove();
@@ -514,9 +518,19 @@ export abstract class Game {
 
   protected handleWeaponKeys(): void {
     const p = this.player;
-    const keys = ['w1', 'w2', 'w3', 'w4', 'w5'] as const;
+    // 1：近戰（有好幾把時輪流切換）；2–5：槍與碳粉匣
+    if (this.input.consume('w1')) {
+      const own = MELEE.filter((w) => p.weapons.includes(w));
+      if (own.length) {
+        const next = isMelee(p.current) ? own[(own.indexOf(p.current) + 1) % own.length] : own.includes(p.lastMelee) ? p.lastMelee : own[0];
+        if (next !== p.current) this.switchWeapon(next);
+      }
+    }
+    const keys = ['w2', 'w3', 'w4', 'w5'] as const;
     keys.forEach((k, i) => {
-      if (this.input.consume(k)) this.switchWeapon(WEAPON_ORDER[i]);
+      if (!this.input.consume(k)) return;
+      const w = WEAPON_ORDER.find((id) => WEAPONS[id].slot === i + 2);
+      if (w) this.switchWeapon(w);
     });
     if (this.input.consume('switch') && p.weapons.length > 1) {
       const i = p.weapons.indexOf(p.current);
@@ -676,7 +690,7 @@ export abstract class Game {
     this.scene.add(mesh);
     const sp = 11;
     this.projectiles.push({ mesh, x: o.x, y: o.y - 0.1, z: o.z, vx: d.x * sp, vy: d.y * sp + 3, vz: d.z * sp, dmg: WEAPONS.toner.damage, life: 2.5, cause: '', toner: true });
-    if (p.reserve <= 0 && p.weapons.length > 1) setTimeout(() => this.switchWeapon('cutter', true), 400);
+    if (p.reserve <= 0 && p.weapons.length > 1) setTimeout(() => this.switchWeapon(p.weapons.includes(p.lastMelee) ? p.lastMelee : 'cutter', true), 400);
   }
 
   protected explodeToner(x: number, z: number): void {
@@ -801,6 +815,17 @@ export abstract class Game {
         if (blocked || ny <= 0) {
           pr.life = -1;
           continue;
+        }
+        if (p.blocking && Math.hypot(p.x - nx, p.z - nz) < 1.3) {
+          // 雨傘撐開：擋下正前方飛來的東西
+          const f = p.forward();
+          const sp = Math.hypot(pr.vx, pr.vz) || 1;
+          if ((-pr.vx * f.x - pr.vz * f.z) / sp > 0.35) {
+            pr.life = -1;
+            sfx.block();
+            p.shake = Math.max(p.shake, 0.1);
+            continue;
+          }
         }
         if (Math.hypot(p.x - nx, p.z - nz) < 0.45 && Math.abs(ny - (PLAYER.eye - 0.4)) < 0.9) {
           pr.life = -1;
@@ -1096,6 +1121,11 @@ export abstract class Game {
     this.separateEnemies();
 
     this.updateReload(rawDt);
+    this.frameDt = rawDt;
+    const spec = WEAPONS[p.current];
+    p.blocking = !!spec.block && p.weapons.includes(p.current) && !p.frozen && this.pendingHit === null && (this.input.altHeld || (isTouch && p.attackCd <= 0));
+    this.updateMelee(rawDt);
+    this.updateWeaponPickups();
     if (!p.frozen && !this.cutscene) {
       this.handleWeaponKeys();
       this.handleAttack();
@@ -1103,6 +1133,7 @@ export abstract class Game {
       this.handleInteract();
     } else {
       for (const a of ['attack', 'interact', 'execute', 'reload', 'switch', 'w1', 'w2', 'w3', 'w4', 'w5'] as const) this.input.consume(a);
+      p.charge = 0;
     }
     this.updateEffects(dt);
     this.updateProjectiles(dt);
@@ -1129,7 +1160,7 @@ export abstract class Game {
     const stunnedNear = this.findExecutable() !== null;
     if (stunnedNear && !this.stunHintShown) {
       this.stunHintShown = true;
-      this.ui.hint('敵人「當機」了！靠近按 F 處決，處決必定掉落補給', 5);
+      this.ui.hint('敵人「當機」了！靠近按 E 處決，處決必定掉落補給', 5);
     }
     this.ui.updateHud(
       {
@@ -1196,37 +1227,160 @@ export abstract class Game {
       if (this.input.consume('attack') && this.mode === 'dark') this.throwToner();
       return;
     }
+    // 高爾夫球桿：按住蓄力、放開揮
+    if (spec.chargeMul) {
+      this.input.consume('attack');
+      if (this.input.attackHeld && p.attackCd <= 0) {
+        p.charge = Math.min(1, p.charge + this.frameDt);
+        return;
+      }
+      if (p.charge > 0) {
+        const c = p.charge;
+        p.charge = 0;
+        this.startSwing(spec, c);
+      }
+      return;
+    }
     const want = this.input.consume('attack') || this.input.attackHeld;
     if (!want || p.attackCd > 0) return;
-    p.attackCd = PLAYER.meleeCooldown;
+    this.startSwing(spec, 0);
+  }
+
+  /** 揮下去之後過一下才打中（重武器比較慢） */
+  protected pendingHit: { t: number; spec: WeaponSpec; charge: number } | null = null;
+  protected frameDt = 1 / 60;
+
+  protected startSwing(spec: WeaponSpec, charge: number): void {
+    const p = this.player;
+    p.attackCd = spec.cooldown;
     this.ui.swing();
     sfx.swing();
+    this.pendingHit = { t: spec.hitDelay ?? 0, spec, charge };
+  }
+
+  protected updateMelee(dt: number): void {
+    const h = this.pendingHit;
+    if (!h) return;
+    h.t -= dt;
+    if (h.t > 0) return;
+    this.pendingHit = null;
+    this.meleeHit(h.spec, h.charge);
+  }
+
+  protected meleeHit(spec: WeaponSpec, charge: number): void {
+    const p = this.player;
     const f = p.forward();
-    let best: Enemy | null = null;
-    let bestD = Infinity;
+    const range = spec.range + (spec.chargeMul ? charge * 0.4 : 0);
+    const found: Array<{ e: Enemy; d: number }> = [];
     for (const e of this.enemies) {
       if (!e.alive || !e.mesh.visible || !e.hittable) continue;
       const dx = e.x - p.x;
       const dz = e.z - p.z;
       const d = Math.hypot(dx, dz) - (e.radius - 0.35);
-      if (d > PLAYER.meleeRange || d < -1) continue;
+      if (d > range || d < -1) continue;
       const dd = Math.max(0.01, Math.hypot(dx, dz));
-      if ((dx * f.x + dz * f.z) / dd < 0.55) continue;
+      if (dd > 0.6 && (dx * f.x + dz * f.z) / dd < (spec.arc ?? 0.55)) continue;
       if (!this.level.lineOfSight(p.x, p.z, e.x, e.z)) continue;
-      if (d < bestD) {
-        bestD = d;
-        best = e;
-      }
+      found.push({ e, d });
     }
-    if (!best) return;
+    found.sort((a, b) => a.d - b.d);
+    const hits = found.slice(0, spec.targets ?? 1).map((h) => h.e);
+    if (spec.id === 'extinguisher' && this.mode === 'dark') this.spawnMist(p.x + f.x * 1.6, p.z + f.z * 1.6);
+    if (!hits.length) return;
     // 序章中不能攻擊同事
     if (this.mode === 'prologue') {
       this.ui.subtitle('（……你在做什麼？）', '小穎');
       return;
     }
-    setTimeout(() => sfx.hit(), 60);
-    p.shake = Math.max(p.shake, 0.25);
-    this.damageEnemy(best, PLAYER.meleeDamage);
+    setTimeout(() => (spec.id === 'extinguisher' || charge > 0.7 ? sfx.heavyHit() : sfx.hit()), 30);
+    const power = spec.chargeMul ? 1 + (spec.chargeMul - 1) * charge * charge : 1;
+    p.shake = Math.max(p.shake, spec.id === 'extinguisher' ? 0.45 : 0.2 + 0.25 * charge);
+    for (const e of hits) {
+      const dmg = Math.round(spec.damage * power * (e.isBoss ? spec.bossMul ?? 1 : 1));
+      this.damageEnemy(e, dmg);
+      if (!e.alive || e.isBoss) continue;
+      const knock = (spec.knock ?? 0) * (spec.chargeMul ? 0.4 + charge : 1);
+      if (knock > 0) {
+        const dx = e.x - p.x;
+        const dz = e.z - p.z;
+        const len = Math.hypot(dx, dz) || 1;
+        const pos = { x: e.x, z: e.z };
+        this.level.move(pos, (dx / len) * knock, (dz / len) * knock, 0.3);
+        e.x = pos.x;
+        e.z = pos.z;
+      }
+      if (spec.stagger || (spec.chargeMul && charge > 0.7)) e.stagger(spec.stagger ?? 1);
+    }
+  }
+
+  /** 滅火器的白霧：一下子就散 */
+  protected spawnMist(x: number, z: number): void {
+    const meshes: THREE.Mesh[] = [];
+    for (let i = 0; i < 5; i++) {
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.4, 1.4),
+        new THREE.MeshBasicMaterial({ map: tex.smoke, transparent: true, opacity: 0.7, depthWrite: false, color: 0xe8eef2 }),
+      );
+      m.position.set(x + (Math.random() - 0.5) * 1.2, 0.8 + Math.random() * 0.8, z + (Math.random() - 0.5) * 1.2);
+      this.scene.add(m);
+      meshes.push(m);
+    }
+    this.smokes.push({ x, z, r: 0, t: 1.6, meshes });
+  }
+
+  /** 第一人稱武器需要的狀態（main.ts 每幀讀） */
+  viewInfo(): ViewInfo {
+    const p = this.player;
+    const base = this.mode === 'prologue' ? 1 : Math.min(1, 0.25 + settings.brightness / 300);
+    return {
+      moving: p.moving,
+      airborne: p.airborne,
+      yaw: p.yaw,
+      pitch: p.pitch,
+      light: Math.min(1, base + (p.flashlightOn ? 0.35 : 0)),
+      blocking: p.blocking,
+      charge: p.charge,
+    };
+  }
+
+  // ───────────────────── 地上的近戰武器 ─────────────────────
+  protected weaponPickups: Array<{ w: WeaponId; mesh: THREE.Group; y: number }> = [];
+
+  /** 放一把可以撿的近戰武器（拿過就不會再出現） */
+  protected placeWeapon(w: WeaponId, x: number, z: number, y = 0.45): void {
+    const m = buildWeaponModel(w, false).root;
+    m.scale.setScalar(1.6);
+    m.position.set(x, y, z);
+    this.scene.add(m);
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.55, 16),
+      new THREE.MeshBasicMaterial({ color: 0x6fe8ff, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(0, -y / 1.6 + 0.02, 0);
+    m.add(ring);
+    this.weaponPickups.push({ w, mesh: m, y });
+    const spec = WEAPONS[w];
+    this.add({
+      id: `weapon_${w}`,
+      x,
+      z,
+      r: 1.5,
+      label: () => (this.player.weapons.includes(w) ? null : `撿起${spec.name}`),
+      act: () => {
+        this.giveWeapon(w, 0, `取得：${spec.name}　${spec.desc ?? ''}${isTouch ? '' : '　（數字鍵 1 切換近戰武器）'}`);
+      },
+    });
+  }
+
+  protected updateWeaponPickups(): void {
+    for (const wp of this.weaponPickups) {
+      const owned = this.player.weapons.includes(wp.w);
+      wp.mesh.visible = !owned;
+      if (owned) continue;
+      wp.mesh.rotation.y = this.playTime * 1.2;
+      wp.mesh.position.y = wp.y + Math.sin(this.playTime * 2.4) * 0.05;
+    }
   }
 
   protected findExecutable(): Enemy | null {
@@ -1246,9 +1400,14 @@ export abstract class Game {
   }
 
   protected handleExecute(): void {
-    if (!this.input.consume('execute') || this.exec) return;
+    if (this.exec) return;
     const e = this.findExecutable();
-    if (!e) return;
+    // E（互動）也能處決：身邊有當機的敵人時優先處決
+    if (!e) {
+      this.input.consume('execute');
+      return;
+    }
+    if (!this.input.consume('execute') && !this.input.consume('interact')) return;
     this.exec = { enemy: e, t: 0, done: false };
     this.player.frozen = true;
     this.player.invuln = 1.3;

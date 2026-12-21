@@ -1,0 +1,623 @@
+// 第一人稱武器：立體方塊模型（CSO／方塊風格），獨立場景疊在遊戲畫面上畫
+import * as THREE from 'three';
+import type { WeaponId } from './weapons';
+
+// ───────────────────── 材質 ─────────────────────
+/** 灰階雜訊貼圖：乘上顏色變成「馬賽克」質感 */
+function noiseTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 16;
+  const g = c.getContext('2d')!;
+  for (let y = 0; y < 16; y++)
+    for (let x = 0; x < 16; x++) {
+      const v = 205 + Math.floor(Math.random() * 50);
+      g.fillStyle = `rgb(${v},${v},${v})`;
+      g.fillRect(x, y, 1, 1);
+    }
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = THREE.NearestFilter;
+  t.minFilter = THREE.NearestFilter;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** 鍵盤按鍵貼圖 */
+function keysTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 32;
+  c.height = 96;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#1b1c20';
+  g.fillRect(0, 0, 32, 96);
+  for (let row = 0; row < 6; row++)
+    for (let k = 0; k < 15; k++) {
+      // 鍵盤是直的拿：x＝排、y＝鍵
+      const x = 2 + row * 5;
+      const y = 2 + k * 6;
+      const v = 70 + ((row * 7 + k * 3) % 5) * 8;
+      g.fillStyle = `rgb(${v},${v},${v + 6})`;
+      g.fillRect(x, y, 4, row === 5 && k > 4 && k < 10 ? 6 : 5);
+    }
+  g.fillStyle = '#d33';
+  g.fillRect(2 + 1 * 5, 2 + 1 * 6, 4, 5);
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = THREE.NearestFilter;
+  t.minFilter = THREE.NearestFilter;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+let NOISE: THREE.CanvasTexture | null = null;
+let KEYS: THREE.CanvasTexture | null = null;
+const matCache = new Map<string, THREE.MeshLambertMaterial>();
+
+function mat(color: number, glow = false): THREE.MeshLambertMaterial {
+  const key = `${color}_${glow}`;
+  let m = matCache.get(key);
+  if (!m) {
+    NOISE ??= noiseTexture();
+    m = new THREE.MeshLambertMaterial({ color, map: NOISE, emissive: glow ? 0x2a2a2a : 0x000000 });
+    matCache.set(key, m);
+  }
+  return m;
+}
+
+function box(
+  parent: THREE.Object3D,
+  w: number, h: number, d: number,
+  color: number | THREE.Material,
+  x: number, y: number, z: number,
+  rx = 0, ry = 0, rz = 0,
+  glow = false,
+): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), typeof color === 'number' ? mat(color, glow) : color);
+  m.position.set(x, y, z);
+  m.rotation.set(rx, ry, rz);
+  parent.add(m);
+  return m;
+}
+
+const SKIN = 0xf1c7a1;
+const SLEEVE = 0x8ea9c9;
+const CUFF = 0xe9eef4;
+
+/** 右手：握把上的拳頭＋往鏡頭外延伸的袖子 */
+function rightHand(g: THREE.Object3D, x = 0, y = -0.05, z = 0.03, tilt = -0.25): void {
+  const h = new THREE.Group();
+  h.position.set(x, y, z);
+  h.rotation.x = tilt;
+  box(h, 0.075, 0.085, 0.09, SKIN, 0.004, 0, 0);
+  box(h, 0.03, 0.03, 0.05, SKIN, -0.045, 0.03, -0.02); // 拇指
+  box(h, 0.1, 0.1, 0.06, CUFF, 0.01, -0.01, 0.07);
+  box(h, 0.11, 0.11, 0.6, SLEEVE, 0.03, -0.03, 0.38, 0.12, -0.08, 0);
+  g.add(h);
+}
+
+/** 左手：扶在護木下面，手臂往左下延伸 */
+function leftHand(g: THREE.Object3D, x: number, y: number, z: number): void {
+  const h = new THREE.Group();
+  h.position.set(x, y, z);
+  box(h, 0.085, 0.07, 0.09, SKIN, 0, 0, 0);
+  box(h, 0.1, 0.09, 0.06, CUFF, -0.01, -0.02, 0.06, 0, 0.3, 0);
+  box(h, 0.11, 0.11, 0.6, SLEEVE, -0.09, -0.1, 0.33, 0.25, 0.3, 0);
+  g.add(h);
+}
+
+// ───────────────────── 模型 ─────────────────────
+export interface WeaponModel {
+  root: THREE.Group;
+  /** 會動的零件（沒有就是 undefined） */
+  slide?: THREE.Object3D;
+  pump?: THREE.Object3D;
+  mag?: THREE.Object3D;
+  closed?: THREE.Object3D;
+  open?: THREE.Object3D;
+  /** 槍口（模型座標） */
+  muzzle: THREE.Vector3;
+  /** 在鏡頭前的位置與角度 */
+  pos: THREE.Vector3;
+  rot: THREE.Euler;
+  swing: SwingStyle;
+}
+
+type SwingStyle = 'slash' | 'sweep' | 'thrust' | 'slam' | 'golf' | 'throw' | 'bash';
+
+/** 建模型；hands=false 給地上的拾取物用 */
+export function buildWeaponModel(id: WeaponId, hands = true): WeaponModel {
+  const root = new THREE.Group();
+  const g = new THREE.Group();
+  root.add(g);
+  const m: WeaponModel = {
+    root,
+    muzzle: new THREE.Vector3(0, 0, -0.3),
+    pos: new THREE.Vector3(0.2, -0.2, -0.42),
+    rot: new THREE.Euler(0, 0, 0),
+    swing: 'bash',
+  };
+  switch (id) {
+    case 'stapler': {
+      // 訂書手槍：訂書機壓桿＝滑套，訂書針匣＝彈匣
+      box(g, 0.062, 0.034, 0.3, 0x9ba2ab, 0, 0, -0.09); // 底座（金屬）
+      const slide = new THREE.Group();
+      box(slide, 0.068, 0.05, 0.29, 0x1f2026, 0, 0.042, -0.085);
+      box(slide, 0.07, 0.014, 0.2, 0xc8392c, 0, 0.05, -0.1); // 紅色品牌條
+      box(slide, 0.02, 0.016, 0.02, 0x111111, 0, 0.074, 0.04); // 照門
+      box(slide, 0.012, 0.016, 0.014, 0xf0d040, 0, 0.074, -0.215, 0, 0, 0, true); // 準星
+      g.add(slide);
+      m.slide = slide;
+      box(g, 0.05, 0.03, 0.035, 0xd7dbe0, 0, 0.018, -0.25); // 出針口
+      box(g, 0.054, 0.14, 0.072, 0x2a2b31, 0, -0.07, 0.025, -0.25); // 握把
+      box(g, 0.056, 0.05, 0.074, 0x3d3f47, 0, -0.04, 0.012, -0.25); // 握把紋
+      box(g, 0.012, 0.012, 0.07, 0x2a2b31, 0, -0.05, -0.045); // 扳機護弓
+      box(g, 0.012, 0.035, 0.012, 0x2a2b31, 0, -0.035, -0.08);
+      box(g, 0.01, 0.03, 0.01, 0xb5b9bf, 0, -0.03, -0.035); // 扳機
+      const mag = new THREE.Group();
+      box(mag, 0.036, 0.1, 0.05, 0xd2d6dc, 0, -0.08, 0.03, -0.25);
+      box(mag, 0.058, 0.022, 0.078, 0xe08a2a, 0, -0.145, 0.05, -0.25); // 匣底（橘）
+      g.add(mag);
+      m.mag = mag;
+      if (hands) rightHand(g, 0, -0.06, 0.03);
+      m.muzzle.set(0, 0.02, -0.28);
+      m.pos.set(0.19, -0.17, -0.42);
+      m.rot.set(0.02, 0.05, 0);
+      break;
+    }
+    case 'shredder': {
+      // 碎紙霰彈槍：方方正正的碎紙機，前面的進紙口就是槍口
+      box(g, 0.13, 0.12, 0.42, 0xb9bdc3, 0, 0.07, -0.17);
+      box(g, 0.134, 0.022, 0.42, 0x50535a, 0, 0.13, -0.17);
+      box(g, 0.1, 0.018, 0.012, 0x050505, 0, 0.09, -0.382); // 進紙口
+      box(g, 0.016, 0.016, 0.012, 0x40ff70, 0.048, 0.115, -0.382, 0, 0, 0, true); // 綠燈
+      box(g, 0.136, 0.045, 0.12, 0xe8e1cc, 0, 0.055, -0.08); // 貼紙
+      box(g, 0.138, 0.012, 0.03, 0xd04030, 0, 0.055, -0.08);
+      const pump = new THREE.Group();
+      box(pump, 0.08, 0.055, 0.14, 0x2b2d33, 0, -0.012, -0.28);
+      for (let i = 0; i < 3; i++) box(pump, 0.084, 0.008, 0.012, 0x45484f, 0, 0.0, -0.32 + i * 0.035);
+      g.add(pump);
+      m.pump = pump;
+      box(g, 0.05, 0.045, 0.2, 0x3a3c42, 0, 0.0, -0.1); // 下護木
+      box(g, 0.054, 0.14, 0.07, 0x2b2d33, 0, -0.06, 0.02, -0.3); // 握把
+      box(g, 0.085, 0.095, 0.1, 0x8f949b, 0, 0.05, 0.08); // 槍托
+      const mag = new THREE.Group();
+      box(mag, 0.09, 0.035, 0.11, 0xeeeadf, 0, -0.012, -0.1); // 廢紙捆
+      box(mag, 0.092, 0.008, 0.112, 0x7a5a30, 0, -0.012, -0.1);
+      g.add(mag);
+      m.mag = mag;
+      if (hands) {
+        rightHand(g, 0, -0.06, 0.03, -0.3);
+        leftHand(g, -0.01, -0.06, -0.28);
+      }
+      m.muzzle.set(0, 0.09, -0.4);
+      m.pos.set(0.2, -0.21, -0.52);
+      m.rot.set(0.03, 0.06, 0);
+      break;
+    }
+    case 'nailgun': {
+      // 釘槍：黃色工具槍＋加長槍管＋斜插的釘條
+      box(g, 0.085, 0.11, 0.3, 0xf0bf2a, 0, 0.065, -0.09);
+      box(g, 0.088, 0.045, 0.1, 0x202124, 0, 0.1, 0.02);
+      box(g, 0.09, 0.02, 0.3, 0x202124, 0, 0.005, -0.09);
+      box(g, 0.052, 0.06, 0.18, 0x2a2a2d, 0, 0.04, -0.31); // 槍管
+      box(g, 0.036, 0.036, 0.05, 0xc9cdd3, 0, 0.035, -0.42);
+      box(g, 0.02, 0.02, 0.06, 0xf0bf2a, 0, 0.08, -0.33); // 上方導軌
+      box(g, 0.054, 0.13, 0.066, 0x1c1c1f, 0, -0.06, 0.045, -0.2); // 握把
+      box(g, 0.095, 0.055, 0.13, 0x1c1c1f, 0, -0.135, 0.06); // 電池
+      box(g, 0.097, 0.014, 0.132, 0xf0bf2a, 0, -0.12, 0.06);
+      const mag = new THREE.Group();
+      box(mag, 0.03, 0.045, 0.24, 0xe2671e, 0, -0.04, -0.2, 0.35); // 釘條
+      box(mag, 0.032, 0.015, 0.24, 0xc5c9cf, 0, -0.015, -0.2, 0.35);
+      g.add(mag);
+      m.mag = mag;
+      if (hands) {
+        rightHand(g, 0, -0.065, 0.045, -0.2);
+        leftHand(g, -0.005, -0.005, -0.3);
+      }
+      m.muzzle.set(0, 0.035, -0.45);
+      m.pos.set(0.2, -0.2, -0.5);
+      m.rot.set(0.02, 0.05, 0);
+      break;
+    }
+    case 'toner': {
+      // 碳粉匣：拉開封條丟出去
+      const mag = new THREE.Group();
+      box(mag, 0.3, 0.075, 0.075, 0x1a1a1f, 0, 0.02, -0.04);
+      box(mag, 0.11, 0.078, 0.078, 0xdedede, 0.02, 0.02, -0.04);
+      box(mag, 0.04, 0.08, 0.08, 0xff8a1e, -0.13, 0.02, -0.04, 0, 0, 0, true); // 封條
+      box(mag, 0.02, 0.03, 0.03, 0x444444, 0.16, 0.02, -0.04);
+      mag.rotation.y = 0.35;
+      g.add(mag);
+      m.mag = mag;
+      if (hands) rightHand(g, 0.03, -0.03, 0.0, 0.1);
+      m.pos.set(0.23, -0.2, -0.52);
+      m.swing = 'throw';
+      break;
+    }
+    case 'cutter': {
+      // 美工刀
+      box(g, 0.036, 0.03, 0.17, 0xf5b820, 0, 0.0, -0.04);
+      for (let i = 0; i < 4; i++) box(g, 0.038, 0.032, 0.012, 0x202020, 0, 0, 0.02 - i * 0.03);
+      box(g, 0.012, 0.014, 0.02, 0x404040, 0, 0.02, -0.06); // 推鈕
+      box(g, 0.006, 0.026, 0.1, 0xe2e7ee, 0, 0.004, -0.17, 0, 0, 0, true); // 刀片
+      box(g, 0.006, 0.014, 0.02, 0xe2e7ee, 0, 0.014, -0.225, 0, 0, 0, true);
+      if (hands) rightHand(g, 0, -0.01, 0.0, 0);
+      m.pos.set(0.24, -0.2, -0.5);
+      m.rot.set(0.35, 0.15, -0.1);
+      m.swing = 'slash';
+      break;
+    }
+    case 'keyboard': {
+      // 鍵盤：抓著一端橫掃
+      KEYS ??= keysTexture();
+      box(g, 0.17, 0.025, 0.5, 0x2a2c32, 0, 0, -0.22);
+      const keys = new THREE.MeshLambertMaterial({ map: KEYS });
+      box(g, 0.155, 0.006, 0.47, keys, 0, 0.015, -0.22);
+      box(g, 0.012, 0.012, 0.25, 0x111111, 0.07, -0.01, 0.1, 0.4); // 電線
+      if (hands) rightHand(g, 0.03, -0.035, 0.0, 0);
+      m.pos.set(0.24, -0.18, -0.4);
+      m.rot.set(0.35, 0.2, 0.55);
+      m.swing = 'sweep';
+      break;
+    }
+    case 'umbrella': {
+      // 長柄雨傘：收著是長棍，按右鍵撐開擋子彈
+      box(g, 0.018, 0.018, 0.8, 0x18181c, 0, 0, -0.36);
+      box(g, 0.032, 0.032, 0.13, 0x6b3f22, 0, 0, 0.05); // 握把
+      box(g, 0.032, 0.09, 0.032, 0x6b3f22, 0, -0.04, 0.11);
+      const closed = new THREE.Group();
+      box(closed, 0.065, 0.065, 0.46, 0x1f2b4c, 0, 0, -0.44);
+      box(closed, 0.045, 0.045, 0.1, 0x1f2b4c, 0, 0, -0.7);
+      box(closed, 0.07, 0.03, 0.03, 0x6b3f22, 0, 0, -0.36); // 綁帶
+      box(closed, 0.012, 0.012, 0.06, 0xc0c4ca, 0, 0, -0.78);
+      g.add(closed);
+      m.closed = closed;
+      const open = new THREE.Group();
+      const canopy = new THREE.MeshLambertMaterial({ color: 0x24325a, map: (NOISE ??= noiseTexture()), side: THREE.DoubleSide, transparent: true, opacity: 0.62, depthWrite: false });
+      const trim = new THREE.MeshLambertMaterial({ color: 0xd8c050, map: NOISE, side: THREE.DoubleSide });
+      for (let i = 0; i < 4; i++) box(open, 0.95, 0.38, 0.02, canopy, 0, 0, 0, 0, 0, (i * Math.PI) / 4);
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4 + Math.PI / 8;
+        box(open, 0.06, 0.06, 0.03, trim, Math.cos(a) * 0.44, Math.sin(a) * 0.44, 0.005);
+      }
+      box(open, 0.03, 0.03, 0.06, 0xc0c4ca, 0, 0, -0.03);
+      open.position.z = -0.5;
+      open.visible = false;
+      g.add(open);
+      m.open = open;
+      if (hands) rightHand(g, 0, -0.03, 0.06, 0);
+      m.pos.set(0.22, -0.18, -0.36);
+      m.rot.set(0.25, 0.12, -0.15);
+      m.swing = 'thrust';
+      break;
+    }
+    case 'extinguisher': {
+      // 滅火器：很重，往下砸
+      box(g, 0.13, 0.34, 0.13, 0xc8202a, 0, -0.2, -0.05);
+      box(g, 0.1, 0.34, 0.15, 0xc8202a, 0, -0.2, -0.05);
+      box(g, 0.15, 0.34, 0.1, 0xc8202a, 0, -0.2, -0.05);
+      box(g, 0.152, 0.08, 0.152, 0xf0f0ea, 0, -0.17, -0.05); // 標籤
+      box(g, 0.154, 0.02, 0.154, 0x2a2a2a, 0, -0.37, -0.05); // 底
+      box(g, 0.06, 0.06, 0.06, 0x1b1b1b, 0, -0.005, -0.05); // 頭
+      box(g, 0.03, 0.015, 0.13, 0xc9cdd3, 0, 0.035, -0.02); // 壓把
+      box(g, 0.03, 0.03, 0.01, 0xf4f4f4, 0.035, 0.0, -0.05); // 壓力錶
+      box(g, 0.02, 0.02, 0.16, 0x151515, 0, 0.0, -0.15, -0.6); // 管子
+      box(g, 0.03, 0.03, 0.06, 0x151515, 0, -0.06, -0.22);
+      if (hands) rightHand(g, 0, 0.03, 0.0, 1.1);
+      m.pos.set(0.27, -0.05, -0.62);
+      m.rot.set(0.1, 0.35, 0.18);
+      m.swing = 'slam';
+      break;
+    }
+    case 'golf': {
+      // 高爾夫球桿：按住蓄力，放開揮
+      box(g, 0.032, 0.032, 0.24, 0x161616, 0, 0, 0.0); // 握把
+      box(g, 0.012, 0.012, 0.8, 0xc4c9d0, 0, 0, -0.5);
+      box(g, 0.1, 0.045, 0.04, 0xd5d9df, 0.035, 0, -0.9); // 桿頭
+      box(g, 0.012, 0.03, 0.03, 0x222222, 0.0, 0, -0.86);
+      if (hands) rightHand(g, 0, -0.035, 0.04, -0.6);
+      // 球桿往右前方立著，桿頭在上面
+      m.pos.set(0.27, -0.3, -0.45);
+      m.rot.set(0.65, 0.2, -0.35);
+      m.swing = 'golf';
+      break;
+    }
+  }
+  return m;
+}
+
+// ───────────────────── 動畫 ─────────────────────
+export interface ViewInfo {
+  moving: boolean;
+  airborne: boolean;
+  yaw: number;
+  pitch: number;
+  /** 0..1：周圍亮度（手電筒開著會亮一些） */
+  light: number;
+  /** 雨傘撐開 */
+  blocking: boolean;
+  /** 0..1：高爾夫球桿蓄力 */
+  charge: number;
+}
+
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+export class ViewModel {
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.01, 5);
+  visible = false;
+  private models = new Map<WeaponId, WeaponModel>();
+  private cur: WeaponModel | null = null;
+  private curId: WeaponId | null = null;
+  private holder = new THREE.Group();
+  private ambient = new THREE.AmbientLight(0xffffff, 1);
+  private sun = new THREE.DirectionalLight(0xffffff, 1);
+  private flash: THREE.Mesh;
+  private flashLight = new THREE.PointLight(0xffd890, 0, 1.6, 1.5);
+  private t = { equip: 1, fire: 9, kick: 1, reload: -1, reloadDur: 1, swing: -1, swingDur: 0.3, block: 0, charge: 0 };
+  private bob = 0;
+  private sway = { x: 0, y: 0 };
+  private lastYaw = 0;
+  private lastPitch = 0;
+
+  constructor() {
+    this.scene.add(this.ambient, this.sun, this.holder, this.flashLight);
+    this.sun.position.set(-0.6, 1, 0.5);
+    this.flash = new THREE.Mesh(
+      new THREE.BoxGeometry(0.07, 0.07, 0.07),
+      new THREE.MeshBasicMaterial({ color: 0xfff0b0, transparent: true, opacity: 0.95, depthWrite: false }),
+    );
+    this.flash.visible = false;
+    this.holder.add(this.flash);
+  }
+
+  resize(aspect: number): void {
+    this.camera.aspect = aspect;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private model(id: WeaponId): WeaponModel {
+    let m = this.models.get(id);
+    if (!m) {
+      m = buildWeaponModel(id);
+      m.root.visible = false;
+      this.holder.add(m.root);
+      this.models.set(id, m);
+    }
+    return m;
+  }
+
+  equip(id: WeaponId | null): void {
+    if (this.cur) this.cur.root.visible = false;
+    this.curId = id;
+    this.cur = id ? this.model(id) : null;
+    if (this.cur) {
+      this.cur.root.visible = true;
+      if (this.cur.mag) this.cur.mag.visible = true;
+    }
+    this.t.equip = 0;
+    this.t.reload = -1;
+    this.t.swing = -1;
+    this.t.fire = 9;
+  }
+
+  fire(kick = 1): void {
+    this.t.fire = 0;
+    this.t.kick = kick;
+    if (!this.cur) return;
+    this.flash.position.copy(this.cur.muzzle);
+    this.flash.scale.setScalar(0.7 + kick * 0.5 + Math.random() * 0.4);
+    this.flash.rotation.z = Math.random() * Math.PI;
+  }
+
+  swing(): void {
+    this.t.swing = 0;
+    const s = this.cur?.swing;
+    this.t.swingDur = s === 'slam' ? 0.75 : s === 'sweep' ? 0.45 : s === 'golf' ? 0.42 : s === 'throw' ? 0.6 : s === 'thrust' ? 0.32 : 0.28;
+  }
+
+  reload(sec: number): void {
+    this.t.reload = 0;
+    this.t.reloadDur = Math.max(0.3, sec);
+  }
+
+  update(dt: number, v: ViewInfo): void {
+    const m = this.cur;
+    if (!m) return;
+    const t = this.t;
+    t.equip = Math.min(1, t.equip + dt / 0.3);
+    t.fire += dt;
+    if (t.reload >= 0) {
+      t.reload += dt / t.reloadDur;
+      if (t.reload >= 1) t.reload = -1;
+    }
+    if (t.swing >= 0) {
+      t.swing += dt / t.swingDur;
+      if (t.swing >= 1) t.swing = -1;
+    }
+    t.block += ((v.blocking ? 1 : 0) - t.block) * Math.min(1, dt * 14);
+    t.charge += (v.charge - t.charge) * Math.min(1, dt * 18);
+
+    // 亮度
+    this.ambient.intensity = 0.55 + v.light * 1.1;
+    this.sun.intensity = 0.4 + v.light * 1.4;
+
+    // 轉頭時武器落後一點（甩動感）
+    let dy = v.yaw - this.lastYaw;
+    while (dy > Math.PI) dy -= Math.PI * 2;
+    while (dy < -Math.PI) dy += Math.PI * 2;
+    const dp = v.pitch - this.lastPitch;
+    this.lastYaw = v.yaw;
+    this.lastPitch = v.pitch;
+    const k = Math.min(1, dt * 10);
+    const clamp = (x: number, a: number) => Math.max(-a, Math.min(a, x));
+    this.sway.x += (clamp(dy * 0.9, 0.05) - this.sway.x) * k;
+    this.sway.y += (clamp(-dp * 0.9, 0.04) - this.sway.y) * k;
+
+    const ground = !v.airborne;
+    this.bob += dt * (v.moving && ground ? 9 : 0);
+    const bobAmt = v.moving && ground ? 1 : 0;
+
+    const p = new THREE.Vector3().copy(m.pos);
+    const r = new THREE.Vector3(m.rot.x, m.rot.y, m.rot.z);
+    p.x += Math.sin(this.bob) * 0.012 * bobAmt + this.sway.x;
+    p.y += -Math.abs(Math.cos(this.bob)) * 0.014 * bobAmt + this.sway.y + (v.airborne ? 0.02 : 0);
+    r.y += this.sway.x * 1.5;
+    r.x += this.sway.y * 1.5;
+    // 呼吸
+    const now = performance.now() / 1000;
+    p.y += Math.sin(now * 1.6) * 0.003;
+
+    // 拿出來
+    const e = 1 - smooth(0, 1, t.equip);
+    p.y -= e * 0.3;
+    r.x -= e * 0.9;
+
+    // 開火：往後彈＋上抬；滑套、泵動
+    if (t.fire < 0.5) {
+      const kk = t.kick;
+      const back = Math.exp(-t.fire * 22) * kk;
+      p.z += back * 0.05;
+      p.y += back * 0.012;
+      r.x += back * 0.16;
+      if (this.curId === 'nailgun') {
+        p.x += (Math.random() - 0.5) * 0.006 * back;
+        p.y += (Math.random() - 0.5) * 0.006 * back;
+      }
+    }
+    this.flash.visible = t.fire < 0.05 && !!m.muzzle;
+    this.flashLight.intensity = t.fire < 0.06 ? 4 * Math.min(1.5, t.kick) : 0;
+    if (m.slide) m.slide.position.z = t.fire < 0.12 ? Math.sin((t.fire / 0.12) * Math.PI) * 0.05 : 0;
+    if (m.pump) {
+      // 開火後拉一下
+      const u = (t.fire - 0.16) / 0.3;
+      m.pump.position.z = u > 0 && u < 1 ? Math.sin(u * Math.PI) * 0.09 : 0;
+      if (u > 0 && u < 1) r.z += Math.sin(u * Math.PI) * 0.08;
+    }
+
+    // 換彈：壓低側翻，彈匣往下掉，再裝新的
+    if (t.reload >= 0 && m.mag) {
+      const u = t.reload;
+      const env = smooth(0, 0.18, u) * (1 - smooth(0.82, 1, u));
+      p.y -= env * 0.07;
+      p.x -= env * 0.03;
+      r.x -= env * 0.25;
+      r.z += env * 0.55;
+      const out = smooth(0.15, 0.32, u) * (1 - smooth(0.52, 0.72, u));
+      m.mag.position.y = -out * 0.32;
+      m.mag.visible = out < 0.95;
+      // 最後拉滑套／泵動
+      const rack = u > 0.78 && u < 0.92 ? Math.sin(((u - 0.78) / 0.14) * Math.PI) : 0;
+      if (m.slide) m.slide.position.z = rack * 0.06;
+      if (m.pump) m.pump.position.z = rack * 0.09;
+    } else if (m.mag && this.curId !== 'toner') {
+      m.mag.position.y = 0;
+      m.mag.visible = true;
+    }
+
+    // 近戰揮擊
+    if (t.swing >= 0) this.applySwing(m.swing, t.swing, p, r, m);
+    else if (this.curId === 'toner' && m.mag) m.mag.visible = true;
+
+    // 高爾夫蓄力：往後拉、微抖
+    if (t.charge > 0.01 && this.curId === 'golf') {
+      const c = t.charge;
+      p.x += c * 0.12;
+      p.y += c * 0.1;
+      r.z -= c * 1.1;
+      r.x += c * 1.2;
+      p.x += (Math.random() - 0.5) * 0.004 * c;
+    }
+
+    // 雨傘撐開
+    if (m.open && m.closed) {
+      const b = t.block;
+      m.open.visible = b > 0.35;
+      m.closed.visible = b <= 0.35;
+      m.open.scale.setScalar(Math.max(0.2, b));
+      // 傘面擋在下半部、半透明：還看得到準星
+      p.lerp(new THREE.Vector3(0.03, -0.47, -0.5), b);
+      r.x += (0.05 - r.x) * b;
+      r.y *= 1 - b;
+      r.z *= 1 - b;
+    }
+
+    m.root.position.copy(p);
+    m.root.rotation.set(r.x, r.y, r.z);
+    this.flash.position.copy(m.muzzle).applyEuler(m.root.rotation).add(p);
+    this.flashLight.position.copy(this.flash.position);
+  }
+
+  private applySwing(s: SwingStyle, u: number, p: THREE.Vector3, r: THREE.Vector3, m: WeaponModel): void {
+    const arc = Math.sin(u * Math.PI);
+    switch (s) {
+      case 'slash': {
+        // 右上往左下斜劃
+        const w = u < 0.3 ? u / 0.3 : 1;
+        const a = u < 0.3 ? 0 : (u - 0.3) / 0.7;
+        p.x += 0.06 * w - 0.26 * Math.sin(a * Math.PI * 0.5) * (1 - smooth(0.7, 1, u));
+        p.y += 0.06 * w - 0.12 * a * (1 - smooth(0.7, 1, u));
+        p.z -= arc * 0.1;
+        r.z += 0.5 * w - 1.4 * a * (1 - smooth(0.7, 1, u));
+        r.y += arc * 0.6;
+        break;
+      }
+      case 'sweep': {
+        // 先往右拉，再整片往左掃
+        const back = u < 0.3 ? smooth(0, 0.3, u) : 1 - smooth(0.3, 0.55, u);
+        const go = smooth(0.3, 0.55, u) * (1 - smooth(0.75, 1, u));
+        p.x += back * 0.12 - go * 0.45;
+        p.z -= go * 0.08;
+        r.y += back * -0.5 + go * 1.4;
+        r.z -= go * 0.5;
+        break;
+      }
+      case 'thrust': {
+        const go = u < 0.35 ? smooth(0, 0.35, u) : 1 - smooth(0.35, 1, u);
+        p.z -= go * 0.32;
+        p.x -= go * 0.12;
+        r.x -= go * 0.2;
+        r.y += go * 0.25;
+        break;
+      }
+      case 'slam': {
+        // 舉高再砸下
+        const up = u < 0.45 ? smooth(0, 0.45, u) : 1 - smooth(0.45, 0.6, u);
+        const down = smooth(0.45, 0.6, u) * (1 - smooth(0.75, 1, u));
+        p.y += up * 0.22 - down * 0.12;
+        p.x -= up * 0.08 + down * 0.1;
+        p.z -= down * 0.1;
+        r.x += up * 1.0 - down * 0.9;
+        r.z -= up * 0.3;
+        break;
+      }
+      case 'golf': {
+        // 從蓄力位置往左下大力揮過去
+        const go = smooth(0, 0.35, u) * (1 - smooth(0.65, 1, u));
+        p.x -= go * 0.5;
+        p.y -= go * 0.05;
+        r.z += go * 1.8;
+        r.y += go * 0.9;
+        r.x -= go * 0.4;
+        break;
+      }
+      case 'throw': {
+        const back = u < 0.35 ? smooth(0, 0.35, u) : 1 - smooth(0.35, 0.5, u);
+        const fwd = smooth(0.35, 0.5, u) * (1 - smooth(0.6, 1, u));
+        p.y += back * 0.1 - fwd * 0.1;
+        p.z += back * 0.1 - fwd * 0.2;
+        r.x += back * 0.8 - fwd * 0.6;
+        if (m.mag) m.mag.visible = u < 0.45 || u > 0.92;
+        break;
+      }
+      default: {
+        // 槍托敲
+        p.x -= arc * 0.15;
+        p.z -= arc * 0.12;
+        r.y += arc * 0.6;
+        r.z += arc * 0.3;
+      }
+    }
+  }
+}

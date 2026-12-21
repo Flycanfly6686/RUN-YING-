@@ -4,7 +4,7 @@ import type { Level } from './level';
 import type { Input } from './input';
 import { settings } from './settings';
 import { sfx } from './audio';
-import { WEAPONS, type WeaponId } from './weapons';
+import { WEAPONS, WEAPON_ORDER, type WeaponId } from './weapons';
 
 export type { WeaponId } from './weapons';
 
@@ -33,13 +33,13 @@ export const PLAYER = {
 export class Player {
   current: WeaponId = 'cutter';
   /** 每把武器的彈匣與備彈 */
-  readonly ammo: Record<WeaponId, { clip: number; reserve: number }> = {
-    cutter: { clip: 0, reserve: 0 },
-    stapler: { clip: 0, reserve: 0 },
-    shredder: { clip: 0, reserve: 0 },
-    nailgun: { clip: 0, reserve: 0 },
-    toner: { clip: 0, reserve: 0 },
-  };
+  readonly ammo = Object.fromEntries(WEAPON_ORDER.map((w) => [w, { clip: 0, reserve: 0 }])) as Record<WeaponId, { clip: number; reserve: number }>;
+  /** 上一次拿的近戰武器（按 1 先切回它） */
+  lastMelee: WeaponId = 'cutter';
+  /** 雨傘撐開中 */
+  blocking = false;
+  /** 高爾夫球桿蓄力 0..1 */
+  charge = 0;
   get clip(): number {
     return this.ammo[this.current].clip;
   }

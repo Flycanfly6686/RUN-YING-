@@ -146,6 +146,17 @@ class Sfx {
     this.tone(150, 0.12, 'sine', 0.5, 60);
     this.noise(0.08, 0.35, 900, 1);
   }
+  /** 重擊（滅火器、蓄滿的球桿） */
+  heavyHit(): void {
+    this.tone(90, 0.25, 'sine', 0.7, 35);
+    this.noise(0.16, 0.5, 500, 0.8);
+    this.tone(600, 0.15, 'triangle', 0.12, 300, 0.02);
+  }
+  /** 雨傘擋下東西 */
+  block(): void {
+    this.noise(0.06, 0.4, 2400, 1.5);
+    this.tone(320, 0.08, 'square', 0.1, 180);
+  }
   hurt(): void {
     this.tone(95, 0.3, 'sawtooth', 0.3, 45);
     this.noise(0.15, 0.25, 400, 0.8);
