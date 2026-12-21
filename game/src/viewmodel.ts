@@ -406,6 +406,10 @@ export class ViewModel {
     this.t.fire = 0;
     this.t.kick = kick;
     if (!this.cur) return;
+    // 槍口閃光跟雷射同色
+    const col = this.curId === 'shredder' ? 0xffc080 : this.curId === 'nailgun' ? 0xff8080 : 0xb0f4ff;
+    (this.flash.material as THREE.MeshBasicMaterial).color.setHex(col);
+    this.flashLight.color.setHex(col);
     this.flash.position.copy(this.cur.muzzle);
     this.flash.scale.setScalar(0.7 + kick * 0.5 + Math.random() * 0.4);
     this.flash.rotation.z = Math.random() * Math.PI;

@@ -1,7 +1,7 @@
 // 遊戲核心（每層樓共用）：玩家、武器、敵人、處決、撿東西、互動、販賣機、存讀檔、召喚陣、投射物、煙霧、結算。
 // 每層樓繼承 Game（floors/floorXX.ts），只寫該層的劇情、物件與觸發事件。
 import * as THREE from 'three';
-import type { Level } from './level';
+import { WALL_H, type Level } from './level';
 import { Player, PLAYER, type WeaponId } from './player';
 import { Enemy, type EnemyDef, type EnemyHost, type ProjKind } from './enemy';
 import { type Input, isTouch } from './input';
@@ -26,6 +26,8 @@ export interface Checkpoint {
 export type PickupKind = 'medkit' | 'health' | 'battery' | 'ammo' | 'paper' | 'nails' | 'toner' | 'armor';
 
 /** 彈藥道具對應的武器 */
+/** 每把槍的雷射顏色 */
+const LASER: Partial<Record<WeaponId, number>> = { stapler: 0x5fe0ff, shredder: 0xffa040, nailgun: 0xff4a4a };
 const AMMO_OF: Partial<Record<PickupKind, WeaponId>> = { ammo: 'stapler', paper: 'shredder', nails: 'nailgun', toner: 'toner' };
 const AMMO_KIND: Partial<Record<WeaponId, PickupKind>> = { stapler: 'ammo', shredder: 'paper', nailgun: 'nails', toner: 'toner' };
 
@@ -640,6 +642,12 @@ export abstract class Game {
     const o = this.camera.position;
     const base = new THREE.Vector3();
     this.camera.getWorldDirection(base);
+    // 槍口大約在畫面右下方
+    const q = this.camera.quaternion;
+    const muzzle = o.clone()
+      .add(new THREE.Vector3(1, 0, 0).applyQuaternion(q).multiplyScalar(0.2))
+      .add(new THREE.Vector3(0, 1, 0).applyQuaternion(q).multiplyScalar(-0.12))
+      .addScaledVector(base, 0.9);
     const hits = new Map<Enemy, number>();
     for (let i = 0; i < spec.pellets; i++) {
       const d = base.clone();
@@ -650,8 +658,10 @@ export abstract class Game {
         d.normalize();
       }
       const hit = this.traceShot(isTouch && i === 0 ? 0.12 : 0, d, spec.range);
+      // 雷射光束：從槍口射到命中點
+      this.spawnTracer(muzzle, o.x + d.x * hit.t, o.y + d.y * hit.t, o.z + d.z * hit.t, LASER[spec.id] ?? 0x6fe8ff, spec.pellets > 1);
       if (hit.enemy) hits.set(hit.enemy, (hits.get(hit.enemy) ?? 0) + spec.damage);
-      else if (!hit.hitOther) this.spawnImpact(o.x + d.x * (hit.t - 0.02), o.y + d.y * (hit.t - 0.02), o.z + d.z * (hit.t - 0.02));
+      else if (!hit.hitOther && hit.t < spec.range - 0.01) this.spawnScorch(o, d, hit.t, spec.pellets > 1 ? 0.32 : spec.id === 'nailgun' ? 0.42 : 0.55);
     }
     this.makeNoise(p.x, p.z, spec.id === 'nailgun' ? 12 : 16);
     if (hits.size) setTimeout(() => sfx.hit(), 40);
@@ -855,6 +865,112 @@ export abstract class Game {
     for (const e of this.enemies) if (e instanceof HRChief && e.hrMode === 'chase' && this.inSmoke(e.x, e.z)) e.blind(3);
   }
 
+  // ───────────────────── 雷射與燒焦痕 ─────────────────────
+  private tracers: Array<{ meshes: THREE.Mesh[]; t: number; life: number }> = [];
+  private scorches: Array<{ mesh: THREE.Mesh; t: number }> = [];
+  private static readonly BEAM_GEO = new THREE.BoxGeometry(1, 1, 1);
+  private static readonly SCORCH_GEO = new THREE.PlaneGeometry(1, 1);
+
+  protected spawnTracer(from: THREE.Vector3, x: number, y: number, z: number, color: number, thin: boolean): void {
+    const to = new THREE.Vector3(x, y, z);
+    const len = from.distanceTo(to);
+    if (len < 0.05) return;
+    const mid = from.clone().lerp(to, 0.5);
+    const meshes: THREE.Mesh[] = [];
+    // 外層：有顏色的光暈；內層：白色核心
+    for (const [w, c, a] of [[thin ? 0.03 : 0.05, color, 0.6], [thin ? 0.01 : 0.016, 0xffffff, 0.95]] as const) {
+      const m = new THREE.Mesh(
+        Game.BEAM_GEO,
+        new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: a, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
+      );
+      m.scale.set(w, w, len);
+      m.position.copy(mid);
+      m.lookAt(to);
+      this.scene.add(m);
+      meshes.push(m);
+    }
+    const life = thin ? 0.09 : 0.12;
+    this.tracers.push({ meshes, t: life, life });
+  }
+
+  /** 打到的表面：用射線最後經過的格子判斷是地板、天花板、桌面還是牆面 */
+  protected surfaceAt(o: THREE.Vector3, d: THREE.Vector3, t: number): { p: THREE.Vector3; n: THREE.Vector3 } {
+    const lv = this.level;
+    const p = o.clone().addScaledVector(d, t);
+    const prev = o.clone().addScaledVector(d, Math.max(0, t - 0.05));
+    if (p.y <= 0.01) return { p: p.setY(0.004), n: new THREE.Vector3(0, 1, 0) };
+    if (p.y >= WALL_H - 0.01) return { p: p.setY(WALL_H - 0.004), n: new THREE.Vector3(0, -1, 0) };
+    const cx = Math.floor(p.x);
+    const cz = Math.floor(p.z);
+    const inside = lv.inside(cx, cz);
+    const cell = inside ? lv.cells[lv.idx(cx, cz)] : 1;
+    if (cell === 2 && prev.y >= 0.78) return { p: p.setY(0.758), n: new THREE.Vector3(0, 1, 0) };
+    const px = Math.floor(prev.x);
+    const pz = Math.floor(prev.z);
+    if (px !== cx) {
+      const nx = Math.sign(px - cx);
+      return { p: p.setX((nx > 0 ? cx + 1 : cx) + nx * 0.006), n: new THREE.Vector3(nx, 0, 0) };
+    }
+    if (pz !== cz) {
+      const nz = Math.sign(pz - cz);
+      return { p: p.setZ((nz > 0 ? cz + 1 : cz) + nz * 0.006), n: new THREE.Vector3(0, 0, nz) };
+    }
+    return { p: o.clone().addScaledVector(d, t - 0.03), n: d.clone().negate() };
+  }
+
+  /** 燒焦痕：一開始燒得發亮，慢慢冷卻變黑，最後淡掉 */
+  protected spawnScorch(o: THREE.Vector3, d: THREE.Vector3, t: number, size: number): void {
+    const { p, n } = this.surfaceAt(o, d, t);
+    const m = new THREE.Mesh(
+      Game.SCORCH_GEO,
+      new THREE.MeshBasicMaterial({ map: tex.scorch, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, color: 0xffffff }),
+    );
+    m.scale.setScalar(size * (0.85 + Math.random() * 0.3));
+    m.position.copy(p);
+    m.lookAt(p.clone().add(n));
+    m.rotateZ(Math.random() * Math.PI * 2);
+    this.scene.add(m);
+    this.scorches.push({ mesh: m, t: 0 });
+    // 太多就把最舊的拿掉
+    while (this.scorches.length > 90) {
+      const old = this.scorches.shift()!;
+      this.scene.remove(old.mesh);
+      (old.mesh.material as THREE.Material).dispose();
+    }
+  }
+
+  private updateLasers(dt: number): void {
+    for (const tr of this.tracers) {
+      tr.t -= dt;
+      const k = Math.max(0, tr.t / tr.life);
+      tr.meshes.forEach((m, i) => {
+        (m.material as THREE.MeshBasicMaterial).opacity = (i === 0 ? 0.55 : 0.95) * k;
+        m.scale.x = m.scale.y = m.scale.x * (0.92 + 0.08 * k);
+      });
+      if (tr.t <= 0)
+        for (const m of tr.meshes) {
+          this.scene.remove(m);
+          (m.material as THREE.Material).dispose();
+        }
+    }
+    this.tracers = this.tracers.filter((tr) => tr.t > 0);
+    const HOT = 1.4;
+    const LIFE = 9;
+    for (const sc of this.scorches) {
+      sc.t += dt;
+      const mat = sc.mesh.material as THREE.MeshBasicMaterial;
+      // 發亮的橘紅 → 冷卻成焦黑
+      const c = Math.min(1, sc.t / HOT);
+      mat.color.setRGB(2.4 - 2.3 * c, 1.1 - 1.02 * c, 0.5 - 0.42 * c);
+      mat.opacity = sc.t < LIFE - 3 ? 1 : Math.max(0, (LIFE - sc.t) / 3);
+      if (sc.t >= LIFE) {
+        this.scene.remove(sc.mesh);
+        mat.dispose();
+      }
+    }
+    this.scorches = this.scorches.filter((sc) => sc.t < LIFE);
+  }
+
   protected spawnImpact(x: number, y: number, z: number): void {
     const m = new THREE.Mesh(this.impactGeo, this.impactMat);
     m.position.set(x, y, z);
@@ -864,6 +980,7 @@ export abstract class Game {
   }
 
   protected updateEffects(dt: number): void {
+    this.updateLasers(dt);
     for (const im of this.impacts) {
       im.t -= dt;
       if (im.t <= 0) this.scene.remove(im.mesh);

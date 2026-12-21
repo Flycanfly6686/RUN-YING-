@@ -683,4 +683,128 @@ export const tex = {
     g.fillRect(1, 2, 6, 1);
     g.fillRect(1, 4, 5, 1);
   }),
+
+  // ───────── 辦公區擺設（加班到一半） ─────────
+  /** 灰階顆粒：乘上顏色變成馬賽克質感 */
+  grain: canvasTexture(16, 16, (g, w, h) => {
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const v = 200 + Math.floor(rnd() * 55);
+        g.fillStyle = `rgb(${v},${v},${v})`;
+        g.fillRect(x, y, 1, 1);
+      }
+  }, true),
+
+  /** 當機藍屏 */
+  bsod: canvasTexture(32, 24, (g, w, h) => {
+    g.fillStyle = '#1f4fb8';
+    g.fillRect(0, 0, w, h);
+    pixelText(g, ':(', 2, 1, 9, '#e8f0ff');
+    g.fillStyle = '#c9d8ff';
+    for (let y = 13; y < h - 2; y += 3) g.fillRect(2, y, 8 + Math.floor(rnd() * 18), 1);
+    g.fillRect(2, h - 4, 6, 4);
+  }),
+
+  /** 小創的對話框 */
+  chatScreen: canvasTexture(32, 24, (g, w, h) => {
+    g.fillStyle = '#eef2f8';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#4b7bd6';
+    g.fillRect(0, 0, w, 4);
+    // 左邊：小創（綠色頭像）
+    for (let i = 0; i < 3; i++) {
+      const y = 6 + i * 6;
+      if (i % 2 === 0) {
+        g.fillStyle = '#3fb36a';
+        g.fillRect(2, y, 3, 3);
+        g.fillStyle = '#d5dde8';
+        g.fillRect(6, y, 14 + Math.floor(rnd() * 6), 4);
+      } else {
+        g.fillStyle = '#8fb8ff';
+        g.fillRect(w - 18, y, 16, 4);
+      }
+    }
+    g.fillStyle = '#9aa4b2';
+    g.fillRect(2, h - 3, w - 4, 2);
+  }),
+
+  /** 前離職者的帳號（已停用） */
+  deadScreenMei: canvasTexture(64, 48, (g, w, h) => {
+    g.fillStyle = '#101010';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#5a1a1a';
+    g.fillRect(0, 0, w, 10);
+    pixelText(g, '帳號已停用', 4, 0, 9, '#ffd0d0');
+    pixelText(g, '行政 小美', 6, 16, 11, '#e0e0e0');
+    pixelText(g, '離職日：——', 6, 32, 9, '#9a9a9a');
+  }),
+  deadScreenWang: canvasTexture(64, 48, (g, w, h) => {
+    g.fillStyle = '#0c120c';
+    g.fillRect(0, 0, w, h);
+    pixelText(g, '登入：業務部 王', 2, 2, 8, '#7fd07f');
+    pixelText(g, '密碼錯誤 ×3127', 2, 14, 8, '#7fd07f');
+    pixelText(g, '請洽人資部', 2, 26, 8, '#d0a050');
+    g.fillStyle = '#7fd07f';
+    g.fillRect(2, 40, 4, 5);
+  }),
+
+  /** 天花板吊牌 */
+  deptSign1: canvasTexture(64, 16, (g, w, h) => {
+    g.fillStyle = '#e8e4d8';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#2d5aa8';
+    g.fillRect(0, 0, 4, h);
+    pixelText(g, '研發一部', 10, 1, 13, '#1d2a44');
+  }),
+  deptSign2: canvasTexture(64, 16, (g, w, h) => {
+    g.fillStyle = '#e8e4d8';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#2d5aa8';
+    g.fillRect(0, 0, 4, h);
+    pixelText(g, '研發二部', 10, 1, 13, '#1d2a44');
+  }),
+
+  /** C 區白板：衝刺目標 */
+  sprintBoard: canvasTexture(64, 32, (g, w, h) => {
+    g.fillStyle = '#f2f4f2';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#9aa0a0';
+    g.fillRect(0, 0, w, 1);
+    g.fillRect(0, h - 2, w, 2);
+    pixelText(g, 'Q4 衝刺!!', 3, 2, 9, '#c0392b');
+    pixelText(g, '加班＝福報', 3, 13, 8, '#2d5aa8');
+    g.fillStyle = '#2d5aa8';
+    for (let i = 0; i < 5; i++) g.fillRect(40, 4 + i * 5, 3, 3);
+    g.fillStyle = '#3a3a3a';
+    for (let i = 0; i < 5; i++) g.fillRect(45, 5 + i * 5, 10 + Math.floor(rnd() * 8), 1);
+    pixelText(g, '今天不能走', 3, 23, 7, '#555');
+  }),
+
+  /** 地毯上的咖啡漬（透明） */
+  stain: canvasTexture(16, 16, (g) => {
+    for (let y = 0; y < 16; y++)
+      for (let x = 0; x < 16; x++) {
+        const d = Math.hypot(x - 7.5, y - 7.5);
+        if (d < 7 - rnd() * 2.5) {
+          g.fillStyle = d > 5 ? 'rgba(40, 26, 14, 0.55)' : 'rgba(40, 26, 14, 0.3)';
+          g.fillRect(x, y, 1, 1);
+        }
+      }
+  }),
+
+  /** 牆上的燒焦痕（雷射打到的地方） */
+  scorch: canvasTexture(16, 16, (g) => {
+    for (let y = 0; y < 16; y++)
+      for (let x = 0; x < 16; x++) {
+        const d = Math.hypot(x - 7.5, y - 7.5);
+        const r = 7 - rnd() * 2;
+        if (d < r) {
+          // 灰階：顏色由材質決定（燒紅 → 焦黑）
+          const a = d < 2.5 ? 1 : d < 4.5 ? 0.9 : 0.55;
+          const v = d < 2.5 ? 255 : d < 4.5 ? 150 : 70;
+          g.fillStyle = `rgba(${v}, ${v}, ${v}, ${a})`;
+          g.fillRect(x, y, 1, 1);
+        }
+      }
+  }),
 };

@@ -163,6 +163,11 @@ export class Level12 extends Level {
     this.solid(21, 1, 24, 1);
     // A 電梯廳：盆栽
     for (const [x, z] of PLANTS) this.solid(x, z);
+    // 辦公區的檔案櫃、印表機、飲水機
+    this.solid(1, 11, 1, 12);
+    this.solid(27, 13);
+    this.solid(27, 3);
+    this.solid(1, -15, 2, -15);
   }
 
   // ───────────────────────── 建模 ─────────────────────────
@@ -177,7 +182,49 @@ export class Level12 extends Level {
     this.floorPatch(tex.lino, 1, -26, 6, 10); // 樓梯間
 
     // 桌子、隔板、椅子、螢幕（小穎的螢幕單獨做）
-    this.buildCubicles(BLOCKS, (s) => s.x === 10.5 && s.z === 10.5);
+    // 螢幕：大多在跑程式，有的當機、有的開著小創、有的關了；兩台是前離職者的帳號
+    const scr = {
+      bsod: this.glow(tex.bsod, 0.9),
+      chat: this.glow(tex.chatScreen, 0.8),
+      off: new THREE.MeshLambertMaterial({ color: 0x0a0b0e }),
+      mei: this.glow(tex.deadScreenMei, 0.8),
+      wang: this.glow(tex.deadScreenWang, 0.8),
+    };
+    const hash = (s: { x: number; z: number }) => {
+      const v = Math.sin(s.x * 12.9898 + s.z * 78.233) * 43758.5453;
+      return v - Math.floor(v);
+    };
+    this.buildCubicles(
+      BLOCKS,
+      (s) => s.x === 10.5 && s.z === 10.5,
+      (s) => {
+        if (s.x === 11.5 && s.z === 10.5) return scr.mei; // 小穎隔壁：行政 小美
+        if (s.x === 22.5 && s.z === -2.5) return scr.wang; // G 入口旁：業務部 王
+        const h = hash(s);
+        return h < 0.12 ? scr.bsod : h < 0.22 ? scr.chat : h < 0.3 ? scr.off : this.screenMat;
+      },
+    );
+    // 每個座位的個人物品（小穎自己的座位留給序章）
+    this.dressDesks(this.seats, 1212, (s) => s.x === 10.5 && s.z === 10.5);
+    this.hangingSign(tex.deptSign1, 13.5, 6.5);
+    this.hangingSign(tex.deptSign2, 14, -8);
+    this.wallPlane(tex.sprintBoard, 2.4, 1.2, 1.01, 1.5, 6.5, 'e');
+    // 檔案櫃（C 西牆、G 西北角）、印表機、飲水機
+    this.box(tex.cabinet, 0.9, 1.3, 1.9, 1.5, 12);
+    this.box(tex.cabinet, 1.9, 1.3, 0.9, 2, -14.5);
+    this.box(tex.copier, 0.9, 1.05, 0.85, 27.5, 13.5);
+    this.box(tex.counter, 0.45, 1.0, 0.45, 27.5, 3.5);
+    this.box(new THREE.MeshLambertMaterial({ color: 0x7fb8e8, transparent: true, opacity: 0.75 }), 0.32, 0.4, 0.32, 27.5, 3.5, 1.0);
+    // 地毯上的咖啡漬、髒污
+    const stains: Array<[number, number, number]> = [];
+    let k = 7;
+    const rr = () => {
+      k = (k * 16807) % 2147483647;
+      return (k - 1) / 2147483646;
+    };
+    for (let i = 0; i < 26; i++) stains.push([2 + rr() * 25, 1.5 + rr() * 13, 0.35 + rr() * 0.7]);
+    for (let i = 0; i < 18; i++) stains.push([2 + rr() * 25, -15 + rr() * 14, 0.35 + rr() * 0.7]);
+    this.stains(stains.filter(([x, z]) => this.cells[this.idx(Math.floor(x), Math.floor(z))] === 0));
     this.playerScreen = new THREE.Mesh(
       new THREE.PlaneGeometry(0.44, 0.3),
       new THREE.MeshLambertMaterial({ map: tex.screen, emissive: 0xffffff, emissiveMap: tex.screen, emissiveIntensity: 0.9 }),

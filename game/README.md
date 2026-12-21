@@ -66,6 +66,7 @@ npm run preview    # 預覽 dist/
 | `src/viewmodel.ts` | 第一人稱武器的立體方塊模型與動畫（疊在遊戲畫面上畫） |
 | `src/game.ts` | 所有樓層共用的核心：戰鬥、處決、打卡、存讀檔、躲藏、投擲 |
 | `src/floors/floorNN.ts` | 每層樓的劇情、敵人、物件與觸發事件（`index.ts` 是樓層順序） |
+| `src/level.ts` | 地圖共用：格子、碰撞、建模小工具、隔板座位、桌面擺設（`dressDesks`） |
 | `src/levels/` | 地圖：12F 用 `level12.ts`，其他樓層用 `ascii.ts` 的文字地圖 |
 | `src/enemy.ts` / `src/enemies.ts` / `src/boss.ts` | 一般員工、業務、歸檔者、人資長；三位頭目 |
 | `src/weapons.ts` / `src/player.ts` | 武器數值、玩家移動與狀態 |

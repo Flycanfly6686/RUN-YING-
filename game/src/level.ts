@@ -317,11 +317,11 @@ export class Level {
   }
 
   /** 隔板座位的模型（桌子、低隔板、螢幕、椅子） */
-  protected buildCubicles(blocks: Block[], skipScreen?: (s: Seat) => boolean): void {
+  protected buildCubicles(blocks: Block[], skipScreen?: (s: Seat) => boolean, screenOf?: (s: Seat) => THREE.Material): void {
     const deskGeos: THREE.BufferGeometry[] = [];
     const partGeos: THREE.BufferGeometry[] = [];
     const monGeos: THREE.BufferGeometry[] = [];
-    const scrGeos: THREE.BufferGeometry[] = [];
+    const scrByMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
     const chairGeos: THREE.BufferGeometry[] = [];
     for (const { x0, x1, zN, zS } of blocks) {
       for (let x = x0; x <= x1; x++)
@@ -350,7 +350,11 @@ export class Level {
       const scr = new THREE.PlaneGeometry(0.44, 0.3);
       if (s.dir === 1) scr.rotateY(Math.PI); // 面向北邊的座位
       scr.translate(s.x, 0.97, s.monitorZ - s.dir * 0.035);
-      if (!skipScreen?.(s)) scrGeos.push(scr);
+      if (!skipScreen?.(s)) {
+        const m = screenOf?.(s) ?? this.screenMat;
+        if (!scrByMat.has(m)) scrByMat.set(m, []);
+        scrByMat.get(m)!.push(scr);
+      }
       const seat = new THREE.BoxGeometry(0.5, 0.45, 0.5);
       seat.translate(s.x, 0.225, s.z);
       const back = new THREE.BoxGeometry(0.5, 0.5, 0.08);
@@ -361,7 +365,165 @@ export class Level {
     this.group.add(new THREE.Mesh(mergeGeometries(partGeos), this.lambert(tex.partition)));
     this.group.add(new THREE.Mesh(mergeGeometries(monGeos), this.lambert(tex.plastic)));
     this.group.add(new THREE.Mesh(mergeGeometries(chairGeos), this.lambert(tex.chair)));
-    if (scrGeos.length) this.group.add(new THREE.Mesh(mergeGeometries(scrGeos), this.screenMat));
+    for (const [m, geos] of scrByMat) this.group.add(new THREE.Mesh(mergeGeometries(geos), m));
+  }
+
+  // ───────────────────────── 桌面擺設（加班到一半的辦公室） ─────────────────────────
+  /** 依顏色收集小方塊，最後每種顏色合併成一個網格（不然幾千個小東西會很慢） */
+  private propGeos = new Map<number, THREE.BufferGeometry[]>();
+  protected prop(color: number, w: number, h: number, d: number, x: number, y: number, z: number, rotY = 0, rotX = 0): void {
+    const g = new THREE.BoxGeometry(w, h, d);
+    if (rotX) g.rotateX(rotX);
+    if (rotY) g.rotateY(rotY);
+    g.translate(x, y + h / 2, z);
+    if (!this.propGeos.has(color)) this.propGeos.set(color, []);
+    this.propGeos.get(color)!.push(g);
+  }
+  protected flushProps(): void {
+    for (const [color, geos] of this.propGeos) {
+      const m = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshLambertMaterial({ color, map: tex.grain }));
+      this.group.add(m);
+      for (const g of geos) g.dispose();
+    }
+    this.propGeos.clear();
+  }
+
+  /**
+   * 每個座位隨機擺上個人物品：鍵盤滑鼠、喝一半的咖啡、文件堆、便利貼、公仔、多肉、相框、便當、
+   * 椅背上的外套、地上的包包或紙箱。同一個 seed 每次結果都一樣。
+   */
+  protected dressDesks(seats: Seat[], seed: number, skip?: (s: Seat) => boolean): void {
+    let st = seed >>> 0 || 1;
+    const r = () => {
+      st = (st * 16807) % 2147483647;
+      return (st - 1) / 2147483646;
+    };
+    const pick = <T,>(a: readonly T[]) => a[Math.floor(r() * a.length)];
+    const TOP = 0.75;
+    const MUGS = [0xf2f2ee, 0xc8392c, 0x2d5aa8, 0x3f8f5a, 0xe0a030, 0x222222];
+    const NOTES = [0xf6e05e, 0xf49ac1, 0x8be08b, 0x7fd0f0, 0xffb060];
+    const COATS = [0x2f3b52, 0x8a7a60, 0x55585e, 0x6b2f2f, 0xc8b88f, 0x3d4a3a];
+    const TOYS = [0xd04040, 0x3a7bd5, 0xf0c030, 0x40a060, 0xe080c0, 0xf0f0f0];
+    for (const s of seats) {
+      if (skip?.(s)) continue;
+      const d = s.dir;
+      const edge = s.z + d * 0.5; // 靠椅子那一側的桌緣
+      const Z = (f: number) => edge + d * f;
+      const side = r() < 0.5 ? -1 : 1; // 咖啡放哪一邊；文件放另一邊
+      // 鍵盤、滑鼠（偶爾被推到一旁）
+      if (r() < 0.92) {
+        const kx = s.x + (r() - 0.5) * 0.08;
+        const ry = (r() - 0.5) * 0.15;
+        this.prop(0x2c2e35, 0.42, 0.022, 0.14, kx, TOP, Z(0.22), ry);
+        this.prop(0x6a6e78, 0.38, 0.006, 0.1, kx, TOP + 0.022, Z(0.22), ry);
+        this.prop(0x24262c, 0.055, 0.028, 0.085, s.x - side * 0.3, TOP, Z(0.24));
+      }
+      // 喝一半的咖啡／手搖飲
+      const roll = r();
+      if (roll < 0.55) {
+        const mx = s.x + side * (0.3 + r() * 0.1);
+        const mz = Z(0.15 + r() * 0.3);
+        this.prop(pick(MUGS), 0.075, 0.1, 0.075, mx, TOP, mz);
+        this.prop(0x3b2414, 0.058, 0.004, 0.058, mx, TOP + 0.1, mz);
+        this.prop(pick(MUGS), 0.02, 0.05, 0.03, mx + 0.05, TOP + 0.025, mz); // 把手
+      } else if (roll < 0.72) {
+        const mx = s.x + side * (0.32 + r() * 0.08);
+        const mz = Z(0.2 + r() * 0.25);
+        this.prop(0xd9c9a8, 0.08, 0.15, 0.08, mx, TOP, mz);
+        this.prop(0x6b4a2a, 0.07, 0.05, 0.07, mx, TOP, mz); // 珍珠
+        this.prop(0x161616, 0.012, 0.09, 0.012, mx + 0.01, TOP + 0.15, mz);
+      }
+      // 文件堆
+      if (r() < 0.75) {
+        const n = 1 + Math.floor(r() * 2);
+        for (let i = 0; i < n; i++) {
+          const k = 1 + Math.floor(r() * (r() < 0.25 ? 18 : 6));
+          const fx = s.x - side * (0.28 + i * 0.05 + r() * 0.06);
+          const fz = Z(0.45 + r() * 0.3);
+          const ry = (r() - 0.5) * 0.5;
+          let y = TOP;
+          for (let j = 0; j < Math.min(k, 4); j++) {
+            const hh = (k / Math.min(k, 4)) * 0.008;
+            this.prop(r() < 0.3 ? 0xd8c48a : 0xeeeee8, 0.22, hh, 0.3, fx + (r() - 0.5) * 0.02, y, fz + (r() - 0.5) * 0.02, ry + (r() - 0.5) * 0.1);
+            y += hh;
+          }
+        }
+      }
+      // 螢幕邊的便利貼
+      if (r() < 0.55) {
+        const n = 1 + Math.floor(r() * 3);
+        const fz = s.monitorZ - d * 0.035;
+        for (let i = 0; i < n; i++) {
+          const sx = r() < 0.5 ? -1 : 1;
+          this.prop(pick(NOTES), 0.006, 0.06, 0.06, s.x + sx * 0.253, 0.86 + r() * 0.2, fz + d * 0.01);
+        }
+        if (r() < 0.5) this.prop(pick(NOTES), 0.06, 0.004, 0.06, s.x + (r() - 0.5) * 0.4, TOP, Z(0.08), r());
+      }
+      // 小東西：公仔、多肉、相框、便當、桌曆（最多兩樣）
+      let extra = 0;
+      if (r() < 0.25 && extra++ < 2) {
+        const tx = s.x + side * 0.18;
+        const tz = Z(0.68);
+        this.prop(pick(TOYS), 0.05, 0.065, 0.04, tx, TOP, tz);
+        this.prop(0xf1c7a1, 0.05, 0.05, 0.05, tx, TOP + 0.065, tz);
+        this.prop(pick([0x2a1a10, 0xe0c040, 0xd04040, 0x222222]), 0.054, 0.016, 0.054, tx, TOP + 0.11, tz);
+      }
+      if (r() < 0.22 && extra++ < 2) {
+        const px = s.x - side * 0.15;
+        this.prop(0xc9764a, 0.07, 0.06, 0.07, px, TOP, Z(0.72));
+        this.prop(0x5fa84f, 0.06, 0.05, 0.06, px, TOP + 0.06, Z(0.72));
+      }
+      if (r() < 0.2 && extra++ < 2) {
+        const px = s.x + side * 0.38;
+        this.prop(0x2a1e14, 0.11, 0.13, 0.015, px, TOP, Z(0.62), side * 0.4, 0);
+        this.prop(0xc8b8a0, 0.08, 0.09, 0.004, px - d * 0.0, TOP + 0.02, Z(0.62) - d * 0.009, side * 0.4);
+      }
+      if (r() < 0.15 && extra++ < 2) this.prop(0xb83a2e, 0.2, 0.05, 0.15, s.x + side * 0.05, TOP, Z(0.42), (r() - 0.5) * 0.4);
+      if (r() < 0.15 && extra++ < 2) this.prop(0xf2f2f2, 0.14, 0.1, 0.05, s.x - side * 0.4, TOP, Z(0.15), side * 0.3);
+      // 椅背上的外套
+      if (r() < 0.35) {
+        const c = pick(COATS);
+        const bz = s.z - d * 0.3;
+        this.prop(c, 0.56, 0.42, 0.05, s.x, 0.5, bz);
+        this.prop(c, 0.5, 0.06, 0.14, s.x, 0.94, s.z - d * 0.26);
+        this.prop(c, 0.09, 0.42, 0.07, s.x - 0.3, 0.38, bz);
+        this.prop(c, 0.09, 0.42, 0.07, s.x + 0.3, 0.38, bz);
+      }
+      // 地上：包包、紙箱
+      const fl = r();
+      if (fl < 0.15) this.prop(pick(COATS), 0.3, 0.28, 0.14, s.x + side * 0.42, 0, s.z + d * 0.1, (r() - 0.5) * 0.6);
+      else if (fl < 0.22) {
+        this.prop(0xb08a55, 0.4, 0.3, 0.32, s.x - side * 0.45, 0, s.z, (r() - 0.5) * 0.3);
+        this.prop(0xeeeee8, 0.3, 0.04, 0.24, s.x - side * 0.45, 0.3, s.z, 0.2);
+      }
+    }
+    this.flushProps();
+  }
+
+  /** 天花板吊牌（兩面都看得到） */
+  protected hangingSign(t: THREE.Texture, x: number, z: number, rotY = 0, w = 1.6): void {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, w / 4), new THREE.MeshLambertMaterial({ map: t, side: THREE.DoubleSide }));
+    m.position.set(x, WALL_H - 0.6, z);
+    m.rotation.y = rotY;
+    this.group.add(m);
+    const wire = new THREE.MeshLambertMaterial({ color: 0x777777 });
+    for (const k of [-0.4, 0.4]) {
+      const c = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.4, 0.015), wire);
+      c.position.set(x + Math.cos(rotY) * k * w, WALL_H - 0.2, z - Math.sin(rotY) * k * w);
+      this.group.add(c);
+    }
+  }
+
+  /** 地上的髒污（透明貼片，合併成一個網格） */
+  protected stains(list: Array<[number, number, number]>): void {
+    const geos = list.map(([x, z, size]) => {
+      const g = new THREE.PlaneGeometry(size, size);
+      g.rotateX(-Math.PI / 2);
+      g.rotateY(x * 1.7 + z);
+      g.translate(x, 0.007, z);
+      return g;
+    });
+    if (geos.length) this.group.add(new THREE.Mesh(mergeGeometries(geos), new THREE.MeshLambertMaterial({ map: tex.stain, transparent: true, depthWrite: false })));
   }
 
   /** 打卡鐘模型（貼在牆上） */
