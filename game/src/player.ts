@@ -53,8 +53,13 @@ export class Player {
     this.ammo[this.current].reserve = v;
   }
   reloadT = 0;
-  /** 後座力（鏡頭上抬，會慢慢回來） */
+  /** 後座力：鏡頭上抬／左右偏（停手 0.1 秒後回正）；子彈方向跟著鏡頭走 */
   recoil = 0;
+  recoilYaw = 0;
+  /** 連射累積的散布（弧度），會慢慢收回 */
+  bloom = 0;
+  /** 距離上一發多久 */
+  sinceShot = 9;
   /** 販賣機買到的升級 */
   readonly upgrades = new Set<string>();
   overtimePay = 0;
@@ -246,8 +251,14 @@ export class Player {
       PLAYER.eye + this.jumpY - this.landDip + bobY + (Math.random() - 0.5) * sh * 0.15,
       this.z,
     );
-    this.recoil = Math.max(0, this.recoil - dt * 0.4);
-    this.camera.rotation.set(this.pitch + this.recoil, this.yaw, 0, 'YXZ');
+    this.sinceShot += dt;
+    if (this.sinceShot > 0.1) {
+      const k = Math.exp(-dt * 7);
+      this.recoil *= k;
+      this.recoilYaw *= k;
+    }
+    this.bloom *= Math.exp(-dt * 5);
+    this.camera.rotation.set(this.pitch + this.recoil, this.yaw + this.recoilYaw, 0, 'YXZ');
   }
 
   private flick = 0;

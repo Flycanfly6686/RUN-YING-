@@ -170,6 +170,8 @@ export abstract class Game {
   protected darkAmbient = 0x40504a;
   protected fogColor = 0x000000;
   protected fogFar = 16;
+  /** 暗場的補光倍率（7F 沒有燈，調低） */
+  protected fillLight = 1;
   protected cutscene = false;
   protected closeNote: (() => void) | null = null;
   /** 用空白鍵關掉筆記時，同一下按鍵不要變成跳躍 */
@@ -443,8 +445,10 @@ export abstract class Game {
     this.mode = mode;
     if (mode === 'dark') {
       this.scene.background = new THREE.Color(this.fogColor);
-      this.scene.fog = new THREE.Fog(this.fogColor, 2, this.fogFar);
-      this.hemi.intensity = 0;
+      this.scene.fog = new THREE.Fog(this.fogColor, 4, this.fogFar + 8);
+      // 上亮下暗的補光：牆面、桌子才看得出形狀
+      this.hemi.color.setHex(this.darkAmbient).lerp(new THREE.Color(0xffffff), 0.35);
+      this.hemi.groundColor.setHex(0x000000);
       this.ambient.color.setHex(this.darkAmbient);
       this.level.ceilingLightMat.emissiveIntensity = 0;
       this.level.exitSignMat.emissiveIntensity = 1;
@@ -460,7 +464,9 @@ export abstract class Game {
       this.ambient.intensity = 0.55 + (settings.brightness / 100) * 0.3;
     } else {
       // 亮度設定：恐怖遊戲太暗時可調（UI 文件 §8.4）
-      this.ambient.intensity = 0.3 + (settings.brightness / 100) * 1.1;
+      const f = this.fillLight;
+      this.ambient.intensity = (0.8 + (settings.brightness / 100) * 1.8) * f;
+      this.hemi.intensity = (0.4 + (settings.brightness / 100) * 1.0) * f;
     }
   }
 
@@ -605,21 +611,28 @@ export abstract class Game {
     }
     p.clip--;
     p.attackCd = spec.cooldown;
-    p.recoil = Math.min(0.1, p.recoil + spec.recoil);
+    // 後座力：手機版減半（沒有滑鼠可以壓槍）
+    const rm = isTouch ? 0.5 : 1;
+    p.recoil = Math.min(0.3, p.recoil + spec.recoil * rm * (0.85 + Math.random() * 0.3));
+    p.recoilYaw = Math.max(-0.12, Math.min(0.12, p.recoilYaw + (Math.random() - 0.5) * 2 * spec.recoilH * rm));
+    const spread = spec.spread + p.bloom + (p.moving ? 0.012 : 0) + (p.airborne ? 0.05 : 0);
+    p.bloom = Math.min(spec.bloomMax, p.bloom + spec.bloom);
+    p.sinceShot = 0;
+    if (spec.id === 'shredder') p.shake = Math.max(p.shake, 0.12);
     if (spec.id === 'shredder') sfx.shredder();
     else if (spec.id === 'nailgun') sfx.nail();
     else sfx.staple();
-    this.ui.fire();
+    this.ui.fire(spec.vmKick);
     const o = this.camera.position;
     const base = new THREE.Vector3();
     this.camera.getWorldDirection(base);
     const hits = new Map<Enemy, number>();
     for (let i = 0; i < spec.pellets; i++) {
       const d = base.clone();
-      if (spec.spread > 0) {
-        d.x += (Math.random() - 0.5) * 2 * spec.spread;
-        d.y += (Math.random() - 0.5) * 2 * spec.spread * 0.6;
-        d.z += (Math.random() - 0.5) * 2 * spec.spread;
+      if (spread > 0) {
+        d.x += (Math.random() - 0.5) * 2 * spread;
+        d.y += (Math.random() - 0.5) * 2 * spread * 0.6;
+        d.z += (Math.random() - 0.5) * 2 * spread;
         d.normalize();
       }
       const hit = this.traceShot(isTouch && i === 0 ? 0.12 : 0, d, spec.range);
@@ -1134,6 +1147,11 @@ export abstract class Game {
         clip: p.clip,
         reserve: p.reserve,
         reloading: p.reloadT > 0,
+        spread: (() => {
+          const sp = p.weapons.length ? WEAPONS[p.current] : null;
+          if (!sp || sp.kind !== 'hitscan') return null;
+          return sp.spread + p.bloom + (p.moving ? 0.012 : 0) + (p.airborne ? 0.05 : 0);
+        })(),
         pay: p.overtimePay,
       },
       1 / 60,

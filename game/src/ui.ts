@@ -43,6 +43,8 @@ export interface HudState {
   reserve: number;
   reloading: boolean;
   pay: number;
+  /** 目前槍的散布（弧度）；null＝不是槍，準星只剩一點 */
+  spread?: number | null;
 }
 
 export class UI {
@@ -68,7 +70,7 @@ export class UI {
         <div class="pay hidden">加班費 <b>0</b></div>
           <div class="tasks hidden"><div class="tasks-head"></div><div class="task-done"></div><div class="task-now"><span class="task-text"></span><span class="task-dist"></span></div></div>
       </div>
-      <div class="crosshair"></div>
+      <div class="crosshair"><i></i><i></i><i></i><i></i></div>
       <div class="prompt"></div>
       <div class="exec">［F］處決</div>
       <div class="hint"></div>
@@ -660,9 +662,10 @@ export class UI {
     this.vm.style.animationDuration = '';
     this.restart('swing');
   }
-  /** 訂書機開火：槍口閃光一下＋往後彈 */
-  fire(): void {
-    this.vm.style.animationDuration = '';
+  /** 開火：槍口閃光一下＋往後彈（kick 越大彈越多） */
+  fire(kick = 1): void {
+    this.vm.style.setProperty('--kick', String(kick));
+    this.vm.style.animationDuration = `${0.12 + kick * 0.06}s`;
     this.restart('fire');
     const w = this.vmWeapon;
     this.vm.style.backgroundImage = this.vmImg[w][1];
@@ -782,6 +785,10 @@ export class UI {
     ex.textContent = isTouch ? '［處決］' : '［F］處決';
     ex.classList.toggle('on', st.executeHint);
     q('.dmg').style.opacity = String(Math.max(0, (30 - st.hp) / 60));
+    // 準星跟著散布張開
+    const xh = q('.crosshair');
+    xh.classList.toggle('gun', st.spread != null);
+    if (st.spread != null) xh.style.setProperty('--gap', `${Math.round(4 + (Math.tan(st.spread) / Math.tan((68 / 2) * (Math.PI / 180))) * (window.innerHeight / 2))}px`);
     const am = q('.ammo');
     const spec = st.weapon ? WEAPONS[st.weapon] : null;
     am.classList.toggle('hidden', !spec || spec.kind === 'melee');

@@ -30,6 +30,7 @@ export class Floor7 extends Game {
   protected override darkAmbient = 0x1c2a22;
   protected override fogColor = 0x000000;
   protected override fogFar = 12;
+  protected override fillLight = 0.5;
   readonly lv: Level7;
   readonly azhe: Enemy;
   private cardProp: THREE.Mesh;
