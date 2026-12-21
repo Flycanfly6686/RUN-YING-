@@ -329,6 +329,40 @@ body {
   position: absolute;
   inset: 0;
   text-shadow: 2px 2px 0 #000;
+  --hc: #6fdcff;
+  --hc-dim: rgba(111, 220, 255, 0.45);
+  --hc-glow: 0 0 6px rgba(111, 220, 255, 0.55);
+  --panel: rgba(6, 22, 34, 0.5);
+  --cut: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+}
+/* 面罩：四個角的框線＋邊緣微微發光 */
+.visor {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 90px rgba(80, 180, 220, 0.07);
+}
+.visor i {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  border: 2px solid var(--hc-dim);
+  opacity: 0.55;
+}
+.visor i:nth-child(1) { left: 6px; top: 6px; border-right: 0; border-bottom: 0; }
+.visor i:nth-child(2) { right: 6px; top: 6px; border-left: 0; border-bottom: 0; }
+.visor i:nth-child(3) { left: 6px; bottom: 6px; border-right: 0; border-top: 0; }
+.visor i:nth-child(4) { right: 6px; bottom: 6px; border-left: 0; border-top: 0; }
+/* 低血量：面罩裂痕 */
+.cracks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.4s;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 90' preserveAspectRatio='none'%3E%3Cg fill='none' stroke='%23d9f4ff' stroke-width='0.35' stroke-opacity='0.55'%3E%3Cpath d='M0 12 L14 18 L22 15 L31 24 L40 22'/%3E%3Cpath d='M14 18 L12 30 L18 41'/%3E%3Cpath d='M22 15 L25 4 L33 0'/%3E%3Cpath d='M160 70 L146 66 L139 72 L128 69 L120 76'/%3E%3Cpath d='M139 72 L141 84 L135 90'/%3E%3Cpath d='M146 66 L150 55 L158 50'/%3E%3Cpath d='M0 80 L9 76 L15 81'/%3E%3C/g%3E%3C/svg%3E") center / 100% 100% no-repeat,
+    radial-gradient(ellipse at center, transparent 55%, rgba(120, 20, 20, 0.35) 100%);
 }
 .hud-tl {
   position: absolute;
@@ -339,6 +373,24 @@ body {
   gap: 6px;
   text-shadow: 0 1px 0 #000, 0 0 4px rgba(0, 0, 0, 0.8);
 }
+/* 生命面板：斜角框 */
+.vitals {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 14px 8px 12px;
+  background: var(--panel);
+  border-left: 3px solid var(--hc);
+  clip-path: var(--cut);
+  box-shadow: inset 0 0 0 1px var(--hc-dim);
+}
+.vitals.broke {
+  animation: shieldBreak 0.6s steps(4);
+}
+@keyframes shieldBreak {
+  0%, 50% { background: rgba(255, 70, 50, 0.45); border-left-color: #ff6a50; }
+  100% { background: var(--panel); }
+}
 .bar {
   display: flex;
   align-items: center;
@@ -346,14 +398,25 @@ body {
 }
 .bar .lbl {
   width: 2.6em;
-  font-size: 0.8em;
-  color: var(--sub);
+  font-size: 0.75em;
+  color: var(--hc);
+  letter-spacing: 1px;
+  opacity: 0.85;
 }
 .bar .track {
-  width: 150px;
+  position: relative;
+  width: 170px;
   height: 10px;
-  background: rgba(0, 0, 0, 0.6);
-  border: 2px solid #2a2f3e;
+  background: rgba(0, 10, 18, 0.65);
+  box-shadow: 0 0 0 1px var(--hc-dim);
+  transform: skewX(-20deg);
+}
+/* 分格 */
+.bar .track::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 15px, rgba(0, 10, 18, 0.95) 15px 17px);
 }
 .bar .fill {
   height: 100%;
@@ -362,40 +425,53 @@ body {
 .bar .num {
   font-size: 0.8em;
   min-width: 3em;
+  color: #d8f6ff;
 }
-.hp .fill { background: var(--text); }
-.hp.low .fill { background: var(--sel); }
-.hp.low .num { color: var(--sel); }
-.armor .fill { background: #7d9cc0; }
-.battery .fill { background: var(--warn); }
-.battery.low .num { color: var(--sel); }
+.armor .track { height: 12px; }
+.armor .fill { background: linear-gradient(#bdf3ff, #4cc8f0); box-shadow: var(--hc-glow); }
+.armor.empty .track { box-shadow: 0 0 0 1px rgba(111, 220, 255, 0.2); }
+.armor.empty .lbl,
+.armor.empty .num { opacity: 0.45; }
+.hp .fill { background: linear-gradient(#f2fbff, #a9c6d2); }
+.hp.low .fill { background: linear-gradient(#ff8a70, #d2352c); }
+.hp.low .num { color: #ff7a60; }
+.hp.low .track { animation: blink 0.8s infinite steps(2); }
+.battery .track { height: 6px; width: 120px; }
+.battery .fill { background: linear-gradient(#ffe2a0, #e8a33d); }
+.battery.low .num { color: #ff7a60; }
 .stamps {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  padding-left: 4px;
 }
 .stamps .lbl {
-  font-size: 0.8em;
-  color: var(--sub);
-  margin-right: 6px;
+  font-size: 0.75em;
+  color: var(--hc);
+  opacity: 0.85;
+  margin-right: 4px;
 }
+/* 離職單：菱形 */
 .stamps i {
-  width: 14px;
-  height: 14px;
-  border: 2px solid #3a4052;
-  background: rgba(0, 0, 0, 0.5);
+  width: 11px;
+  height: 11px;
+  transform: rotate(45deg);
+  border: 2px solid var(--hc-dim);
+  background: rgba(0, 10, 18, 0.5);
 }
 .stamps i.on {
-  background: var(--sel);
-  border-color: #ff6a5c;
+  background: #ffcf5a;
+  border-color: #ffe9a8;
+  box-shadow: 0 0 6px rgba(255, 207, 90, 0.8);
 }
 /* 任務欄（左側，血條下方） */
 .tasks {
   margin-top: 4px;
   max-width: min(300px, 34vw);
-  background: rgba(8, 9, 14, 0.55);
+  background: var(--panel);
   border-left: 3px solid var(--warn);
-  padding: 5px 10px 6px;
+  clip-path: var(--cut);
+  padding: 5px 12px 6px;
   font-size: 0.85em;
   line-height: 1.5;
   text-shadow: 1px 1px 0 #000;
@@ -431,30 +507,42 @@ body {
 body.touch-mode .toast {
   top: 64px;
 }
+/* 準星：青色、發光 */
 .crosshair {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 6px;
-  height: 6px;
-  margin: -3px 0 0 -3px;
-  background: var(--text);
-  box-shadow: 0 0 0 1px #000;
-  opacity: 0.8;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  background: var(--hc);
+  box-shadow: 0 0 0 1px #000, var(--hc-glow);
+  opacity: 0.9;
 }
+.crosshair::before {
+  content: '';
+  position: absolute;
+  left: -9px;
+  top: -9px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid var(--hc-dim);
+}
+.crosshair.gun::before { display: none; }
 /* 拿槍時：四條線跟著散布張開 */
 .crosshair i {
   display: none;
   position: absolute;
-  background: var(--text);
+  background: var(--hc);
   box-shadow: 0 0 0 1px #000;
   transition: transform 0.06s linear;
 }
 .crosshair.gun i { display: block; }
-.crosshair i:nth-child(1) { left: 2px; top: 0; width: 2px; height: 8px; transform: translateY(calc(-100% - var(--gap, 6px))); }
-.crosshair i:nth-child(2) { left: 2px; bottom: 0; width: 2px; height: 8px; transform: translateY(calc(100% + var(--gap, 6px))); }
-.crosshair i:nth-child(3) { top: 2px; left: 0; height: 2px; width: 8px; transform: translateX(calc(-100% - var(--gap, 6px))); }
-.crosshair i:nth-child(4) { top: 2px; right: 0; height: 2px; width: 8px; transform: translateX(calc(100% + var(--gap, 6px))); }
+.crosshair i:nth-child(1) { left: 1px; top: 0; width: 2px; height: 8px; transform: translateY(calc(-100% - var(--gap, 6px))); }
+.crosshair i:nth-child(2) { left: 1px; bottom: 0; width: 2px; height: 8px; transform: translateY(calc(100% + var(--gap, 6px))); }
+.crosshair i:nth-child(3) { top: 1px; left: 0; height: 2px; width: 8px; transform: translateX(calc(-100% - var(--gap, 6px))); }
+.crosshair i:nth-child(4) { top: 1px; right: 0; height: 2px; width: 8px; transform: translateX(calc(100% + var(--gap, 6px))); }
 .prompt,
 .exec {
   position: absolute;
@@ -465,14 +553,23 @@ body.touch-mode .toast {
   transition: opacity 0.12s;
   white-space: nowrap;
 }
+.prompt {
+  color: #e6f9ff;
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--hc-dim);
+  clip-path: var(--cut);
+  padding: 3px 14px;
+}
+.prompt:empty { padding: 0; }
 .prompt.on,
 .exec.on {
   opacity: 1;
 }
 .exec {
   top: 54%;
-  color: var(--sel);
+  color: #ff6a50;
   font-size: 1.2em;
+  text-shadow: 0 0 8px rgba(255, 80, 60, 0.8), 2px 2px 0 #000;
 }
 .exec.on {
   animation: blink 0.6s infinite steps(2);
@@ -482,9 +579,12 @@ body.touch-mode .toast {
   left: 50%;
   top: 22%;
   transform: translateX(-50%);
-  background: rgba(16, 18, 28, 0.8);
-  border: 2px solid #3a4052;
-  padding: 6px 14px;
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--hc-dim);
+  border-left: 3px solid var(--hc);
+  clip-path: var(--cut);
+  color: #e6f9ff;
+  padding: 6px 16px;
   opacity: 0;
   transition: opacity 0.2s;
   white-space: nowrap;
@@ -498,8 +598,9 @@ body.touch-mode .toast {
   left: 50%;
   bottom: 12%;
   transform: translateX(-50%);
-  background: rgba(0, 0, 0, 0.65);
-  padding: 6px 14px;
+  background: rgba(0, 8, 14, 0.7);
+  border-bottom: 2px solid var(--hc-dim);
+  padding: 6px 16px;
   max-width: 80vw;
   text-align: center;
   opacity: 0;
@@ -568,77 +669,128 @@ body.touch-mode .toast {
   animation: hit 0.45s;
 }
 @keyframes hit {
-  0% { opacity: 1; }
+  0% { opacity: 1; box-shadow: inset 0 0 0 4px rgba(255, 90, 70, 0.7); }
   100% { opacity: 0; }
 }
 
-/* 第一人稱武器 */
-.viewmodel {
-  position: absolute;
-  right: 14vw;
-  bottom: -2vh;
-  width: 30vh;
-  height: 30vh;
-  background-size: contain;
-  background-repeat: no-repeat;
-  image-rendering: pixelated;
-  transform-origin: 80% 100%;
-}
-.viewmodel.swing {
-  animation: swing 0.32s ease-out;
-}
-@keyframes swing {
-  0% { transform: none; }
-  35% { transform: translate(-12vh, -6vh) rotate(-40deg); }
-  100% { transform: none; }
-}
-.viewmodel.stapler {
-  right: 10vw;
-  bottom: -4vh;
-  width: 34vh;
-  height: 34vh;
-}
-.viewmodel.fire {
-  animation: fire 0.16s ease-out;
-}
-@keyframes fire {
-  0% { transform: translate(calc(var(--kick, 1) * 1.6vh), calc(var(--kick, 1) * 3vh)) rotate(calc(var(--kick, 1) * -5deg)); }
-  100% { transform: none; }
-}
-.viewmodel.reload {
-  animation: reload 1.1s ease-in-out;
-}
-@keyframes reload {
-  0% { transform: none; }
-  30% { transform: translate(2vh, 18vh) rotate(25deg); }
-  70% { transform: translate(2vh, 18vh) rotate(25deg); }
-  100% { transform: none; }
-}
-
-/* 彈藥／加班費 */
+/* 武器面板（右下）／動態追蹤器（左下） */
 .ammo {
   position: absolute;
-  left: max(4vw, env(safe-area-inset-left));
-  bottom: 5vh;
-  font-size: 1.1em;
-  color: var(--text);
-  text-shadow: 2px 2px 0 #000;
+  right: max(3vw, env(safe-area-inset-right));
+  bottom: 4vh;
+  min-width: 190px;
+  padding: 8px 14px 10px;
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--hc-dim);
+  border-right: 3px solid var(--hc);
+  clip-path: var(--cut);
+  color: #e6f9ff;
+  text-align: right;
+}
+.ammo-top {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+.ammo .wslot {
+  font-size: 0.7em;
+  color: #06202c;
+  background: var(--hc);
+  padding: 0 5px;
 }
 .ammo .wname {
-  color: var(--sub);
-  margin-right: 8px;
+  color: var(--hc);
   font-size: 0.85em;
+  letter-spacing: 1px;
+}
+.ammo-row {
+  line-height: 1.1;
 }
 .ammo .clip {
-  font-size: 1.6em;
+  font-size: 2em;
+  text-shadow: var(--hc-glow), 2px 2px 0 #000;
+}
+.ammo .res {
+  color: var(--hc);
+  font-size: 0.9em;
+  margin-left: 4px;
 }
 .ammo.low .clip {
-  color: var(--warn);
+  color: #ffb050;
+  animation: blink 0.8s infinite steps(2);
 }
+/* 子彈刻度 */
+.ticks {
+  display: flex;
+  flex-wrap: wrap-reverse;
+  justify-content: flex-end;
+  gap: 2px;
+  max-width: 200px;
+  margin: 4px 0 0 auto;
+}
+.ticks i {
+  width: 4px;
+  height: 12px;
+  background: rgba(111, 220, 255, 0.15);
+}
+.ticks i.on {
+  background: var(--hc);
+  box-shadow: 0 0 4px rgba(111, 220, 255, 0.7);
+}
+.ticks.t-shredder i { width: 14px; height: 16px; border-radius: 2px; }
+.ticks.t-shredder i.on { background: #e8e2cc; box-shadow: 0 0 4px rgba(232, 226, 204, 0.6); }
+.ticks.t-stapler i { width: 6px; }
+.ticks.t-nailgun i { width: 3px; height: 10px; }
+.ticks.t-toner i { width: 14px; height: 14px; transform: rotate(45deg); margin: 3px; }
+.ticks.t-toner i.on { background: #ff8a1e; box-shadow: 0 0 5px rgba(255, 138, 30, 0.8); }
+.ammo.melee .ammo-row .res { font-size: 0.8em; opacity: 0.8; }
+.melee-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 0.72em;
+}
+.melee-list i {
+  font-style: normal;
+  padding: 1px 6px;
+  color: rgba(200, 240, 255, 0.75);
+  background: rgba(0, 10, 18, 0.5);
+  box-shadow: inset 0 0 0 1px rgba(111, 220, 255, 0.35);
+}
+.melee-list i.on {
+  color: #06202c;
+  background: var(--hc);
+}
+.tracker {
+  position: absolute;
+  left: max(2.5vw, env(safe-area-inset-left));
+  bottom: 3vh;
+  width: 150px;
+  height: 150px;
+  pointer-events: none;
+}
+.tracker canvas {
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 0 6px rgba(111, 220, 255, 0.35));
+}
+.trk-range {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+  font-size: 0.65em;
+  color: var(--hc);
+}
+.tracker.jam .trk-range { color: #ff7a60; animation: blink 0.4s infinite steps(2); }
 .pay {
   color: var(--warn);
   font-size: 0.9em;
   text-shadow: 2px 2px 0 #000;
+  padding-left: 4px;
 }
 .paypop {
   position: absolute;
@@ -659,12 +811,20 @@ body.touch-mode .toast {
   70% { opacity: 1; }
   100% { opacity: 0; transform: translate(-50%, -16px); }
 }
-/* 手機：左下是搖桿，彈藥放到血條下方 */
+/* 手機：左下是搖桿、右下是按鈕：武器面板放右上、追蹤器縮小放在任務欄下面 */
 body.touch-mode .ammo {
   bottom: auto;
-  left: auto;
   top: max(12px, env(safe-area-inset-top));
   right: calc(max(10px, env(safe-area-inset-right)) + 56px);
+  min-width: 150px;
+  padding: 5px 10px 6px;
+}
+body.touch-mode .tracker {
+  left: max(14px, env(safe-area-inset-left));
+  bottom: auto;
+  top: 148px;
+  width: 80px;
+  height: 80px;
 }
 
 /* ───────── 員工福利販賣機 ───────── */
@@ -1171,4 +1331,34 @@ body.touch-mode .ammo {
 .choice .choice-body {
   line-height: 1.8;
   margin-bottom: 12px;
+}
+
+/* ───────── 遊戲中的視窗：跟 HUD 同一套面罩風格 ───────── */
+body.ingame .win {
+  background: rgba(6, 20, 30, 0.92);
+  border: 0;
+  box-shadow: inset 0 0 0 1px rgba(111, 220, 255, 0.5), 0 0 24px rgba(111, 220, 255, 0.12);
+  border-left: 3px solid #6fdcff;
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+}
+body.ingame .win-title {
+  background: linear-gradient(90deg, rgba(111, 220, 255, 0.28), rgba(111, 220, 255, 0.04));
+  color: #e6f9ff;
+  border-bottom: 1px solid rgba(111, 220, 255, 0.4);
+  text-shadow: 0 0 6px rgba(111, 220, 255, 0.5);
+}
+body.ingame .menu .item.sel,
+body.ingame .menu .item .cur {
+  color: #6fdcff;
+  text-shadow: 0 0 8px rgba(111, 220, 255, 0.6), 2px 2px 0 #000;
+}
+body.ingame .vend-item {
+  background: rgba(10, 34, 48, 0.75);
+}
+body.ingame .vend-item.sel {
+  border-color: #6fdcff;
+  box-shadow: 0 0 8px rgba(111, 220, 255, 0.35);
+}
+body.ingame .vend-item .cur {
+  color: #6fdcff;
 }

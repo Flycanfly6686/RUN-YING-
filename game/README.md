@@ -70,7 +70,7 @@ npm run preview    # 預覽 dist/
 | `src/enemy.ts` / `src/enemies.ts` / `src/boss.ts` | 一般員工、業務、歸檔者、人資長；三位頭目 |
 | `src/weapons.ts` / `src/player.ts` | 武器數值、玩家移動與狀態 |
 | `src/upgrades.ts` | 員工福利販賣機（各樓層的品項） |
-| `src/ui.ts` / `src/style.css` | 介面與 HUD |
+| `src/ui.ts` / `src/style.css` | 介面與 HUD（面罩風格、動態追蹤器） |
 | `src/save.ts` / `src/settings.ts` | 存檔、玩家檔案、設定 |
 | `src/textures.ts` / `src/sprites.ts` | 程式繪製的像素貼圖與角色 |
 | `src/audio.ts` | 程式產生的音效 |

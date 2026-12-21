@@ -1126,6 +1126,7 @@ export abstract class Game {
     p.blocking = !!spec.block && p.weapons.includes(p.current) && !p.frozen && this.pendingHit === null && (this.input.altHeld || (isTouch && p.attackCd <= 0));
     this.updateMelee(rawDt);
     this.updateWeaponPickups();
+    this.updateTracker(rawDt);
     if (!p.frozen && !this.cutscene) {
       this.handleWeaponKeys();
       this.handleAttack();
@@ -1184,6 +1185,9 @@ export abstract class Game {
           return sp.spread + p.bloom + (p.moving ? 0.012 : 0) + (p.airborne ? 0.05 : 0);
         })(),
         pay: p.overtimePay,
+        owned: p.weapons,
+        clipSize: p.clipSize,
+        tracker: this.tracker,
       },
       1 / 60,
     );
@@ -1341,6 +1345,46 @@ export abstract class Game {
       blocking: p.blocking,
       charge: p.charge,
     };
+  }
+
+  // ───────────────────── 動態追蹤器 ─────────────────────
+  /** 每個敵人上一幀的位置，以及停下來後還會顯示多久 */
+  private trackPrev = new Map<Enemy, { x: number; z: number; show: number }>();
+  protected tracker: { blips: Array<{ x: number; y: number; a: number; boss: boolean }>; noise: number } = { blips: [], noise: 0 };
+  static readonly TRACKER_RANGE = 25;
+
+  /** 只顯示在移動的敵人（坐著的同事、藏起來的歸檔者不會出現）；人資長是干擾雜訊 */
+  protected updateTracker(dt: number): void {
+    const p = this.player;
+    const R = Game.TRACKER_RANGE;
+    const f = p.forward();
+    const rx = -f.z;
+    const rz = f.x;
+    const blips: Array<{ x: number; y: number; a: number; boss: boolean }> = [];
+    let noise = 0;
+    for (const e of this.enemies) {
+      const d = Math.hypot(e.x - p.x, e.z - p.z);
+      if (e instanceof HRChief) {
+        if (e.alive && e.mesh.visible && d < R) noise = Math.max(noise, 0.35 + 0.65 * (1 - d / R));
+        continue;
+      }
+      let prev = this.trackPrev.get(e);
+      if (!prev) {
+        prev = { x: e.x, z: e.z, show: 0 };
+        this.trackPrev.set(e, prev);
+      }
+      const speed = dt > 0 ? Math.hypot(e.x - prev.x, e.z - prev.z) / dt : 0;
+      prev.x = e.x;
+      prev.z = e.z;
+      const active = e.alive && e.mesh.visible && e.state !== 'seated';
+      if (active && speed > 0.4 && speed < 40) prev.show = 0.6;
+      else prev.show = Math.max(0, prev.show - dt);
+      if (!active || prev.show <= 0 || d > R) continue;
+      const dx = e.x - p.x;
+      const dz = e.z - p.z;
+      blips.push({ x: (dx * rx + dz * rz) / R, y: -(dx * f.x + dz * f.z) / R, a: Math.min(1, prev.show / 0.3), boss: e.isBoss });
+    }
+    this.tracker = { blips, noise };
   }
 
   // ───────────────────── 地上的近戰武器 ─────────────────────

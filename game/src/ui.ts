@@ -45,6 +45,11 @@ export interface HudState {
   pay: number;
   /** 目前槍的散布（弧度）；null＝不是槍，準星只剩一點 */
   spread?: number | null;
+  /** 身上的武器（近戰欄顯示用） */
+  owned?: string[];
+  clipSize?: number;
+  /** 動態追蹤器：x 右、y 下（-1..1，1＝25 公尺）；noise＝人資長干擾 */
+  tracker?: { blips: Array<{ x: number; y: number; a: number; boss: boolean }>; noise: number };
 }
 
 export class UI {
@@ -61,10 +66,14 @@ export class UI {
     this.hud = el('div', 'hud hidden');
     this.hud.innerHTML = `
       <div class="hidevignette"></div>
+      <div class="visor"><i></i><i></i><i></i><i></i></div>
+      <div class="cracks"></div>
       <div class="hud-tl">
-        <div class="bar hp"><span class="lbl">血量</span><div class="track"><div class="fill"></div></div><span class="num">100</span></div>
-        <div class="bar armor"><span class="lbl">護甲</span><div class="track"><div class="fill"></div></div><span class="num">0</span></div>
-        <div class="bar battery"><span class="lbl">電量</span><div class="track"><div class="fill"></div></div><span class="num">100%</span></div>
+        <div class="vitals">
+          <div class="bar armor"><span class="lbl">護甲</span><div class="track"><div class="fill"></div></div><span class="num">0</span></div>
+          <div class="bar hp"><span class="lbl">血量</span><div class="track"><div class="fill"></div></div><span class="num">100</span></div>
+          <div class="bar battery"><span class="lbl">電量</span><div class="track"><div class="fill"></div></div><span class="num">100%</span></div>
+        </div>
         <div class="stamps"><span class="lbl">離職單</span><i></i><i></i><i></i><i></i><i></i></div>
         <div class="pay hidden">加班費 <b>0</b></div>
           <div class="tasks hidden"><div class="tasks-head"></div><div class="task-done"></div><div class="task-now"><span class="task-text"></span><span class="task-dist"></span></div></div>
@@ -76,7 +85,13 @@ export class UI {
       <div class="subtitle"></div>
       <div class="toast"><div class="toast-app">📱 <b></b></div><div class="toast-body"></div></div>
       <div class="stampfx">✓ 已打卡</div>
-      <div class="ammo hidden"><span class="wname">訂書機</span><b class="clip">12</b><span class="res">／24</span></div>
+      <div class="ammo hidden">
+        <div class="ammo-top"><span class="wslot">2</span><span class="wname">訂書手槍</span></div>
+        <div class="ammo-row"><b class="clip">12</b><span class="res">／24</span></div>
+        <div class="ticks"></div>
+        <div class="melee-list"></div>
+      </div>
+      <div class="tracker"><canvas width="128" height="128"></canvas><span class="trk-range">25m</span></div>
       <div class="paypop"></div>
       <div class="dmg"></div>
       <div class="alertbar"><span></span></div>
@@ -650,6 +665,90 @@ export class UI {
     this.vm3d.reload(sec);
   }
 
+  private lastArmor = 0;
+  private trkSweep = 0;
+  /** 動態追蹤器：圓形雷達，掃描線＋紅點；人資長靠近時整片雜訊 */
+  private drawTracker(t: NonNullable<HudState['tracker']>, dt: number): void {
+    const cv = this.hud.querySelector<HTMLCanvasElement>('.tracker canvas')!;
+    const g = cv.getContext('2d')!;
+    const W = cv.width;
+    const c = W / 2;
+    const R = c - 4;
+    this.trkSweep = (this.trkSweep + dt * 0.8) % 1;
+    g.clearRect(0, 0, W, W);
+    g.save();
+    g.beginPath();
+    g.arc(c, c, R, 0, Math.PI * 2);
+    g.clip();
+    g.fillStyle = 'rgba(6, 26, 38, 0.55)';
+    g.fillRect(0, 0, W, W);
+    // 擴散的掃描圈
+    const sw = this.trkSweep * R;
+    g.strokeStyle = `rgba(110, 220, 255, ${0.35 * (1 - this.trkSweep)})`;
+    g.lineWidth = 2;
+    g.beginPath();
+    g.arc(c, c, sw, 0, Math.PI * 2);
+    g.stroke();
+    // 刻度
+    g.strokeStyle = 'rgba(110, 220, 255, 0.28)';
+    g.lineWidth = 1;
+    for (const r of [R / 3, (R * 2) / 3]) {
+      g.beginPath();
+      g.arc(c, c, r, 0, Math.PI * 2);
+      g.stroke();
+    }
+    g.beginPath();
+    g.moveTo(c, 4);
+    g.lineTo(c, W - 4);
+    g.moveTo(4, c);
+    g.lineTo(W - 4, c);
+    g.stroke();
+    // 視野範圍
+    g.fillStyle = 'rgba(110, 220, 255, 0.07)';
+    g.beginPath();
+    g.moveTo(c, c);
+    g.arc(c, c, R, -Math.PI / 2 - 0.6, -Math.PI / 2 + 0.6);
+    g.fill();
+    const jit = t.noise * 6;
+    for (const b of t.blips) {
+      const x = c + b.x * R + (Math.random() - 0.5) * jit;
+      const y = c + b.y * R + (Math.random() - 0.5) * jit;
+      const s = b.boss ? 10 : 7;
+      g.fillStyle = `rgba(255, 70, 60, ${0.25 * b.a})`;
+      g.fillRect(x - s, y - s, s * 2, s * 2);
+      g.fillStyle = `rgba(255, 90, 70, ${b.a})`;
+      g.fillRect(x - s / 2, y - s / 2, s, s);
+    }
+    // 人資長：干擾雜訊
+    if (t.noise > 0) {
+      const n = Math.floor(700 * t.noise);
+      for (let i = 0; i < n; i++) {
+        const v = 120 + Math.floor(Math.random() * 135);
+        g.fillStyle = `rgba(${v}, ${v}, ${v}, ${0.25 + 0.5 * t.noise})`;
+        g.fillRect(Math.floor((Math.random() * W) / 3) * 3, Math.floor((Math.random() * W) / 3) * 3, 3, 3);
+      }
+      if (Math.random() < t.noise * 0.4) {
+        g.fillStyle = `rgba(200, 220, 230, ${0.15 + 0.3 * t.noise})`;
+        g.fillRect(0, Math.random() * W, W, 3 + Math.random() * 8);
+      }
+    }
+    // 自己（中間的三角形）
+    g.fillStyle = '#bff2ff';
+    g.beginPath();
+    g.moveTo(c, c - 5);
+    g.lineTo(c - 4, c + 4);
+    g.lineTo(c + 4, c + 4);
+    g.closePath();
+    g.fill();
+    g.restore();
+    g.strokeStyle = 'rgba(110, 220, 255, 0.7)';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.arc(c, c, R, 0, Math.PI * 2);
+    g.stroke();
+    this.hud.querySelector('.tracker')!.classList.toggle('jam', t.noise > 0.5);
+  }
+
   /** 處決／擊倒時跳出「+200 加班費」 */
   payPopup(n: number): void {
     const e = this.hud.querySelector<HTMLElement>('.paypop')!;
@@ -740,7 +839,7 @@ export class UI {
     q('.hp .fill').style.width = `${Math.min(100, (st.hp / (st.maxHp ?? 100)) * 100)}%`;
     q('.hp .num').textContent = String(Math.ceil(st.hp));
     q('.hp').classList.toggle('low', st.hp < 30);
-    q('.armor').classList.toggle('hidden', st.armor <= 0);
+    q('.armor').classList.toggle('empty', st.armor <= 0);
     q('.armor .fill').style.width = `${(st.armor / 50) * 100}%`;
     q('.armor .num').textContent = String(Math.ceil(st.armor));
     const showBat = st.hasFlashlight && (st.flashlightOn || st.battery < 0.3);
@@ -762,19 +861,62 @@ export class UI {
     if (st.spread != null) xh.style.setProperty('--gap', `${Math.round(4 + (Math.tan(st.spread) / Math.tan((68 / 2) * (Math.PI / 180))) * (window.innerHeight / 2))}px`);
     const am = q('.ammo');
     const spec = st.weapon ? WEAPONS[st.weapon] : null;
-    am.classList.toggle('hidden', !spec || spec.kind === 'melee');
-    if (spec && spec.kind !== 'melee') {
+    am.classList.toggle('hidden', !spec);
+    if (spec) {
       q('.ammo .wname').textContent = spec.name;
-      if (spec.kind === 'throw') {
-        q('.ammo .clip').textContent = String(st.reserve);
-        q('.ammo .res').textContent = '';
-        am.classList.toggle('low', st.reserve <= 0);
+      q('.ammo .wslot').textContent = String(spec.slot);
+      am.classList.toggle('melee', spec.kind === 'melee');
+      const ticks = q('.ammo .ticks');
+      if (spec.kind === 'melee') {
+        // 近戰：列出撿到的近戰武器，目前的亮起來
+        const own = (st.owned ?? []).filter((w) => WEAPONS[w as WeaponId]?.kind === 'melee');
+        const key = own.join(',') + '|' + spec.id;
+        const ml = q('.ammo .melee-list');
+        if (ml.dataset.k !== key) {
+          ml.dataset.k = key;
+          ml.innerHTML = own.map((w) => `<i class="${w === spec.id ? 'on' : ''}">${WEAPONS[w as WeaponId].name}</i>`).join('');
+        }
+        q('.ammo .clip').textContent = '';
+        q('.ammo .res').textContent = own.length > 1 ? '［1］切換' : '近戰';
+        ticks.dataset.k = '';
+        ticks.innerHTML = '';
+        am.classList.remove('low');
       } else {
-        q('.ammo .clip').textContent = st.reloading ? '換彈' : String(st.clip);
-        q('.ammo .res').textContent = `／${st.reserve}`;
-        am.classList.toggle('low', !st.reloading && st.clip <= Math.ceil(spec.clip / 4));
+        q('.ammo .melee-list').dataset.k = '';
+        q('.ammo .melee-list').innerHTML = '';
+        const isThrow = spec.kind === 'throw';
+        const size = isThrow ? spec.maxReserve : st.clipSize ?? spec.clip;
+        const have = isThrow ? st.reserve : st.reloading ? 0 : st.clip;
+        // 子彈刻度：彈匣有幾發就幾格
+        const tk = `${spec.id}|${size}`;
+        if (ticks.dataset.k !== tk) {
+          ticks.dataset.k = tk;
+          ticks.className = `ticks t-${spec.id}`;
+          ticks.innerHTML = '<i></i>'.repeat(size);
+        }
+        ticks.querySelectorAll('i').forEach((e, i) => e.classList.toggle('on', i < have));
+        if (isThrow) {
+          q('.ammo .clip').textContent = String(st.reserve);
+          q('.ammo .res').textContent = '';
+          am.classList.toggle('low', st.reserve <= 0);
+        } else {
+          q('.ammo .clip').textContent = st.reloading ? '換彈' : String(st.clip);
+          q('.ammo .res').textContent = `／${st.reserve}`;
+          am.classList.toggle('low', !st.reloading && st.clip <= Math.ceil(size / 4));
+        }
       }
     }
+    if (st.tracker) this.drawTracker(st.tracker, dt);
+    // 低血量：面罩出現裂痕
+    q('.cracks').style.opacity = String(Math.max(0, Math.min(1, (35 - st.hp) / 25)));
+    // 護甲被打破：外框閃一下
+    if (this.lastArmor > 0 && st.armor <= 0) {
+      const v = q('.vitals');
+      v.classList.remove('broke');
+      void v.offsetWidth;
+      v.classList.add('broke');
+    }
+    this.lastArmor = st.armor;
     q('.pay').classList.toggle('hidden', st.pay <= 0);
     q('.pay b').textContent = String(st.pay);
 
