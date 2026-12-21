@@ -98,6 +98,8 @@ export class Floor12 extends Game {
   private exitLights: THREE.PointLight[] = [];
   private clockLight = new THREE.PointLight(0xffd9a0, 0, 5, 1.4);
   private riseQueue: Array<{ e: Enemy; t: number }> = [];
+  /** G 區有人座位的螢幕光（照出坐著打字的人；全員起立時熄滅） */
+  private gScreens: THREE.PointLight[] = [];
   private reinforceT = -1;
   private gFlash = 0;
   private printerFlash = 0;
@@ -159,6 +161,12 @@ export class Floor12 extends Game {
     this.projLight.position.set(37.6, 1.6, -13);
     this.scene.add(this.projLight);
     this.enemyById('l1_ambusher').mesh.visible = false;
+    for (const [x, z, dir] of G_SEATS) {
+      const l = new THREE.PointLight(0x8fb4ff, 0, 4.2, 1.4);
+      l.position.set(x, 1.15, z + dir * 0.5);
+      this.gScreens.push(l);
+      this.scene.add(l);
+    }
     this.buildInteractables();
   }
 
@@ -512,6 +520,15 @@ export class Floor12 extends Game {
       this.showPages();
       this.ui.subtitle('……影印機自己啟動了。', '小穎', 3);
     }, 900);
+    // 驚嚇：玩家還看著影印機時，後面的人站起來（看不到的話，等走到門口再觸發）
+    setTimeout(() => {
+      const p = this.player;
+      if (this.triggers.has('l1_copier_scare') || !REGION.copier(p.x, p.z)) return;
+      const dx = 36.5 - p.x;
+      const dz = -7.2 - p.z;
+      const dot = (-Math.sin(p.yaw) * dx - Math.cos(p.yaw) * dz) / Math.hypot(dx, dz);
+      if (dot > 0.55) this.triggerAmbush();
+    }, 2100);
     setTimeout(() => {
       if (this.triggers.has('l1_door_g')) return;
       this.triggers.add('l1_door_g');
@@ -562,6 +579,8 @@ export class Floor12 extends Game {
       this.copierLight.intensity = on ? 2.2 : 0.2;
       if (this.printerFlash <= 0) this.copierLight.intensity = 0.9;
     }
+    // G 區：還沒起立前，有人座位的螢幕亮著
+    if (this.mode === 'dark' && !this.triggers.has('l1_all_rise')) for (const l of this.gScreens) l.intensity = 2.6;
     // 陳組長辦公室：日光燈一閃一閃
     if (this.triggers.has('l1_boss_intro')) {
       const flick = settings.reduceFlicker ? 1 : Math.random() < 0.06 ? 0.2 : 1;
@@ -581,6 +600,8 @@ export class Floor12 extends Game {
     const order = G_IDS.map((id) => this.enemyById(id)).filter((e) => e.alive && e.state === 'seated')
       .sort((a, b) => a.distTo(this.player) - b.distTo(this.player));
     order.forEach((e, i) => this.riseQueue.push({ e, t: 1.4 + i * 0.35 }));
+    // 螢幕一台一台熄掉
+    this.gScreens.forEach((l, i) => setTimeout(() => (l.intensity = 0), 600 + i * 180));
     this.reinforceT = REINFORCE_DELAY;
     this.updateObjective();
   }
@@ -617,7 +638,7 @@ export class Floor12 extends Game {
     }
     if (!t.has('l1_all_rise') && t.has('l1_g_enter')) {
       const provoked = G_IDS.some((id) => this.enemyById(id).state !== 'seated');
-      if ((REGION.officeEast(p.x, p.z) && p.x < 18) || provoked) this.triggerAllRise();
+      if ((REGION.officeEast(p.x, p.z) && p.x < 21) || provoked) this.triggerAllRise();
     }
     for (const q of this.riseQueue) {
       q.t -= dt;

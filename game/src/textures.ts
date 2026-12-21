@@ -201,6 +201,96 @@ export const tex = {
     g.fillRect(6, 7, 7, 1);
   }),
 
+  /** 電梯樓層顯示：紅色數字＋箭頭 */
+  elevPanel: canvasTexture(28, 12, (g, w, h) => {
+    g.fillStyle = '#101012';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#2a0c0c';
+    g.fillRect(1, 1, w - 2, h - 2);
+    pixelText(g, '12', 4, 2, 9, '#ff3b2f');
+    g.fillStyle = '#ff3b2f';
+    for (let i = 0; i < 3; i++) g.fillRect(20 + 1 - i + 1, 3 + i, 1 + i * 2, 1); // ▲
+    g.fillStyle = '#5a1a16';
+    for (let i = 0; i < 3; i++) g.fillRect(20 + i, 7 + i, 5 - i * 2, 1); // ▼（暗）
+  }),
+
+  /** 電梯呼叫鈕 */
+  callButton: canvasTexture(8, 14, (g, w, h) => {
+    g.fillStyle = '#9ea3a8';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#c3c7cb';
+    g.fillRect(1, 1, w - 2, h - 2);
+    g.fillStyle = '#3a3d40';
+    g.fillRect(2, 2, 4, 4);
+    g.fillRect(2, 8, 4, 4);
+    g.fillStyle = '#ffb347';
+    g.fillRect(3, 9, 2, 2);
+  }),
+
+  /** 公司招牌「創AI」 */
+  logo: canvasTexture(66, 24, (g, w, h) => {
+    g.fillStyle = '#e9e6dd';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#d8d4c8';
+    g.fillRect(0, h - 3, w, 3);
+    g.fillStyle = '#2f6fd6';
+    g.fillRect(4, 5, 12, 12);
+    g.fillStyle = '#e9e6dd';
+    g.fillRect(7, 8, 6, 6);
+    g.fillStyle = '#2f6fd6';
+    g.fillRect(9, 10, 2, 2);
+    g.fillStyle = '#22252b';
+    g.font = 'bold 13px sans-serif';
+    g.textBaseline = 'top';
+    g.fillText('創AI', 20, 4);
+    g.fillStyle = '#7b7f87';
+    g.font = '5px sans-serif';
+    g.fillText('CHUANG AI TECHNOLOGY', 20, 18);
+  }),
+
+  pot: canvasTexture(8, 8, (g, w, h) => {
+    g.fillStyle = '#6b4a35';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#7d5940';
+    g.fillRect(0, 0, w, 2);
+    speckle(g, w, h, ['#5d3f2d'], 0.2);
+  }),
+
+  /** 盆栽葉子（透明底） */
+  plant: canvasTexture(16, 20, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    const greens = ['#2f6b2f', '#3f8a3a', '#25542a', '#4f9c45'];
+    for (let i = 0; i < 14; i++) {
+      const cx = 3 + rnd() * 10;
+      const cy = 2 + rnd() * 14;
+      g.fillStyle = greens[Math.floor(rnd() * greens.length)];
+      g.fillRect(Math.floor(cx), Math.floor(cy), 2 + Math.floor(rnd() * 3), 3 + Math.floor(rnd() * 3));
+    }
+    g.fillStyle = '#3a5a2a';
+    g.fillRect(7, 12, 2, h - 12);
+  }),
+
+  /** 樓梯間標示「12F ↓ 9F」 */
+  stairSign: canvasTexture(30, 20, (g, w, h) => {
+    g.fillStyle = '#e8e4d8';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#1f9a4a';
+    g.fillRect(0, 0, w, 3);
+    pixelText(g, '12F', 2, 5, 9, '#22252b');
+    g.fillStyle = '#d2352c';
+    g.fillRect(21, 5, 3, 6);
+    for (let i = 0; i < 4; i++) g.fillRect(19 + i, 11 + i, 7 - i * 2, 1);
+    pixelText(g, '↓9F', 2, 13, 6, '#55585e');
+  }),
+
+  /** 樓梯踏面：止滑條 */
+  stairStep: canvasTexture(16, 4, (g, w, h) => {
+    g.fillStyle = '#5c6066';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#d9b23a';
+    g.fillRect(0, 0, w, 1);
+  }),
+
   ceilingLight: canvasTexture(8, 4, (g, w, h) => {
     g.fillStyle = '#f4f6ee';
     g.fillRect(0, 0, w, h);

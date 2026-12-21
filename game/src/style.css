@@ -337,6 +337,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  text-shadow: 0 1px 0 #000, 0 0 4px rgba(0, 0, 0, 0.8);
 }
 .bar {
   display: flex;
