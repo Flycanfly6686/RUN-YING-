@@ -1494,6 +1494,7 @@ export abstract class Game {
       light: Math.min(1, base + (p.flashlightOn ? 0.35 : 0)),
       blocking: p.blocking,
       charge: p.charge,
+      aiming: !isMelee(p.current) && !p.frozen && (isTouch ? this.input.attackHeld : this.input.altHeld),
     };
   }
 

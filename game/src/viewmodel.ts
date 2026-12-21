@@ -209,7 +209,8 @@ export function buildWeaponModel(id: WeaponId, hands = true): WeaponModel {
       box(laser, 0.024, 0.01, 0.04, 0x202024, 0.036, 0.03, -0.16);
       glowBox(laser, 0.022, 0.022, 0.006, 0xff3030, 0.058, 0.03, -0.222);
       glowBox(laser, 0.006, 0.02, 0.06, 0xff3030, 0.08, 0.03, -0.16);
-      box(laser, 0.004, 0.004, 3, halo(0xff2020), 0.058, 0.03, -1.72);
+      // 光束只在瞄準時出現（ViewModel.update 控制）
+      box(laser, 0.004, 0.004, 3, halo(0xff2020), 0.058, 0.03, -1.72).name = 'laser_beam';
       if (hands) rightHand(g, 0, -0.06, 0.03);
       m.muzzle.set(0, 0.02, -0.28);
       m.pos.set(0.19, -0.17, -0.42);
@@ -422,6 +423,8 @@ export interface ViewInfo {
   blocking: boolean;
   /** 0..1：高爾夫球桿蓄力 */
   charge: number;
+  /** 拿槍時按住右鍵（觸控：按住攻擊）＝瞄準 */
+  aiming: boolean;
 }
 
 const smooth = (a: number, b: number, x: number) => {
@@ -533,6 +536,8 @@ export class ViewModel {
     this.pulse += dt;
     const glow = 0.8 + 0.2 * Math.sin(this.pulse * 4);
     for (const n of neonMats) n.m.color.copy(n.base).multiplyScalar(glow);
+    const beam = m.root.getObjectByName('laser_beam');
+    if (beam) beam.visible = v.aiming;
     t.equip = Math.min(1, t.equip + dt / 0.3);
     t.fire += dt;
     if (t.reload >= 0) {
