@@ -103,6 +103,34 @@ function leftHand(g: THREE.Object3D, x: number, y: number, z: number): void {
   g.add(h);
 }
 
+/** 改裝零件的霓虹發光材質（會呼吸閃爍） */
+const neonMats: { m: THREE.MeshBasicMaterial; base: THREE.Color }[] = [];
+const neonCache = new Map<number, THREE.MeshBasicMaterial>();
+function neon(color: number): THREE.MeshBasicMaterial {
+  let m = neonCache.get(color);
+  if (!m) {
+    m = new THREE.MeshBasicMaterial({ color });
+    neonCache.set(color, m);
+    neonMats.push({ m, base: new THREE.Color(color) });
+  }
+  return m;
+}
+/** 半透明光暈殼（加在發光零件外面） */
+const haloCache = new Map<number, THREE.MeshBasicMaterial>();
+function halo(color: number): THREE.MeshBasicMaterial {
+  let m = haloCache.get(color);
+  if (!m) {
+    m = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false });
+    haloCache.set(color, m);
+  }
+  return m;
+}
+/** 發光方塊＋外圈光暈 */
+function glowBox(p: THREE.Object3D, w: number, h: number, d: number, color: number, x: number, y: number, z: number, rx = 0): void {
+  box(p, w, h, d, neon(color), x, y, z, rx);
+  box(p, w + 0.014, h + 0.014, d + 0.014, halo(color), x, y, z, rx);
+}
+
 /** 改裝零件：預設隱藏，買了才顯示（名字＝改裝 id） */
 function modPart(g: THREE.Object3D, id: string): THREE.Group {
   const m = new THREE.Group();
@@ -169,11 +197,19 @@ export function buildWeaponModel(id: WeaponId, hands = true): WeaponModel {
       const grip = modPart(g, 'mod_stapler_grip');
       box(grip, 0.06, 0.09, 0.078, 0x3f7a46, 0, -0.075, 0.028, -0.25);
       for (let i = 0; i < 3; i++) box(grip, 0.062, 0.008, 0.08, 0x2a5530, 0, -0.05 - i * 0.025, 0.02 + i * 0.006, -0.25);
+      // 槍身兩側的綠色防滑條（從上面看得到）
+      glowBox(grip, 0.006, 0.012, 0.2, 0x50ff80, 0.037, 0.03, -0.09);
+      glowBox(grip, 0.006, 0.012, 0.2, 0x50ff80, -0.037, 0.03, -0.09);
       const spring = modPart(g, 'mod_stapler_spring');
-      for (let i = 0; i < 4; i++) box(spring, 0.03, 0.03, 0.008, 0xd8a040, 0.0, 0.085, 0.0 + i * 0.016, 0, 0, 0, true);
+      box(spring, 0.05, 0.012, 0.08, 0x2a2b31, 0, 0.074, 0.02);
+      for (let i = 0; i < 5; i++) glowBox(spring, 0.03, 0.03, 0.006, 0xffa030, 0, 0.095, -0.012 + i * 0.016);
       const laser = modPart(g, 'mod_stapler_laser');
-      box(laser, 0.035, 0.03, 0.09, 0x202024, 0, -0.03, -0.19);
-      box(laser, 0.014, 0.014, 0.006, 0xff3030, 0, -0.03, -0.238, 0, 0, 0, true);
+      // 掛在右側的雷射盒＋一道往前的紅色光束
+      box(laser, 0.04, 0.04, 0.12, 0x202024, 0.058, 0.03, -0.16);
+      box(laser, 0.024, 0.01, 0.04, 0x202024, 0.036, 0.03, -0.16);
+      glowBox(laser, 0.022, 0.022, 0.006, 0xff3030, 0.058, 0.03, -0.222);
+      glowBox(laser, 0.006, 0.02, 0.06, 0xff3030, 0.08, 0.03, -0.16);
+      box(laser, 0.004, 0.004, 3, halo(0xff2020), 0.058, 0.03, -1.72);
       if (hands) rightHand(g, 0, -0.06, 0.03);
       m.muzzle.set(0, 0.02, -0.28);
       m.pos.set(0.19, -0.17, -0.42);
@@ -203,14 +239,21 @@ export function buildWeaponModel(id: WeaponId, hands = true): WeaponModel {
       m.mag = mag;
       // 改裝：集束進紙口、減震槍托、渦輪馬達
       const choke = modPart(g, 'mod_shredder_choke');
-      box(choke, 0.14, 0.05, 0.06, 0x4a4d55, 0, 0.09, -0.41);
-      box(choke, 0.1, 0.012, 0.062, 0x050505, 0, 0.09, -0.411);
+      box(choke, 0.16, 0.08, 0.07, 0x4a4d55, 0, 0.09, -0.415);
+      box(choke, 0.1, 0.012, 0.072, 0x050505, 0, 0.09, -0.416);
+      glowBox(choke, 0.162, 0.01, 0.02, 0xffa030, 0, 0.13, -0.41);
+      glowBox(choke, 0.01, 0.08, 0.02, 0xffa030, 0.08, 0.09, -0.41);
+      glowBox(choke, 0.01, 0.08, 0.02, 0xffa030, -0.08, 0.09, -0.41);
       const stock = modPart(g, 'mod_shredder_stock');
       box(stock, 0.095, 0.11, 0.035, 0x151515, 0, 0.05, 0.145);
       box(stock, 0.088, 0.02, 0.1, 0xc84a2a, 0, 0.1, 0.09);
+      glowBox(stock, 0.09, 0.008, 0.1, 0xff4040, 0, 0.113, 0.09);
       const turbo = modPart(g, 'mod_shredder_turbo');
+      // 頂上的渦輪散熱罩
+      box(turbo, 0.09, 0.04, 0.16, 0x30343a, 0, 0.16, -0.2);
+      for (let i = 0; i < 4; i++) glowBox(turbo, 0.07, 0.008, 0.016, 0x5fd8ff, 0, 0.183, -0.26 + i * 0.04);
       box(turbo, 0.02, 0.08, 0.12, 0x30343a, 0.075, 0.07, -0.2);
-      for (let i = 0; i < 3; i++) box(turbo, 0.022, 0.012, 0.1, 0x5fd8ff, 0.076, 0.045 + i * 0.024, -0.2, 0, 0, 0, true);
+      for (let i = 0; i < 3; i++) glowBox(turbo, 0.008, 0.012, 0.1, 0x5fd8ff, 0.087, 0.045 + i * 0.024, -0.2);
       if (hands) {
         rightHand(g, 0, -0.06, 0.03, -0.3);
         leftHand(g, -0.01, -0.06, -0.28);
@@ -238,13 +281,19 @@ export function buildWeaponModel(id: WeaponId, hands = true): WeaponModel {
       m.mag = mag;
       // 改裝：前握把、高速電池、加長槍管
       const fg = modPart(g, 'mod_nailgun_grip');
-      box(fg, 0.035, 0.09, 0.04, 0x1c1c1f, 0, -0.03, -0.33);
+      box(fg, 0.045, 0.11, 0.05, 0x1c1c1f, 0, -0.04, -0.33);
+      glowBox(fg, 0.008, 0.08, 0.01, 0x50ff80, 0.026, -0.04, -0.33);
+      glowBox(fg, 0.054, 0.008, 0.06, 0x50ff80, 0, 0.005, -0.33);
       const bat = modPart(g, 'mod_nailgun_battery');
-      box(bat, 0.1, 0.06, 0.14, 0x1d3a6a, 0, -0.14, 0.06);
-      box(bat, 0.102, 0.012, 0.142, 0x5fd8ff, 0, -0.115, 0.06, 0, 0, 0, true);
+      box(bat, 0.11, 0.07, 0.15, 0x1d3a6a, 0, -0.14, 0.06);
+      glowBox(bat, 0.112, 0.012, 0.152, 0x5fd8ff, 0, -0.11, 0.06);
+      // 槍身上方的電量燈條
+      box(bat, 0.05, 0.016, 0.09, 0x202124, 0, 0.128, 0.0);
+      for (let i = 0; i < 4; i++) glowBox(bat, 0.012, 0.01, 0.016, 0x5fd8ff, -0.018 + i * 0.012, 0.14, 0.0);
       const brl = modPart(g, 'mod_nailgun_barrel');
-      box(brl, 0.042, 0.042, 0.13, 0x3a3a3e, 0, 0.035, -0.5);
-      for (let i = 0; i < 3; i++) box(brl, 0.046, 0.046, 0.012, 0x555559, 0, 0.035, -0.46 - i * 0.035);
+      box(brl, 0.046, 0.046, 0.15, 0x3a3a3e, 0, 0.035, -0.51);
+      for (let i = 0; i < 3; i++) glowBox(brl, 0.05, 0.05, 0.01, 0xff4a4a, 0, 0.035, -0.46 - i * 0.04);
+      box(brl, 0.02, 0.016, 0.2, 0x555559, 0, 0.068, -0.47); // 散熱片
       if (hands) {
         rightHand(g, 0, -0.065, 0.045, -0.2);
         leftHand(g, -0.005, -0.005, -0.3);
@@ -476,10 +525,14 @@ export class ViewModel {
     this.t.reloadDur = Math.max(0.3, sec);
   }
 
+  private pulse = 0;
   update(dt: number, v: ViewInfo): void {
     const m = this.cur;
     if (!m) return;
     const t = this.t;
+    this.pulse += dt;
+    const glow = 0.8 + 0.2 * Math.sin(this.pulse * 4);
+    for (const n of neonMats) n.m.color.copy(n.base).multiplyScalar(glow);
     t.equip = Math.min(1, t.equip + dt / 0.3);
     t.fire += dt;
     if (t.reload >= 0) {

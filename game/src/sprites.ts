@@ -225,9 +225,22 @@ export function getFrames(outfitIndex: number): FrameSet {
     g.rotate(Math.PI / 2);
     drawPerson(g, o, 'stand0', 'front', false);
     g.restore();
-    g.globalAlpha = 0.5;
+    // 只把人壓暗（source-atop＝只畫在已有像素上），不要整塊塗黑
+    g.globalCompositeOperation = 'source-atop';
+    g.globalAlpha = 0.25;
     g.fillStyle = '#101010';
     g.fillRect(0, 0, SPR_H, SPR_W);
+    // 身體下面的一灘血（畫在人後面）
+    g.globalCompositeOperation = 'destination-over';
+    g.globalAlpha = 1;
+    g.fillStyle = '#4a0c0c';
+    const cx = SPR_H * 0.55, cy = SPR_W * 0.5;
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2;
+      const r = 3 + ((i * 7) % 4);
+      g.fillRect(Math.round(cx + Math.cos(a) * 6 - r), Math.round(cy + Math.sin(a) * 4 - r / 2), r * 2, r);
+    }
+    g.globalCompositeOperation = 'source-over';
   });
   const set: FrameSet = { front, back, frontGlow, glitch, corpse };
   cache.set(outfitIndex, set);
