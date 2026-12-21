@@ -1,7 +1,7 @@
 // 2F 執行長室：s 起點、k/l 打卡鐘、m 販賣機前、c AI 分身、e 業務、f 歸檔者、o/r/q 筆記 13–15、
 // b 執行長、d 分身召喚點、t 碳粉匣、h 人資長進場點、x 往 1F 的樓梯、a 彈藥
 import { AsciiLevel } from './ascii';
-import { tex } from '../textures';
+import { tex, signTexture } from '../textures';
 
 export const MAP_2F = [
   '####################################',
@@ -45,5 +45,15 @@ export class Level2 extends AsciiLevel {
       tint: 0x8a5a5a,
       floorTint: 0x6a3a3e,
     });
+    // 擺設：會議桌、執行長桌上的獎盃
+    this.dressMeetingRoom(202);
+    for (const x of [29.2, 31.8]) {
+      this.propAt(0xd8b040, 0.12, 0.05, 0.12, x, 0.75, 27.3);
+      this.propAt(0xe8c850, 0.06, 0.18, 0.06, x, 0.8, 27.3);
+      this.propAt(0xf0d860, 0.14, 0.06, 0.08, x, 0.98, 27.3);
+    }
+    this.dirt(14, 21);
+    this.sign(signTexture('執行長室'), 25, 12.5);
+    this.flush();
   }
 }

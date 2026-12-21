@@ -4,7 +4,7 @@
 //   1–9 門（由 doors 對應到門的 id）   小寫字母：地板上的標記（位置由樓層程式取用）
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Level, type DoorDef } from '../level';
+import { Level, type DoorDef, type Seat } from '../level';
 import { tex } from '../textures';
 
 export interface AsciiSpec {
@@ -131,6 +131,100 @@ export class AsciiLevel extends Level {
       L: this.lambert(tex.locker),
     };
     for (const [k, list] of Object.entries(geos)) if (list.length) this.group.add(new THREE.Mesh(mergeGeometries(list), mats[k]));
+  }
+
+  // ───────────────────── 擺設 ─────────────────────
+  private open(x: number, z: number): boolean {
+    const c = this.ch(x, z);
+    return c === '.' || (c >= 'a' && c <= 'z');
+  }
+
+  /** 桌子（T）旁邊是走道的地方就是一個座位：北側的人面向南、南側的人面向北 */
+  tableSeats(): Seat[] {
+    const out: Seat[] = [];
+    for (let z = 0; z < this.spec.rows.length; z++)
+      for (let x = 0; x < this.W; x++) {
+        if (this.ch(x, z) !== 'T') continue;
+        if (this.open(x, z - 1)) out.push({ x: x + 0.5, z: z - 0.5, dir: 1, monitorZ: z + 0.55 });
+        if (this.open(x, z + 1)) out.push({ x: x + 0.5, z: z + 1.5, dir: -1, monitorZ: z + 0.45 });
+      }
+    return out;
+  }
+
+  /** 每組桌子的中心（相連的 T） */
+  tableCenters(): Array<[number, number]> {
+    const seen = new Set<string>();
+    const out: Array<[number, number]> = [];
+    for (let z = 0; z < this.spec.rows.length; z++)
+      for (let x = 0; x < this.W; x++) {
+        if (this.ch(x, z) !== 'T' || seen.has(`${x},${z}`)) continue;
+        const stack: Array<[number, number]> = [[x, z]];
+        let sx = 0;
+        let sz = 0;
+        let n = 0;
+        while (stack.length) {
+          const [a, b] = stack.pop()!;
+          const k = `${a},${b}`;
+          if (seen.has(k) || this.ch(a, b) !== 'T') continue;
+          seen.add(k);
+          sx += a + 0.5;
+          sz += b + 0.5;
+          n++;
+          stack.push([a + 1, b], [a - 1, b], [a, b + 1], [a, b - 1]);
+        }
+        out.push([sx / n, sz / n]);
+      }
+    return out;
+  }
+
+  /** 某個字元的所有格子中心 */
+  cellsOf(c: string): Array<[number, number]> {
+    const out: Array<[number, number]> = [];
+    for (let z = 0; z < this.spec.rows.length; z++) for (let x = 0; x < this.W; x++) if (this.ch(x, z) === c) out.push([x + 0.5, z + 0.5]);
+    return out;
+  }
+
+  /** 走道上的髒污：在空地上隨機撒 */
+  dirt(count: number, seed: number): void {
+    let st = seed;
+    const r = () => {
+      st = (st * 16807) % 2147483647;
+      return (st - 1) / 2147483646;
+    };
+    const list: Array<[number, number, number]> = [];
+    for (let i = 0; i < count * 4 && list.length < count; i++) {
+      const x = 1 + r() * (this.W - 2);
+      const z = 1 + r() * (this.spec.rows.length - 2);
+      if (this.open(Math.floor(x), Math.floor(z))) list.push([x, z, 0.35 + r() * 0.7]);
+    }
+    this.stains(list);
+  }
+
+  /** 辦公桌：椅子、螢幕、個人物品（12F 那一套） */
+  dressOffice(seed: number, filter?: (s: Seat) => boolean): void {
+    const seats = this.tableSeats().filter((s) => !filter || filter(s));
+    this.seatFurniture(seats, true);
+    this.dressDesks(seats, seed);
+  }
+
+  /** 會議桌：椅子＋筆電、資料、紙杯、投影機 */
+  dressMeetingRoom(seed: number): void {
+    const seats = this.tableSeats();
+    this.seatFurniture(seats, false);
+    this.dressMeeting(seats, seed, this.tableCenters());
+  }
+
+  sign(t: THREE.Texture, x: number, z: number, rotY = 0): void {
+    this.hangingSign(t, x, z, rotY);
+  }
+  paper(list: Array<[number, number]>, seed: number): void {
+    this.scatterPapers(list, seed);
+  }
+  propAt(color: number, w: number, h: number, d: number, x: number, y: number, z: number, rotY = 0): void {
+    this.prop(color, w, h, d, x, y, z, rotY);
+  }
+  flush(): void {
+    this.flushProps();
   }
 
   /** 標記位置（第 i 個） */

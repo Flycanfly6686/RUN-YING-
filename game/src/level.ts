@@ -500,6 +500,109 @@ export class Level {
     this.flushProps();
   }
 
+  /** 會發光的貼圖材質（螢幕） */
+  protected glowMat(t: THREE.Texture, k = 0.85): THREE.MeshLambertMaterial {
+    return new THREE.MeshLambertMaterial({ map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: k });
+  }
+  private screenSet: THREE.Material[] | null = null;
+  /** 螢幕變化：大多在跑程式，有的藍屏、小創、關機 */
+  protected screenVariant(x: number, z: number): THREE.Material {
+    this.screenSet ??= [this.screenMat, this.glowMat(tex.bsod, 0.9), this.glowMat(tex.chatScreen, 0.8), new THREE.MeshLambertMaterial({ color: 0x0a0b0e })];
+    const v = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+    const h = v - Math.floor(v);
+    return h < 0.12 ? this.screenSet[1] : h < 0.22 ? this.screenSet[2] : h < 0.3 ? this.screenSet[3] : this.screenSet[0];
+  }
+
+  /** 座位的椅子（＋螢幕）：桌子本身由地圖建好 */
+  protected seatFurniture(seats: Seat[], monitors: boolean): void {
+    const chairGeos: THREE.BufferGeometry[] = [];
+    const monGeos: THREE.BufferGeometry[] = [];
+    const scr = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    for (const s of seats) {
+      const seat = new THREE.BoxGeometry(0.5, 0.45, 0.5);
+      seat.translate(s.x, 0.225, s.z);
+      const back = new THREE.BoxGeometry(0.5, 0.5, 0.08);
+      back.translate(s.x, 0.7, s.z - s.dir * 0.25);
+      chairGeos.push(seat, back);
+      if (!monitors) continue;
+      const mon = new THREE.BoxGeometry(0.5, 0.36, 0.06);
+      mon.translate(s.x, 0.97, s.monitorZ);
+      const stand = new THREE.BoxGeometry(0.08, 0.06, 0.08);
+      stand.translate(s.x, 0.78, s.monitorZ);
+      monGeos.push(mon, stand);
+      const p = new THREE.PlaneGeometry(0.44, 0.3);
+      if (s.dir === 1) p.rotateY(Math.PI);
+      p.translate(s.x, 0.97, s.monitorZ - s.dir * 0.035);
+      const m = this.screenVariant(s.x, s.z);
+      if (!scr.has(m)) scr.set(m, []);
+      scr.get(m)!.push(p);
+    }
+    if (chairGeos.length) this.group.add(new THREE.Mesh(mergeGeometries(chairGeos), this.lambert(tex.chair)));
+    if (monGeos.length) this.group.add(new THREE.Mesh(mergeGeometries(monGeos), this.lambert(tex.plastic)));
+    for (const [m, g] of scr) this.group.add(new THREE.Mesh(mergeGeometries(g), m));
+  }
+
+  /** 會議桌：每個位子前面有筆電、紙杯、會議資料、名牌；桌子中間放投影機和水 */
+  protected dressMeeting(seats: Seat[], seed: number, centers: Array<[number, number]> = []): void {
+    let st = seed >>> 0 || 1;
+    const r = () => {
+      st = (st * 16807) % 2147483647;
+      return (st - 1) / 2147483646;
+    };
+    const TOP = 0.75;
+    const lap = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    for (const s of seats) {
+      const d = s.dir;
+      const Z = (f: number) => s.z + d * 0.5 + d * f;
+      const roll = r();
+      if (roll < 0.45) {
+        // 打開的筆電：底座＋立起來的螢幕
+        this.prop(0x3a3d45, 0.32, 0.018, 0.22, s.x, TOP, Z(0.2));
+        this.prop(0x2a2c32, 0.32, 0.22, 0.015, s.x, TOP + 0.018, Z(0.32), 0, -d * 0.25);
+        const p = new THREE.PlaneGeometry(0.28, 0.18);
+        p.rotateX(-0.25);
+        if (d === 1) p.rotateY(Math.PI);
+        p.translate(s.x, TOP + 0.13, Z(0.32) - d * 0.025);
+        const m = this.screenVariant(s.x + 3, s.z);
+        if (!lap.has(m)) lap.set(m, []);
+        lap.get(m)!.push(p);
+      } else if (roll < 0.8) {
+        // 會議資料（有的翻開）
+        this.prop(0xeeeee8, 0.21, 0.01, 0.29, s.x + (r() - 0.5) * 0.2, TOP, Z(0.25), (r() - 0.5) * 0.5);
+        if (r() < 0.5) this.prop(0xeeeee8, 0.21, 0.004, 0.29, s.x + 0.2, TOP + 0.01, Z(0.27), 0.3);
+        if (r() < 0.6) this.prop(0x1f3f8f, 0.012, 0.012, 0.14, s.x + 0.15, TOP + 0.012, Z(0.15), 0.6); // 筆
+      }
+      if (r() < 0.6) {
+        const cx = s.x + (r() < 0.5 ? -1 : 1) * (0.25 + r() * 0.1);
+        this.prop(0xf2f0e6, 0.06, 0.09, 0.06, cx, TOP, Z(0.15 + r() * 0.15));
+        this.prop(0x4a2c18, 0.05, 0.003, 0.05, cx, TOP + 0.09, Z(0.15));
+      }
+      if (r() < 0.3) this.prop(0xf2f2f2, 0.14, 0.07, 0.04, s.x - 0.25, TOP, Z(0.45)); // 名牌
+    }
+    for (const [cx, cz] of centers) {
+      this.prop(0x2a2c32, 0.3, 0.1, 0.25, cx, TOP, cz); // 投影機
+      this.prop(0x5fd0ff, 0.06, 0.02, 0.01, cx, TOP + 0.04, cz - 0.13);
+      for (let i = 0; i < 3; i++) this.prop(0x9fd4f0, 0.06, 0.2, 0.06, cx - 0.5 + i * 0.12 + r() * 0.05, TOP, cz + 0.3 + r() * 0.1); // 礦泉水
+    }
+    for (const [m, g] of lap) this.group.add(new THREE.Mesh(mergeGeometries(g), m));
+    this.flushProps();
+  }
+
+  /** 地上散落的文件（檔案室、被翻過的地方） */
+  protected scatterPapers(list: Array<[number, number]>, seed: number): void {
+    let st = seed >>> 0 || 1;
+    const r = () => {
+      st = (st * 16807) % 2147483647;
+      return (st - 1) / 2147483646;
+    };
+    for (const [x, z] of list) {
+      const n = 2 + Math.floor(r() * 4);
+      for (let i = 0; i < n; i++)
+        this.prop(r() < 0.25 ? 0xd8c48a : 0xe8e8e0, 0.21, 0.004, 0.29, x + (r() - 0.5) * 0.9, 0.004 + i * 0.002, z + (r() - 0.5) * 0.9, r() * Math.PI);
+    }
+    this.flushProps();
+  }
+
   /** 天花板吊牌（兩面都看得到） */
   protected hangingSign(t: THREE.Texture, x: number, z: number, rotY = 0, w = 1.6): void {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, w / 4), new THREE.MeshLambertMaterial({ map: t, side: THREE.DoubleSide }));

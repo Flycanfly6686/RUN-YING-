@@ -42,6 +42,17 @@ export function pixelText(g: CanvasRenderingContext2D, text: string, x: number, 
   g.fillText(text, x, y);
 }
 
+/** 天花板吊牌：白底藍條＋字 */
+export function signTexture(text: string): THREE.CanvasTexture {
+  return canvasTexture(64, 16, (g, w, h) => {
+    g.fillStyle = '#e8e4d8';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#2d5aa8';
+    g.fillRect(0, 0, 4, h);
+    pixelText(g, text, 10, 1, 13, '#1d2a44');
+  });
+}
+
 export const tex = {
   carpet: canvasTexture(32, 32, (g, w, h) => {
     g.fillStyle = '#3b4352';
@@ -762,6 +773,29 @@ export const tex = {
     g.fillStyle = '#2d5aa8';
     g.fillRect(0, 0, 4, h);
     pixelText(g, '研發二部', 10, 1, 13, '#1d2a44');
+  }),
+
+  /** 4F 人資部海報 */
+  hrPoster: canvasTexture(48, 64, (g, w, h) => {
+    g.fillStyle = '#f4efe2';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#d9822b';
+    g.fillRect(0, 0, w, 14);
+    pixelText(g, '我們是', 6, 2, 10, '#fff');
+    pixelText(g, '一家人', 6, 18, 12, '#8a3a1a');
+    // 一排笑臉
+    for (let i = 0; i < 4; i++) {
+      const x = 4 + i * 11;
+      g.fillStyle = '#f1c7a1';
+      g.fillRect(x, 36, 8, 8);
+      g.fillStyle = '#222';
+      g.fillRect(x + 1, 38, 2, 1);
+      g.fillRect(x + 5, 38, 2, 1);
+      g.fillRect(x + 2, 41, 4, 1);
+      g.fillStyle = ['#3a7bd5', '#c0392b', '#40a060', '#8e44ad'][i];
+      g.fillRect(x - 1, 44, 10, 8);
+    }
+    pixelText(g, '離職？再想想', 2, 54, 8, '#8a3a1a');
   }),
 
   /** C 區白板：衝刺目標 */

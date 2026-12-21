@@ -1,7 +1,7 @@
 // 7F 檔案室／機房：沒有燈。s 起點、k/l 打卡鐘、m 販賣機前、f 歸檔者、i 門禁卡、d 拿卡後的伏擊點、
 // z IT 阿哲、o/r/q 筆記 7–9、x 往下的樓梯、e 業務、a 彈藥
 import { AsciiLevel } from './ascii';
-import { tex } from '../textures';
+import { tex, signTexture } from '../textures';
 
 export const MAP_7F = [
   '####################################',
@@ -45,5 +45,22 @@ export class Level7 extends AsciiLevel {
       tint: 0x7f8a84,
       floorTint: 0x6f7a72,
     });
+    // 擺設：檔案櫃之間散落的文件、機房地上的電線、阿哲的桌子
+    const papers: Array<[number, number]> = [];
+    let k = 77;
+    const r = () => {
+      k = (k * 16807) % 2147483647;
+      return (k - 1) / 2147483646;
+    };
+    for (let i = 0; i < 26; i++) papers.push([[5.5, 9.5, 13.5, 17.5, 21.5][Math.floor(r() * 5)] + (r() - 0.5) * 0.6, 12 + r() * 16]);
+    this.paper(papers, 7);
+    for (const z of [14.6, 17.4]) {
+      this.propAt(0x151515, 7, 0.025, 0.04, 30, 0, z);
+      this.propAt(0x2a3a8a, 7, 0.02, 0.03, 30, 0, z + 0.08);
+    }
+    this.dressOffice(707);
+    this.dirt(24, 71);
+    this.sign(signTexture('檔案室'), 11.5, 19.5);
+    this.flush();
   }
 }

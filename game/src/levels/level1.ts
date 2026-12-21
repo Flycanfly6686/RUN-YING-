@@ -40,5 +40,8 @@ export class Level1 extends AsciiLevel {
       tint: 0xe8d4a0,
       floorTint: 0xc8b070,
     });
+    // 擺設：櫃台（只有北側坐人）
+    this.dressOffice(101, (s) => s.dir === 1);
+    this.dirt(10, 11);
   }
 }

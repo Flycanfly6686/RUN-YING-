@@ -1,7 +1,7 @@
 // 4F 人資部：人資長在這層自由巡邏。s 起點、k/l 打卡鐘、m 販賣機前、t 碳粉匣、i 人資部印章、h 人資長、
 // w 巡邏點（順序寫在 floor4.ts）、c 同事、o/r/q 筆記 10–12、x 往下的樓梯、a 彈藥、L 置物櫃（躲藏點）
 import { AsciiLevel } from './ascii';
-import { tex } from '../textures';
+import { tex, signTexture } from '../textures';
 
 export const MAP_4F = [
   '####################################',
@@ -45,5 +45,12 @@ export class Level4 extends AsciiLevel {
       tint: 0xe0d0b0,
       floorTint: 0xb8a684,
     });
+    // 擺設：人資部的辦公桌（12F 那一套）、吊牌、海報
+    this.dressOffice(404);
+    this.dirt(26, 41);
+    this.sign(signTexture('人資部'), 14, 15.5);
+    this.sign(signTexture('人才發展'), 30, 15.5);
+    for (const [x, z] of [[1.5, 15.5], [34.5, 11.5], [12.5, 7.5]] as const) this.onWall(tex.hrPoster, 0.75, 1.0, x, z, 1.6);
+    this.flush();
   }
 }

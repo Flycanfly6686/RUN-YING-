@@ -2,7 +2,7 @@
 // 圖例見 levels/ascii.ts。s 起點、k/l 打卡鐘、h 碎紙機、i 會議邀請、o/r/q 筆記 4–6、w 人資長（玻璃後）、
 // b 林經理、x 往下的樓梯、c 同事、e 業務、f 文件室伏擊、d 會議室 D 的召喚點、a 彈藥、m 販賣機前
 import { AsciiLevel } from './ascii';
-import { tex } from '../textures';
+import { tex, signTexture } from '../textures';
 
 export const MAP_9F = [
   '####################################',
@@ -49,5 +49,11 @@ export class Level9 extends AsciiLevel {
       tint: 0xa9b4c4,
       floorTint: 0x8d99ad,
     });
+    // 擺設：會議桌上的筆電、資料、紙杯；文件室地上散落的文件
+    this.dressMeetingRoom(909);
+    this.paper([[25.5, 15.5], [28.5, 16.5], [31.5, 15.5], [26.5, 17.5], [30.5, 17.5], [24.5, 18.5]], 91);
+    this.dirt(30, 99);
+    this.sign(signTexture('會議室層'), 18, 11.5);
+    this.flush();
   }
 }
