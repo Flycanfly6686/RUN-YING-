@@ -122,15 +122,15 @@ class Sfx {
     return input;
   }
   /** 一發槍響的共通層：爆裂＋火藥＋低頻重擊＋次低頻＋尾音 */
-  private shot(o: { crack: number; body: number; bodyF: number; bodyDur: number; thump: number; thumpF: number; sub: number; tail: number; tailDur: number }): void {
+  private shot(o: { crack: number; body: number; bodyF: number; bodyDur: number; thump: number; thumpF: number; sub: number; tail: number; tailDur: number; thumpDur?: number; subDur?: number }): void {
     const bus = this.gun();
     if (!bus) return;
     const v = 0.94 + Math.random() * 0.12; // 每發音高略有不同
     this.noise(0.012, o.crack, 3800 * v, 0.7, 0, 'highpass', bus); // 槍口爆裂
     this.noise(o.bodyDur, o.body, o.bodyF * v, 0.6, 0.002, 'lowpass', bus); // 火藥
-    this.tone(o.thumpF * v, 0.16, 'sine', o.thump, 38, 0, bus); // 胸口那一下
+    this.tone(o.thumpF * v, o.thumpDur ?? 0.16, 'sine', o.thump, 38, 0, bus); // 胸口那一下
     this.tone(o.thumpF * 0.5 * v, 0.1, 'triangle', o.thump * 0.5, 30, 0.004, bus);
-    this.tone(55 * v, 0.34, 'sine', o.sub, 26, 0.006, bus); // 次低頻
+    this.tone(55 * v, o.subDur ?? 0.34, 'sine', o.sub, 26, 0.006, bus); // 次低頻
     this.noise(o.tailDur, o.tail, 700 * v, 0.5, 0.03, 'lowpass', bus); // 回音尾巴
   }
   /** 金屬零件的「喀」 */
@@ -180,8 +180,16 @@ class Sfx {
 
   /** 碎紙霰彈槍：最重的一聲＋碎紙＋泵動上膛 */
   shredder(): void {
-    this.shot({ crack: 0.9, body: 0.9, bodyF: 1100, bodyDur: 0.26, thump: 0.95, thumpF: 95, sub: 0.75, tail: 0.32, tailDur: 1.1 });
-    this.noise(0.12, 0.12, 1600, 0.8, 0.01, 'bandpass', this.gun() ?? undefined); // 碎紙
+    this.shot({ crack: 1, body: 1, bodyF: 850, bodyDur: 0.34, thump: 1.1, thumpF: 80, thumpDur: 0.26, sub: 1, subDur: 0.6, tail: 0.42, tailDur: 1.5 });
+    const bus = this.gun() ?? undefined;
+    // 第二層低頻：像大口徑在胸口炸開，比第一下晚一點點
+    this.tone(48, 0.45, 'sine', 0.7, 24, 0.012, bus);
+    this.tone(120, 0.12, 'triangle', 0.45, 45, 0.003, bus);
+    // 低頻的悶爆（濾掉高頻的噪音）
+    this.noise(0.22, 0.75, 260, 0.7, 0.004, 'lowpass', bus);
+    // 遠處牆面反彈回來的第二聲
+    this.noise(0.4, 0.16, 420, 0.6, 0.11, 'lowpass', bus);
+    this.noise(0.12, 0.12, 1600, 0.8, 0.01, 'bandpass', bus); // 碎紙
     // 泵動：往後、往前
     this.clack(0.35, 0.2, 1700);
     this.clack(0.42, 0.37, 2200);
