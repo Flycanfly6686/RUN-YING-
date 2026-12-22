@@ -279,6 +279,18 @@ class Sfx {
     this.tone(160, 0.09, 'sine', 0.35, 70); // 悶擊
   }
   /** 日光燈閃的時候「滋」一聲（很小聲） */
+  /** 抽搐瞬移：骨頭「喀」一聲 */
+  boneCrack(vol = 1): void {
+    const v = Math.max(0.05, Math.min(1, vol));
+    this.noise(0.03, 0.5 * v, 2600, 5);
+    this.noise(0.05, 0.3 * v, 1200, 4, 0.025);
+    this.tone(95, 0.09, 'triangle', 0.25 * v, 60);
+  }
+  /** 倒爬：手指、指甲敲在地上的細碎聲 */
+  skitter(vol = 1): void {
+    const v = Math.max(0.03, Math.min(1, vol));
+    for (let i = 0; i < 3; i++) this.noise(0.015, 0.14 * v, 3200 + Math.random() * 1500, 6, i * 0.045 + Math.random() * 0.02);
+  }
   /** 抽屜自己滑開：金屬滑軌摩擦＋撞到底的「喀」（vol 隨距離） */
   drawer(vol = 1): void {
     const v = Math.max(0.05, Math.min(1, vol));

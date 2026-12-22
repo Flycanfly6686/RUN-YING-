@@ -14,6 +14,7 @@ import { PAY, type Upgrade } from './upgrades';
 import { WEAPONS, WEAPON_ORDER, MELEE, MODS, gunStats, isMelee, usesClip, type WeaponSpec } from './weapons';
 import { buildWeaponModel, type ViewInfo } from './viewmodel';
 import { HRChief } from './enemies';
+import type { Gait } from './sprites';
 
 type ShopState = 'buy' | 'owned' | 'poor' | 'soldout';
 
@@ -594,7 +595,13 @@ export abstract class Game {
       const tc = -b / (2 * a);
       const miss = Math.hypot(ox + d.x * tc, oz + d.z * tc);
       const [h0, h1] = e.headRange();
-      head = y >= h0 && y <= h1 && miss < e.radius * 0.6;
+      const side = e.headSide();
+      if (side) {
+        // 頭不在正中間（倒爬、歪頭）：看打到的位置在頭的左右範圍內
+        const len = Math.hypot(ox, oz) || 1;
+        const lateral = ((ox + d.x * tc) * oz - (oz + d.z * tc) * ox) / len;
+        head = y >= h0 && y <= h1 && Math.abs(lateral - side[0]) < side[1];
+      } else head = y >= h0 && y <= h1 && miss < e.radius * 0.6;
     }
     // 手機：輔助瞄準（準星附近的敵人會吸附）
     if (!best && assist > 0) {
@@ -602,7 +609,7 @@ export abstract class Game {
       let bestDot = cos;
       for (const e of this.enemies) {
         if (!e.alive || !e.mesh.visible || !e.hittable || e.state === 'seated') continue;
-        const v = new THREE.Vector3(e.x - o.x, 1.1 - o.y, e.z - o.z);
+        const v = new THREE.Vector3(e.x - o.x, Math.min(1.1, e.height * 0.6) - o.y, e.z - o.z);
         const dist = v.length();
         if (dist > Math.min(15, range)) continue;
         const dot = v.normalize().dot(d);
@@ -1300,10 +1307,14 @@ export abstract class Game {
         p.rootT = Math.max(p.rootT, sec);
       },
       catchPlayer: () => this.caught(),
+      playerSees: (x, z) => this.playerSees(x, z),
       playerLit: p.flashlightOn,
       ...this.hostExtras(),
     };
-    for (const e of this.enemies) e.update(dt, host);
+    for (const e of this.enemies) {
+      if (!e.gaitSet) this.assignGait(e);
+      e.update(dt, host);
+    }
     this.separateEnemies();
 
     this.updateReload(rawDt);
@@ -1798,6 +1809,37 @@ export abstract class Game {
     light.position.set(x, 0.6, z);
     this.scene.add(ring, column, light);
     this.summons.push({ e, delay, t: 0, ring, column, light, done: false });
+  }
+
+  /** 各樓層的怪異移動方式比例（12F 還是以一般走路為主） */
+  protected gaitWeights(): Partial<Record<Gait, number>> {
+    return this.floor === 1 ? { walk: 5, twisted: 2, stutter: 2, crawl: 1 } : { walk: 2, twisted: 2, stutter: 2, crawl: 2, tall: 1 };
+  }
+
+  /** 第一次更新時決定移動方式（用 id 決定，讀檔後還是同一種） */
+  protected assignGait(e: Enemy): void {
+    e.gaitSet = true;
+    if (!e.canGait || !e.hittable || !e.hostile) return;
+    const force = new URLSearchParams(location.search).get('gait') as Gait | null;
+    if (force) return e.setGait(force);
+    const w = Object.entries(e.gaitPool ?? this.gaitWeights()) as Array<[Gait, number]>;
+    let h = 2166136261;
+    for (const c of `${this.floor}:${e.def.id}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+    let r = ((h >>> 0) / 4294967296) * w.reduce((a, [, n]) => a + n, 0);
+    for (const [g, n] of w) {
+      r -= n;
+      if (r < 0) return e.setGait(g);
+    }
+  }
+
+  /** 玩家正看著這裡（畫面中間 ±45°、沒被牆擋住） */
+  protected playerSees(x: number, z: number): boolean {
+    const p = this.player;
+    const dx = x - p.x;
+    const dz = z - p.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const dot = (dx * -Math.sin(p.yaw) + dz * -Math.cos(p.yaw)) / d;
+    return dot > Math.cos(0.78) && this.level.lineOfSight(p.x, p.z, x, z);
   }
 
   /** 召喚一隻新的永久員工（頭目叫人用） */

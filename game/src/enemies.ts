@@ -17,6 +17,7 @@ export class Sales extends Enemy {
     this.deathCause = '被業務「推銷」到過勞';
     this.standIdle = true;
     this.types = false;
+    this.canGait = false;
   }
 
   override update(dt: number, host: EnemyHost): void {
@@ -89,6 +90,7 @@ export class Filer extends Enemy {
     this.types = false;
     this.mesh.visible = false;
     this.deathCause = '被歸檔者「歸檔」了';
+    this.gaitPool = { crawl: 3, stutter: 1, tall: 1 };
   }
 
   override damage(n: number, from: { x: number; z: number }): boolean {
@@ -119,7 +121,7 @@ export class Filer extends Enemy {
         this.timer = 0.45;
         return;
       }
-      this.stepToward(dt, this.speed * (this.lit ? 0.25 : 1), host.level, host.playerField, p);
+      this.gaitMove(dt, this.speed * (this.lit ? 0.25 : 1), host);
       return;
     }
     if (this.state === 'windup') {
@@ -167,6 +169,7 @@ export class HRChief extends Enemy {
 
   constructor(id: string, x: number, z: number) {
     super({ id, seatX: x, seatZ: z, dir: 1, outfit: CHAR.hr, aggro: 0, leash: false }, 1.12);
+    this.canGait = false;
     this.hittable = false;
     this.types = false;
     this.glowEyes = true;

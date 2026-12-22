@@ -1,6 +1,6 @@
 // 永久員工（GDD §6.1）：坐著打字 → 起身 → 追擊 → 攻擊；血量低於 25% 進入「當機」可處決
 import * as THREE from 'three';
-import { getFrames, SPR_H, SPR_W } from './sprites';
+import { getFrames, getGaitFrames, SPR_H, SPR_W, type Gait, type GaitFrames } from './sprites';
 import type { Level } from './level';
 import { sfx } from './audio';
 
@@ -44,6 +44,10 @@ export const ENEMY = {
 
 const PLANE_W = 0.95;
 const PLANE_H = (PLANE_W * SPR_H) / SPR_W;
+/** 一個像素是幾公尺 */
+const PXM = PLANE_W / SPR_W;
+/** 用步態的樣子顯示（坐著、起身、當機時還是一般人的樣子） */
+const GAIT_STATES = new Set<EnemyState>(['chase', 'windup', 'recover', 'returning']);
 
 export interface EnemyHost {
   level: Level;
@@ -59,6 +63,8 @@ export interface EnemyHost {
   shootDir?(x: number, y: number, z: number, angle: number, dmg: number, speed: number, cause: string, kind?: ProjKind): void;
   /** 玩家躲起來或在煙裡（人資長看不到） */
   playerHidden?(): boolean;
+  /** 玩家正看著這個位置（細長人被看著就不動） */
+  playerSees?(x: number, z: number): boolean;
   /** 人資長抓到玩家 */
   catchPlayer?(): void;
   /** 定身玩家（歸檔者） */
@@ -105,12 +111,34 @@ export class Enemy {
   deathCause = '被永久員工「協助加班」';
 
   protected planeH: number;
+  protected size: number;
+  /** 移動方式；walk＝一般走路 */
+  gait: Gait = 'walk';
+  /** 可以被分配怪異的移動方式（業務、人資長、頭目不行） */
+  canGait = true;
+  /** 自訂的步態機率（歸檔者偏好倒爬）；null＝用樓層預設 */
+  gaitPool: Partial<Record<Gait, number>> | null = null;
+  gaitSet = false;
+  protected gf: GaitFrames | null = null;
+  protected baseGeo: THREE.BufferGeometry;
+  protected gaitGeo: THREE.BufferGeometry | null = null;
+  protected baseHeight = 1.65;
+  protected baseRadius = 0.35;
+  /** 步態動畫用的時間（細長人被看著時會停住） */
+  protected gaitAnim = 0;
+  protected gaitFrame = 0;
+  protected stutT = 0.4;
+  protected jerkT = 0;
+  protected skitterT = 0;
+  /** 被玩家看著（細長人） */
+  watched = false;
   maxHp = ENEMY.hp;
   speed = ENEMY.speed;
   attackDamage = ENEMY.damage;
 
   constructor(def: EnemyDef, size = 1) {
     this.planeH = PLANE_H * size;
+    this.size = size;
     this.def = def;
     this.x = def.seatX;
     this.z = def.seatZ;
@@ -124,6 +152,7 @@ export class Enemy {
     });
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(PLANE_W * size, PLANE_H * size), this.mat);
     this.mesh.position.set(this.x, this.planeH / 2, this.z);
+    this.baseGeo = this.mesh.geometry;
     this.corpse = new THREE.Mesh(
       new THREE.PlaneGeometry(PLANE_H * size, PLANE_W * size),
       new THREE.MeshLambertMaterial({ map: this.frames.corpse, alphaTest: 0.5 }),
@@ -162,9 +191,119 @@ export class Enemy {
 
   /** 頭部的高度範圍（打頭判定；坐著時整個人比較低） */
   headRange(): [number, number] {
+    if (this.gaitShown()) {
+      const gf = this.gf!;
+      const [y0, y1] = gf.head[this.gaitFrame];
+      const m = PXM * this.size;
+      return [(gf.h - y1 - 1) * m, (gf.h - y0) * m];
+    }
     const px = this.planeH / SPR_H;
     const top = this.state === 'seated' && !this.standIdle ? 10 : 2;
     return [this.planeH - (top + 10) * px, this.planeH - (top - 0.5) * px];
+  }
+
+  /** 頭的左右位置（從鏡頭看過去，往右為正，公尺）與半寬；null＝在正中間（一般判定） */
+  headSide(): [number, number] | null {
+    if (!this.gaitShown()) return null;
+    const gf = this.gf!;
+    const [, , x0, x1] = gf.head[this.gaitFrame];
+    const m = PXM * this.size;
+    return [((x0 + x1 + 1) / 2 - gf.w / 2) * m, ((x1 - x0 + 1) / 2) * m];
+  }
+
+  /** 換成某種移動方式（換模型、命中範圍跟著改） */
+  setGait(g: Gait): void {
+    this.gaitSet = true;
+    this.gait = g;
+    if (!this.gf) {
+      this.baseHeight = this.height;
+      this.baseRadius = this.radius;
+    }
+    this.gaitGeo?.dispose();
+    this.gaitGeo = null;
+    this.gf = null;
+    if (g === 'walk') {
+      this.height = this.baseHeight;
+      this.radius = this.baseRadius;
+      return;
+    }
+    this.gf = getGaitFrames(this.def.outfit, g);
+    this.gaitGeo = new THREE.PlaneGeometry(this.gf.w * PXM * this.size, this.gf.h * PXM * this.size);
+  }
+
+  /** 現在是不是用步態的樣子 */
+  gaitShown(): boolean {
+    return !!this.gf && GAIT_STATES.has(this.state) && this.jerkT <= 0;
+  }
+
+  /** 命中圓柱跟著目前的樣子：倒爬矮又寬、細長人很高 */
+  protected refreshShape(): void {
+    if (!this.gf) return; // 沒有步態的（頭目等）維持自己的大小
+    if (this.gaitShown()) {
+      const gf = this.gf!;
+      this.height = (gf.h - gf.topPx) * PXM * this.size;
+      this.radius = this.gait === 'crawl' ? 0.5 : this.gait === 'tall' ? 0.3 : this.baseRadius;
+    } else {
+      this.height = this.baseHeight;
+      this.radius = this.baseRadius;
+    }
+  }
+
+  /** 追擊時的移動：依步態不同 */
+  protected gaitMove(dt: number, speed: number, host: EnemyHost): void {
+    const p = host.playerPos;
+    const level = host.level;
+    const dist = this.distTo(p);
+    switch (this.gait) {
+      case 'crawl': {
+        // 四肢著地，快又碎的步伐
+        this.gaitAnim += dt;
+        this.gaitFrame = Math.floor(this.gaitAnim * 11) % 2;
+        this.stepToward(dt, speed * 1.35, level, host.playerField, p);
+        this.skitterT -= dt;
+        if (this.skitterT <= 0 && dist < 9) {
+          this.skitterT = 0.18 + Math.random() * 0.15;
+          sfx.skitter(1 - dist / 9);
+        }
+        return;
+      }
+      case 'twisted': {
+        // 倒退著走，一陣快一陣慢
+        this.gaitAnim += dt;
+        this.gaitFrame = Math.floor(this.gaitAnim * 5) % 2;
+        this.stepToward(dt, speed * (0.5 + 0.95 * Math.abs(Math.sin(this.gaitAnim * 2.2))), level, host.playerField, p);
+        return;
+      }
+      case 'stutter': {
+        // 停住不動……然後「喀」一下瞬間往前一大段
+        this.turnToward(p.x, p.z);
+        this.stutT -= dt;
+        if (this.stutT > 0) return;
+        const wait = 0.45 + Math.random() * 0.55;
+        this.stutT = wait;
+        const d = Math.min(speed * wait * 1.15, Math.max(0, dist - ENEMY.attackRange * 0.8));
+        const n = Math.max(1, Math.ceil(d / 0.15));
+        for (let i = 0; i < n; i++) this.stepToward(1, d / n, level, host.playerField, p);
+        this.gaitFrame = 1 - this.gaitFrame;
+        this.jerkT = 0.07;
+        if (dist < 14) sfx.boneCrack(1 - dist / 14);
+        return;
+      }
+      case 'tall': {
+        // 被看著就不動；一轉頭就很快地靠過來
+        this.watched = !!host.playerSees?.(this.x, this.z);
+        if (this.watched) {
+          this.turnToward(p.x, p.z);
+          return;
+        }
+        this.gaitAnim += dt;
+        this.gaitFrame = Math.floor(this.gaitAnim * 3) % 2;
+        this.stepToward(dt, speed * 1.8, level, host.playerField, p);
+        return;
+      }
+      default:
+        this.stepToward(dt, speed, level, host.playerField, p);
+    }
   }
 
   /** 回傳 true 表示這一擊打死了 */
@@ -241,6 +380,7 @@ export class Enemy {
 
   update(dt: number, host: EnemyHost): void {
     if (!this.alive) return;
+    this.jerkT = Math.max(0, this.jerkT - dt);
     this.anim += dt;
     this.flash = Math.max(0, this.flash - dt);
     const p = host.playerPos;
@@ -270,7 +410,7 @@ export class Enemy {
           break;
         }
         const slow = host.flashlightHits(this.x, this.z) ? 0.6 : 1;
-        this.stepToward(dt, this.speed * slow, host.level, host.playerField, p);
+        this.gaitMove(dt, this.speed * slow, host);
         break;
       }
       case 'windup':
@@ -351,7 +491,7 @@ export class Enemy {
   /** 每幀更新圖片與朝向（Y 軸看板） */
   sync(cam: THREE.Camera): void {
     if (!this.alive) return;
-    this.mesh.position.set(this.x, this.planeH / 2, this.z);
+    this.refreshShape();
     const cx = cam.position.x - this.x;
     const cz = cam.position.z - this.z;
     this.mesh.rotation.y = Math.atan2(cx, cz);
@@ -360,6 +500,27 @@ export class Enemy {
     let map: THREE.Texture;
     let glow: THREE.Texture | null = null;
     const step = Math.floor(this.anim * 6) % 2 === 0;
+    const shown = this.gaitShown();
+    const geo = shown ? this.gaitGeo! : this.baseGeo;
+    if (this.mesh.geometry !== geo) this.mesh.geometry = geo;
+    this.mesh.position.set(this.x, shown ? (this.gf!.h * PXM * this.size) / 2 : this.planeH / 2, this.z);
+    if (shown) {
+      const gf = this.gf!;
+      if (this.state === 'windup') {
+        map = gf.attack;
+        glow = gf.attackGlow;
+      } else {
+        map = front ? gf.front[this.gaitFrame] : gf.back[this.gaitFrame];
+        if (front) glow = gf.frontGlow[this.gaitFrame];
+      }
+      this.applyMap(map, glow);
+      return;
+    }
+    if (this.jerkT > 0 && GAIT_STATES.has(this.state)) {
+      // 抽搐瞬移的那一瞬間：畫面撕裂
+      this.applyMap(f.glitch[Math.floor(Math.random() * f.glitch.length)], null);
+      return;
+    }
     switch (this.state) {
       case 'seated':
         if (this.standIdle) {
@@ -388,6 +549,10 @@ export class Enemy {
         if (front) glow = f.frontGlow[pose];
       }
     }
+    this.applyMap(map, glow);
+  }
+
+  protected applyMap(map: THREE.Texture, glow: THREE.Texture | null): void {
     this.mat.map = map;
     const useGlow = this.glowEyes && glow;
     this.mat.emissiveMap = useGlow ? glow : null;
@@ -399,7 +564,9 @@ export class Enemy {
   protected lastGlow = false;
 
   dispose(): void {
-    this.mesh.geometry.dispose();
+    this.mesh.geometry = this.baseGeo;
+    this.baseGeo.dispose();
+    this.gaitGeo?.dispose();
     this.corpse.geometry.dispose();
     this.mat.dispose();
   }

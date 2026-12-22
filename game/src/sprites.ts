@@ -74,10 +74,24 @@ function px(g: CanvasRenderingContext2D, c: string, x: number, y: number, w = 1,
 }
 
 /** 畫一個角色。glowOnly=true 時只畫會發光的部分（眼睛），作為 emissiveMap */
-function drawPerson(g: CanvasRenderingContext2D, o: Outfit, pose: Pose, facing: 'front' | 'back', glowOnly: boolean): void {
+interface PersonMod {
+  /** 頭的位移（歪頭） */
+  hx?: number;
+  hy?: number;
+  /** 身體反過來：背對著走，頭轉 180 度看著你 */
+  twist?: boolean;
+}
+
+function drawPerson(g: CanvasRenderingContext2D, o: Outfit, pose: Pose, facing: 'front' | 'back', glowOnly: boolean, mod: PersonMod = {}): void {
   const sitting = pose === 'sit0' || pose === 'sit1';
-  const top = sitting ? 10 : 2; // 坐著時整個人往下
-  const cx = 12;
+  const top0 = sitting ? 10 : 2; // 坐著時整個人往下
+  const cx0 = 12;
+  const hx = mod.hx ?? 0;
+  const hy = mod.hy ?? 0;
+  const bodyFacing = mod.twist ? (facing === 'front' ? 'back' : 'front') : facing;
+  // 頭（含眼睛）用位移後的座標
+  let cx = cx0 + hx;
+  let top = top0 + hy;
   if (glowOnly) {
     g.fillStyle = '#000';
     g.fillRect(0, 0, SPR_W, SPR_H);
@@ -133,11 +147,15 @@ function drawPerson(g: CanvasRenderingContext2D, o: Outfit, pose: Pose, facing: 
   }
   px(g, SKIN_SHADE, cx - 1, top + 9, 2, 1); // 脖子
   }
+  cx = cx0;
+  top = top0;
+  if (hx || hy) px(g, SKIN_SHADE, cx - 1 + Math.sign(hx), top + 9, 2, 1 + Math.max(0, hy)); // 扭到的脖子
   // 身體
   const bodyTop = top + 10;
   px(g, o.shirt, cx - 5, bodyTop, 10, 11);
   px(g, o.shirtShade, cx - 5, bodyTop + 9, 10, 2);
-  if (o.tie && facing === 'front') px(g, o.tie, cx - 1, bodyTop, 2, 7);
+  if (o.tie && bodyFacing === 'front') px(g, o.tie, cx - 1, bodyTop, 2, 7);
+  if (mod.twist && bodyFacing === 'back') px(g, o.hair, cx - 3, bodyTop, 6, 1); // 背對：看得到後頸的頭髮
   // 手臂
   if (pose === 'attack') {
     px(g, o.shirt, cx - 8, bodyTop - 6, 3, 8);
@@ -350,4 +368,206 @@ export function gunViewmodelDataUrl(kind: 'shredder' | 'nailgun' | 'toner', flas
   px(g, '#e6e6dc', 26, 40, 20, 8);
   px(g, '#c2c2b6', 26, 46, 20, 2);
   return c.toDataURL();
+}
+
+// ───────────────────── 怪異的移動方式（步態） ─────────────────────
+export type Gait = 'walk' | 'crawl' | 'twisted' | 'stutter' | 'tall';
+
+/** 一種步態的圖：畫布大小、頭的位置（打頭判定用）、身高（命中用） */
+export interface GaitFrames {
+  w: number;
+  h: number;
+  front: THREE.CanvasTexture[];
+  back: THREE.CanvasTexture[];
+  frontGlow: THREE.CanvasTexture[];
+  attack: THREE.CanvasTexture;
+  attackGlow: THREE.CanvasTexture;
+  /** 每一格動畫裡，頭在畫布上的範圍（像素，含）：上、下、左、右 */
+  head: Array<[number, number, number, number]>;
+  /** 最高的像素列（命中圓柱的頂端） */
+  topPx: number;
+}
+
+/** 粗線（像素） */
+function line(g: CanvasRenderingContext2D, c: string, x0: number, y0: number, x1: number, y1: number, t = 2): void {
+  const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
+  g.fillStyle = c;
+  for (let i = 0; i <= n; i++) {
+    const x = Math.round(x0 + ((x1 - x0) * i) / n);
+    const y = Math.round(y0 + ((y1 - y0) * i) / n);
+    g.fillRect(x - Math.floor(t / 2), y - Math.floor(t / 2), t, t);
+  }
+}
+
+/** 倒爬（大法師）：身體往後拱、四肢著地、頭上下顛倒垂在前面。畫布 40×26 */
+const CRAWL_W = 40;
+const CRAWL_H = 26;
+function drawCrawler(g: CanvasRenderingContext2D, o: Outfit, frame: number, facing: 'front' | 'back', glowOnly: boolean, attack: boolean): void {
+  const skin = o.skin ?? SKIN;
+  const cx = 20;
+  const lift = attack ? -4 : 0; // 撲過來的時候頭抬起來
+  const a = frame ? 1 : -1; // 四肢交替
+  // 頭（上下顛倒）：頭頂在下面
+  const hy = 13 + lift;
+  if (glowOnly) {
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, CRAWL_W, CRAWL_H);
+    if (facing === 'front') {
+      px(g, '#f4fff8', cx - 3, hy + 3, 2, 1);
+      px(g, '#f4fff8', cx + 1, hy + 3, 2, 1);
+    }
+    return;
+  }
+  // 後腿（膝蓋拱得很高）
+  line(g, o.pants, cx + 5, 6, cx + 12 + a, 1, 3);
+  line(g, o.pants, cx + 12 + a, 1, cx + 17 + a, 24, 3);
+  line(g, o.pants, cx - 5, 6, cx - 12 - a, 1, 3);
+  line(g, o.pants, cx - 12 - a, 1, cx - 17 - a, 24, 3);
+  px(g, '#111', cx + 15 + a, 24, 4, 2);
+  px(g, '#111', cx - 19 - a, 24, 4, 2);
+  // 拱起來的身體（肚子朝上）
+  px(g, facing === 'front' ? o.shirtShade : o.shirt, cx - 7, 4, 14, 8);
+  px(g, o.shirt, cx - 6, 3, 12, 2);
+  if (facing === 'back') px(g, o.pants, cx - 6, 3, 12, 4);
+  // 手臂：反折撐在地上
+  line(g, o.shirtShade, cx - 6, 10, cx - 10 + a, 17, 2);
+  line(g, skin, cx - 10 + a, 17, cx - 11 - a, 24, 2);
+  line(g, o.shirtShade, cx + 6, 10, cx + 10 - a, 17, 2);
+  line(g, skin, cx + 10 - a, 17, cx + 11 + a, 24, 2);
+  px(g, skin, cx - 13 - a, 24, 3, 2);
+  px(g, skin, cx + 10 + a, 24, 3, 2);
+  if (facing === 'back') return; // 從後面看不到頭
+  // 脖子往下折
+  px(g, SKIN_SHADE, cx - 1, 11 + lift, 2, 3 - lift);
+  // 倒過來的臉：下巴在上、頭頂在下
+  px(g, skin, cx - 4, hy, 8, 6);
+  px(g, '#3a1a1a', cx - 2, hy + 1, 4, 2); // 張開的嘴（在眼睛上面）
+  px(g, '#1a1a1a', cx - 3, hy + 3, 2, 1);
+  px(g, '#1a1a1a', cx + 1, hy + 3, 2, 1);
+  px(g, o.hair, cx - 4, hy + 6, 8, 3);
+  px(g, o.hair, cx - 4, hy + 2, 1, 4);
+  px(g, o.hair, cx + 3, hy + 2, 1, 4);
+  // 頭髮垂到地上
+  const hairLen = o.longHair ? 26 - (hy + 9) : 1;
+  if (hairLen > 0) {
+    px(g, o.hair, cx - 4, hy + 9, 2, hairLen);
+    px(g, o.hair, cx + 2, hy + 9, 2, hairLen - 1);
+    px(g, o.hair, cx - 1, hy + 9, 2, Math.max(1, hairLen - 2));
+  }
+}
+
+/** 細長人：脖子、手、腳都被拉長，2.2 公尺高。畫布 24×56 */
+const TALL_W = 24;
+const TALL_H = 56;
+function drawTall(g: CanvasRenderingContext2D, o: Outfit, frame: number, facing: 'front' | 'back', glowOnly: boolean, attack: boolean): void {
+  const skin = o.skin ?? SKIN;
+  const cx = 12;
+  const top = 1;
+  if (glowOnly) {
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, TALL_W, TALL_H);
+    if (facing === 'front') {
+      px(g, '#f4fff8', cx - 2, top + 4, 1, 2);
+      px(g, '#f4fff8', cx + 1, top + 4, 1, 2);
+    }
+    return;
+  }
+  // 窄長的頭
+  px(g, o.hair, cx - 3, top, 6, 3);
+  px(g, facing === 'front' ? skin : o.hair, cx - 3, top + 2, 6, 7);
+  if (o.longHair) {
+    px(g, o.hair, cx - 4, top + 2, 1, 10);
+    px(g, o.hair, cx + 3, top + 2, 1, 10);
+  }
+  if (facing === 'front') {
+    px(g, '#0a0a0a', cx - 2, top + 4, 1, 2);
+    px(g, '#0a0a0a', cx + 1, top + 4, 1, 2);
+    px(g, '#3a1a1a', cx - 1, top + 7, 2, 1);
+  }
+  // 長脖子
+  px(g, SKIN_SHADE, cx - 1, top + 9, 2, 7);
+  // 細身體
+  const bt = top + 16;
+  px(g, o.shirt, cx - 3, bt, 6, 14);
+  px(g, o.shirtShade, cx - 3, bt + 12, 6, 2);
+  if (o.tie && facing === 'front') px(g, o.tie, cx, bt, 1, 9);
+  // 手：垂到膝蓋以下；攻擊時往兩邊張開
+  if (attack) {
+    line(g, o.shirtShade, cx - 4, bt + 1, cx - 10, bt - 6, 2);
+    line(g, skin, cx - 10, bt - 6, cx - 11, bt - 12, 2);
+    line(g, o.shirtShade, cx + 3, bt + 1, cx + 9, bt - 6, 2);
+    line(g, skin, cx + 9, bt - 6, cx + 10, bt - 12, 2);
+  } else {
+    const sw = frame ? 1 : 0;
+    px(g, o.shirtShade, cx - 5 - sw, bt + 1, 2, 16);
+    px(g, o.shirtShade, cx + 3 + sw, bt + 1, 2, 16);
+    px(g, skin, cx - 5 - sw, bt + 17, 2, 6);
+    px(g, skin, cx + 3 + sw, bt + 17, 2, 6);
+    px(g, skin, cx - 6 - sw, bt + 22, 1, 2); // 長手指
+    px(g, skin, cx + 5 + sw, bt + 22, 1, 2);
+  }
+  // 長腿
+  const lt = bt + 14;
+  const st = frame ? 1 : 0;
+  px(g, o.pants, cx - 3, lt, 2, 24 - st);
+  px(g, o.pants, cx + 1, lt, 2, 23 + st);
+  px(g, '#111', cx - 3, lt + 24 - st, 2, 1);
+  px(g, '#111', cx + 1, lt + 23 + st, 2, 1);
+}
+
+const gaitCache = new Map<string, GaitFrames>();
+
+export function getGaitFrames(outfitIndex: number, gait: Exclude<Gait, 'walk'>): GaitFrames {
+  const key = `${outfitIndex}:${gait}`;
+  const hit = gaitCache.get(key);
+  if (hit) return hit;
+  const o = outfitOf(outfitIndex);
+  let out: GaitFrames;
+  if (gait === 'crawl' || gait === 'tall') {
+    const [w, h, draw] = gait === 'crawl' ? [CRAWL_W, CRAWL_H, drawCrawler] as const : [TALL_W, TALL_H, drawTall] as const;
+    const mk = (f: number, facing: 'front' | 'back', glow: boolean, atk = false) => canvasTexture(w, h, (g) => draw(g, o, f, facing, glow, atk));
+    out = {
+      w,
+      h,
+      front: [mk(0, 'front', false), mk(1, 'front', false)],
+      back: [mk(0, 'back', false), mk(1, 'back', false)],
+      frontGlow: [mk(0, 'front', true), mk(1, 'front', true)],
+      attack: mk(0, 'front', false, true),
+      attackGlow: mk(0, 'front', true, true),
+      // 倒爬的頭在畫布下半（row 13–21，左右 16–23）；細長人的頭在最上面
+      head: gait === 'crawl' ? [[12, 22, 16, 23], [12, 22, 16, 23]] : [[1, 9, 9, 14], [1, 9, 9, 14]],
+      topPx: gait === 'crawl' ? 1 : 1,
+    };
+  } else if (gait === 'twisted') {
+    // 背對著走、頭轉 180 度歪向一邊
+    const mod: PersonMod = { twist: true, hx: 2, hy: 1 };
+    const mk = (pose: Pose, facing: 'front' | 'back', glow: boolean) => canvasTexture(SPR_W, SPR_H, (g) => drawPerson(g, o, pose, facing, glow, mod));
+    out = {
+      w: SPR_W,
+      h: SPR_H,
+      front: [mk('stand0', 'front', false), mk('stand1', 'front', false)],
+      back: [mk('stand0', 'back', false), mk('stand1', 'back', false)],
+      frontGlow: [mk('stand0', 'front', true), mk('stand1', 'front', true)],
+      attack: mk('attack', 'front', false),
+      attackGlow: mk('attack', 'front', true),
+      head: [[3, 12, 10, 17], [3, 12, 10, 17]],
+      topPx: 2,
+    };
+  } else {
+    // 抽搐：頭一下歪左、一下歪右（停格的時候換）
+    const mk = (pose: Pose, facing: 'front' | 'back', glow: boolean, hx: number, hy: number) => canvasTexture(SPR_W, SPR_H, (g) => drawPerson(g, o, pose, facing, glow, { hx, hy }));
+    out = {
+      w: SPR_W,
+      h: SPR_H,
+      front: [mk('stand0', 'front', false, -3, 2), mk('stand1', 'front', false, 3, 1)],
+      back: [mk('stand0', 'back', false, -3, 2), mk('stand1', 'back', false, 3, 1)],
+      frontGlow: [mk('stand0', 'front', true, -3, 2), mk('stand1', 'front', true, 3, 1)],
+      attack: mk('attack', 'front', false, 0, 0),
+      attackGlow: mk('attack', 'front', true, 0, 0),
+      head: [[4, 13, 5, 12], [3, 12, 11, 18]],
+      topPx: 2,
+    };
+  }
+  gaitCache.set(key, out);
+  return out;
 }

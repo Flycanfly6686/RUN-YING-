@@ -19,6 +19,7 @@ export abstract class Boss extends Enemy {
   constructor(id: string, x: number, z: number, outfit: number, hp: number, size: number) {
     super({ id, seatX: x, seatZ: z, dir: 1, outfit, aggro: 0, leash: false }, size);
     this.isBoss = true;
+    this.canGait = false;
     this.maxHp = hp;
     this.hp = hp;
     this.types = false;
