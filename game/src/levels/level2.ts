@@ -79,17 +79,6 @@ export class Level2 extends AsciiLevel {
     for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) this.wallUsed.add(`${x},${z}`);
   }
 
-  private pottedPlant(x: number, z: number): void {
-    this.box(tex.pot, 0.5, 0.45, 0.5, x, z);
-    const mat = new THREE.MeshLambertMaterial({ map: tex.plant, alphaTest: 0.5, side: THREE.DoubleSide });
-    for (const r of [Math.PI / 4, -Math.PI / 4]) {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.2), mat);
-      m.position.set(x, 1.05, z);
-      m.rotation.y = r;
-      this.group.add(m);
-    }
-  }
-
   /** 平鋪在地上的地毯（沿 x 或沿 z） */
   private runner(x: number, z: number, len: number, alongX: boolean): void {
     const t = runnerTex.clone();

@@ -216,6 +216,18 @@ export class AsciiLevel extends Level {
     this.dressMeeting(seats, seed, this.tableCenters().filter(([x, z]) => !inside || inside(x, z)));
   }
 
+  /** 盆栽：花盆＋兩片交叉的葉子 */
+  protected pottedPlant(x: number, z: number): void {
+    this.box(tex.pot, 0.5, 0.45, 0.5, x, z);
+    const mat = new THREE.MeshLambertMaterial({ map: tex.plant, alphaTest: 0.5, side: THREE.DoubleSide });
+    for (const r of [Math.PI / 4, -Math.PI / 4]) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.2), mat);
+      m.position.set(x, 1.05, z);
+      m.rotation.y = r;
+      this.group.add(m);
+    }
+  }
+
   sign(t: THREE.Texture, x: number, z: number, rotY = 0): void {
     this.hangingSign(t, x, z, rotY);
   }

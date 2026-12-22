@@ -438,7 +438,45 @@ class Sfx {
     this.humMul = 1;
   }
 
+  // ── 1F：雨聲、大廳音樂 ──
+  private rainNode: { src: AudioBufferSourceNode; f: BiquadFilterNode; gain: GainNode } | null = null;
+  /** 雨聲：vol 0 會漸漸停；muffled＝隔著玻璃門 */
+  rainLevel(vol: number, muffled: boolean): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noiseBuf) return;
+    if (!this.rainNode) {
+      if (vol <= 0) return;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      src.loop = true;
+      src.playbackRate.value = 0.83;
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      src.connect(f).connect(gain).connect(this.master);
+      src.start();
+      this.rainNode = { src, f, gain };
+    }
+    const t = ctx.currentTime;
+    this.rainNode.f.frequency.setTargetAtTime(muffled ? 600 : 2600, t, 0.3);
+    this.rainNode.gain.gain.setTargetAtTime(vol * 0.09, t, 0.4);
+  }
+  stopRain(): void {
+    if (!this.rainNode || !this.ctx) return;
+    const { src, gain } = this.rainNode;
+    gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.1);
+    src.stop(this.ctx.currentTime + 0.5);
+    this.rainNode = null;
+  }
+  /** 大廳音樂的一個音（電鋼琴的感覺） */
+  musicNote(freq: number, dur: number, vol: number): void {
+    this.tone(freq, dur, 'triangle', vol);
+    this.tone(freq * 2, dur * 0.5, 'sine', vol * 0.35);
+  }
+
   stopHum(): void {
+    this.stopRain();
     if (!this.hum || !this.ctx) return;
     const { osc, osc2, gain } = this.hum;
     const t = this.ctx.currentTime;

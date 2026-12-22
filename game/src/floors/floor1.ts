@@ -1,7 +1,8 @@
 // 1F 大廳：人資長開條件 → 結局 A 下班／B 被慰留／C 最後一次打卡（15 張筆記）（劇情文件 §5）
 import * as THREE from 'three';
 import { Game, type GameCallbacks, type Checkpoint, wait } from '../game';
-import { Level1 } from '../levels/level1';
+import { Level1, BADGES } from '../levels/level1';
+import { animateSignage } from '../lobby';
 import { HRChief } from '../enemies';
 import type { Input } from '../input';
 import type { UI } from '../ui';
@@ -29,6 +30,13 @@ export class Floor1 extends Game {
   private clockGlow = new THREE.PointLight(0xffe08a, 0, 7, 1.3);
   private outside = new THREE.PointLight(0xfff0d0, 0, 14, 1.1);
   private ended = false;
+  /** 門外的雨（線段） */
+  private rain: THREE.LineSegments;
+  private rainY: Float32Array;
+  /** 大廳音樂：音符索引、下一個音的時間 */
+  private musicI = 0;
+  private musicT = 1.5;
+  private elevBusy = false;
 
   constructor(ui: UI, input: Input, cb: GameCallbacks) {
     super(ui, input, cb, new Level1());
@@ -60,6 +68,24 @@ export class Floor1 extends Game {
     this.hr.hrMode = 'watch';
     this.hr.hostile = false;
     this.addProp(tex.card, 14.5, 0.78, 9.6, 0.25);
+    // 門外的路燈＋雨
+    const street = new THREE.PointLight(0x9fb4ff, 0.9, 8, 1.3);
+    street.position.set(14.5, 2.6, 23.6);
+    this.scene.add(street);
+    const N = 160;
+    const pos = new Float32Array(N * 6);
+    this.rainY = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const x = 10.1 + Math.random() * 8.8;
+      const z = 22.05 + Math.random() * 2.9;
+      pos.set([x, 0, z, x - 0.02, 0, z], i * 6);
+      this.rainY[i] = Math.random() * 3;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.rain = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x9fb4d8, transparent: true, opacity: 0.55 }));
+    this.rain.frustumCulled = false;
+    this.scene.add(this.rain);
     this.level.setDoorLocked('exit', true);
     this.buildInteractables();
   }
@@ -88,6 +114,12 @@ export class Floor1 extends Game {
       id: 'hr', x: 14.5, z: 18.6, r: 2.2,
       label: () => (t.has('l6_offer') ? null : '人資長'),
       act: () => void this.offer(),
+    });
+    this.add({
+      id: 'badges', x: BADGES[0], z: BADGES[1], r: 1.4,
+      label: () => (this.cutscene ? null : '地上的識別證'),
+      act: () => this.openNote('門口的識別證', '1F 大門前',
+        '十四張識別證，掉在門口。<br>掛繩都是被扯斷的。<br><br>照片的位置全部是空白的，<br>名字也被磨掉了。<br><br>最上面那一張，還是新的。'),
     });
     this.add({
       id: 'exit', x: 14.5, z: 20.6, r: 1.8,
@@ -195,13 +227,86 @@ export class Floor1 extends Game {
     return null;
   }
 
+  protected override onLoaded(): void {
+    if (this.triggers.has('l6_elev')) this.lv.elevator.set('B1', -1);
+  }
+
   protected override clockMinutes(): number {
     return 287;
+  }
+
+  // ───────────────────── 大廳的演出 ─────────────────────
+  protected override updateFloorEffects(dt: number): void {
+    animateSignage(dt);
+    this.updateRain(dt);
+    this.updateMusic(dt);
+  }
+
+  private updateRain(dt: number): void {
+    const pos = this.rain.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const a = pos.array as Float32Array;
+    for (let i = 0; i < this.rainY.length; i++) {
+      let y = this.rainY[i] - dt * 9;
+      if (y < 0) y += 3;
+      this.rainY[i] = y;
+      a[i * 6 + 1] = y + 0.28;
+      a[i * 6 + 4] = y;
+    }
+    pos.needsUpdate = true;
+    const p = this.player;
+    const d = Math.hypot(p.x - 14.5, p.z - 22.5);
+    sfx.rainLevel(Math.max(0.12, 1 - d / 18), this.level.lockedDoors.has('exit'));
+  }
+
+  /** 輕柔的大廳音樂；越靠近人資長越走音，談條件時突然停掉 */
+  private static readonly MELODY = [4, 7, 9, 7, 4, 2, 0, 2, 4, 4, 7, 4, 2, 0, -3, 0, 4, 7, 12, 11, 9, 7, 4, 2, 0, 2, 4, 2, 0, -3, -5, -3];
+  private static readonly BASS = [0, -3, -7, -5, 0, -3, -5, -8];
+  private updateMusic(dt: number): void {
+    if (this.triggers.has('l6_offer') || this.ended) return;
+    this.musicT -= dt;
+    if (this.musicT > 0) return;
+    const p = this.player;
+    const warp = Math.max(0, Math.min(1, (p.z - 9) / 8));
+    this.musicT = 0.42 * (1 + warp * 0.35);
+    const i = this.musicI++;
+    const m = Floor1.MELODY;
+    // 越靠近大門，越常漏掉音
+    if (warp > 0.4 && Math.random() < warp * 0.25) return;
+    const wob = 1 + warp * 0.05 * Math.sin(this.playTime * 1.7) - warp * 0.03;
+    const f = (n: number) => 261.63 * Math.pow(2, n / 12) * wob;
+    sfx.musicNote(f(m[i % m.length]), 0.5, 0.035);
+    if (i % 4 === 0) sfx.musicNote(f(Floor1.BASS[Math.floor(i / 4) % Floor1.BASS.length] - 24), 1.4, 0.04);
+  }
+
+  /** 電梯自己從 12 樓降下來，「叮」，門沒有開，裡面有人在敲 */
+  private async elevatorEvent(): Promise<void> {
+    this.elevBusy = true;
+    this.triggers.add('l6_elev');
+    const d = this.lv.elevator;
+    for (const f of ['12', '9', '7', '4', '2']) {
+      d.set(f, -1);
+      await wait(850);
+    }
+    d.set('1', 0);
+    sfx.elevatorDing();
+    await wait(1800);
+    this.ui.subtitle('……門沒有開。', '小穎', 2.5);
+    await wait(1400);
+    for (let k = 0; k < 3; k++) {
+      sfx.cabinetKnock(0.9);
+      await wait(380);
+    }
+    await wait(1600);
+    d.set('B1', -1);
+    sfx.glitch();
+    await wait(1200);
+    this.ui.subtitle('……這棟樓，有地下室嗎？', '小穎', 3);
   }
 
   protected override updateFloor(): void {
     const p = this.player;
     const t = this.triggers;
+    if (!this.elevBusy && !t.has('l6_elev') && !this.cutscene && Math.hypot(p.x - 23.25, p.z - 8.5) < 5.5) void this.elevatorEvent();
     if (!t.has('l6_offer') && p.z > 16.5 && Math.abs(p.x - 14.5) < 6) void this.offer();
     if (t.has('l6_refused') && p.z > 21.6) void this.ending('A');
   }
