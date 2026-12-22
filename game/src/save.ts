@@ -1,4 +1,4 @@
-// 存檔模組（UI 文件 §7）。原型只用欄位 1。
+// 存檔模組（UI 文件 §7）。五個欄位；打卡鐘自動存到「目前使用中」的欄位，暫停選單可以手動存到任何一格。
 
 export interface SaveData {
   version: number;
@@ -34,6 +34,10 @@ export interface SaveData {
   floorBase?: { kills: number; executions: number; deaths: number; time: number };
   /** v0.5 起：每層拿到的星數（樓層編號 → 0–3） */
   stars?: Record<string, number>;
+  /** v1.14 起：手動存檔時的位置（讀檔時直接站在這裡） */
+  pos?: { x: number; z: number; yaw: number };
+  /** 手動存檔＝true（列表上顯示「手動」） */
+  manual?: boolean;
 }
 
 export interface Profile {
@@ -52,6 +56,40 @@ export interface Profile {
 
 export const SAVE_VERSION = 2;
 const SLOT_KEY = (slot: number) => `xyk_save_${slot}`;
+export const SLOT_COUNT = 5;
+const ACTIVE_KEY = 'xyk_active_slot';
+let active = 1;
+try {
+  const n = Number(localStorage.getItem(ACTIVE_KEY));
+  if (n >= 1 && n <= SLOT_COUNT) active = n;
+} catch {
+  /* ignore */
+}
+/** 目前使用中的欄位（打卡鐘自動存檔、被慰留後讀檔都用這格） */
+export function activeSlot(): number {
+  return active;
+}
+export function setActiveSlot(n: number): void {
+  active = Math.max(1, Math.min(SLOT_COUNT, n));
+  try {
+    localStorage.setItem(ACTIVE_KEY, String(active));
+  } catch {
+    /* ignore */
+  }
+}
+/** 最近存過的欄位（主選單「繼續遊戲」用）；沒有存檔回傳 0 */
+export function latestSlot(): number {
+  let best = 0;
+  let bestT = '';
+  for (let i = 1; i <= SLOT_COUNT; i++) {
+    const r = readSave(i);
+    if (r.ok && r.data.savedAt > bestT) {
+      best = i;
+      bestT = r.data.savedAt;
+    }
+  }
+  return best;
+}
 const PROFILE_KEY = 'xyk_profile';
 
 function isValid(d: unknown): d is SaveData {
@@ -78,7 +116,7 @@ export function writeSave(data: SaveData): boolean {
 
 export type ReadResult = { ok: true; data: SaveData } | { ok: false; reason: 'empty' | 'corrupt' };
 
-export function readSave(slot = 1): ReadResult {
+export function readSave(slot = active): ReadResult {
   let raw: string | null = null;
   try {
     raw = localStorage.getItem(SLOT_KEY(slot));
@@ -101,11 +139,11 @@ function migrate(d: SaveData): SaveData {
   return d;
 }
 
-export function hasSave(slot = 1): boolean {
+export function hasSave(slot = active): boolean {
   return readSave(slot).ok;
 }
 
-export function deleteSave(slot = 1): void {
+export function deleteSave(slot = active): void {
   try {
     localStorage.removeItem(SLOT_KEY(slot));
   } catch {

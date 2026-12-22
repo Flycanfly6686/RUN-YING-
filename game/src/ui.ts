@@ -17,6 +17,16 @@ export interface ShopItem {
 }
 
 type MenuItem = { label: string; action: () => void; disabled?: boolean; note?: string };
+/** 存檔欄位列表的一格 */
+export interface SlotInfo {
+  slot: number;
+  used: boolean;
+  floor?: string;
+  when?: string;
+  time?: string;
+  signatures?: number;
+  manual?: boolean;
+}
 
 export function w(office: string, plain: string): string {
   return settings.officeWording ? office : plain;
@@ -246,7 +256,7 @@ export class UI {
     window.addEventListener('keydown', go);
   }
 
-  showMenu(o: { hasSave: boolean; onContinue: () => void; onNew: () => void; onSettings: () => void; onGuide: () => void; onCredits: () => void }): void {
+  showMenu(o: { hasSave: boolean; onContinue: () => void; onLoad: () => void; onNew: () => void; onSettings: () => void; onGuide: () => void; onCredits: () => void }): void {
     const s = this.open('main-menu', `
       <div class="menu-left">
         <div class="logo">小穎塊陶</div>
@@ -256,6 +266,7 @@ export class UI {
     const items: MenuItem[] = [];
     if (o.hasSave) items.push({ label: w('回到工作崗位', '繼續遊戲'), action: o.onContinue });
     items.push({ label: w('開始上班', '開始遊戲'), action: o.onNew });
+    if (o.hasSave) items.push({ label: w('調閱人事檔案', '讀取存檔'), action: o.onLoad });
     items.push({ label: w('新進員工手冊', '遊戲指引'), action: o.onGuide });
     items.push({ label: w('辦公室規章', '設定'), action: o.onSettings });
     items.push({ label: w('員工名冊', '製作資訊'), action: o.onCredits });
@@ -269,6 +280,25 @@ export class UI {
       { label: no, action: onNo },
       { label: yes, action: onYes },
     ], 0, onNo);
+  }
+
+  /** 五個存檔欄位：mode＝load（讀取）／new（開新遊戲）／save（手動存檔） */
+  showSlots(title: string, slots: SlotInfo[], mode: 'load' | 'new' | 'save', onPick: (slot: number) => void, onBack: () => void, activeSlot = 0): void {
+    const s = this.open('dialog slots', `<div class="win wide"><div class="win-title">${title}</div><div class="win-body"></div></div>`);
+    const items: MenuItem[] = slots.map((x) => {
+      const head = `欄位 ${x.slot}${x.slot === activeSlot ? '<em class="slot-active">使用中</em>' : ''}`;
+      if (!x.used) return { label: `${head}　<span class="slot-empty">—— 空 ——</span>`, action: () => onPick(x.slot), disabled: mode === 'load' };
+      return {
+        label: `${head}　<b>${x.floor}</b>${x.manual ? '<em class="slot-manual">手動</em>' : ''}`,
+        note: `${x.when}　遊玩 ${x.time}　簽名 ${x.signatures}／5`,
+        action: () => onPick(x.slot),
+      };
+    });
+    items.push({ label: '返回', action: onBack });
+    // 開新遊戲：游標預設在第一個空欄位（避免不小心覆蓋）
+    const empty = mode === 'new' ? slots.findIndex((x) => !x.used) : -1;
+    const first = empty >= 0 ? empty : Math.max(0, items.findIndex((it) => !it.disabled));
+    this.menu(s.querySelector('.win-body')!, items, first, onBack);
   }
 
   showCredits(onBack: () => void, endings: string[] = []): void {
@@ -320,7 +350,7 @@ export class UI {
     const ctrl = `<table class="guide-keys">${keys.map(([a, k]) => `<tr><td>${a}</td><td><b>${k}</b></td></tr>`).join('')}</table>`;
     const tips: [string, string][] = [
       ['目標', '帶著離職單逃出創AI。畫面上方會顯示目前要去哪裡。'],
-      ['打卡＝存檔', '碰到打卡機會存檔，手電筒也會充滿。血量歸零會「被慰留」，從最後一次打卡重來。'],
+      ['打卡＝存檔', '碰到打卡機會自動存檔，手電筒也會充滿。暫停選單的「儲存遊戲」可以隨時手動存到 5 個欄位之一（被追、頭目戰、躲櫃子時不行）。血量歸零會「被慰留」，從最後一次存檔重來。'],
       ['手電筒', '照到的同事會變慢。開著會耗電，關掉時會慢慢回充。'],
       ['處決', `把同事打到「當機」後靠近按${isTouch ? '處決鈕' : ' E'}：必定掉補給，加班費 +200。`],
       ['武器', '近戰武器不用彈藥，各樓層撿得到更多把（鍵盤、雨傘、滅火器、球桿）；訂書手槍、碎紙霰彈槍、釘槍、碳粉匣要撿補給。'],
@@ -431,10 +461,11 @@ export class UI {
   }
   onClearData?: () => void;
 
-  showPause(o: { onResume: () => void; onGuide: () => void; onSettings: () => void; onMenu: () => void }): void {
+  showPause(o: { onResume: () => void; onSave: () => void; onGuide: () => void; onSettings: () => void; onMenu: () => void }): void {
     const s = this.open('pause', `<div class="win"><div class="win-title">${w('茶水間休息', '暫停')}</div><div class="win-body"></div></div>`);
     this.menu(s.querySelector('.win-body')!, [
       { label: '繼續', action: o.onResume },
+      { label: w('歸檔進度', '儲存遊戲'), action: o.onSave },
       { label: w('新進員工手冊', '遊戲指引'), action: o.onGuide },
       { label: w('辦公室規章', '設定'), action: o.onSettings },
       { label: w('回主選單', '回主選單'), action: o.onMenu },

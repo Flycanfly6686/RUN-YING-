@@ -1413,3 +1413,11 @@ body.ingame .vend-item .cur {
 .vend-group.it {
   color: #6fdcff;
 }
+
+/* 存檔欄位 */
+.slots .menu .item b { color: #f0d890; font-weight: normal; }
+.slots .menu .item small { display: block; margin-left: 1.6em; }
+.slot-empty { color: #5a6072; }
+.slot-active, .slot-manual { font-style: normal; font-size: 0.7em; margin-left: 0.6em; padding: 0 0.4em; border: 1px solid currentColor; vertical-align: middle; }
+.slot-active { color: #6fe0ff; }
+.slot-manual { color: #c0a0ff; }

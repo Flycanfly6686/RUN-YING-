@@ -5,14 +5,14 @@ import './style.css';
 // 封面圖（素材放在 game/素材庫/）
 import coverUrl from '../素材庫/Gemini_Generated_Image_b9b329b161d9b29e.jpeg';
 import * as THREE from 'three';
-import { UI } from './ui';
+import { UI, type SlotInfo } from './ui';
 import { Input, isTouch } from './input';
 import type { Game, FloorClearInfo, GameCallbacks } from './game';
 import { makeFloor, FLOOR_COUNT } from './floors';
 import type { Floor12 } from './floors/floor12';
 import { type SaveData, SAVE_VERSION } from './save';
 import { sfx } from './audio';
-import { readSave, hasSave, deleteSave, writeSave, profile, saveProfile, clearAllData } from './save';
+import { readSave, hasSave, deleteSave, writeSave, profile, saveProfile, clearAllData, SLOT_COUNT, activeSlot, setActiveSlot, latestSlot } from './save';
 
 document.documentElement.style.setProperty('--cover', `url("${coverUrl}")`);
 
@@ -71,9 +71,14 @@ function goMenu(): void {
   input.enabled = false;
   input.releaseLock();
   ui.setHudVisible(false);
+  const latest = latestSlot();
   ui.showMenu({
-    hasSave: hasSave(),
-    onContinue: continueGame,
+    hasSave: latest > 0,
+    onContinue: () => {
+      setActiveSlot(latest);
+      continueGame();
+    },
+    onLoad: () => showSlotList('load'),
     onNew: newGame,
     onSettings: () => ui.showSettings(goMenu),
     onGuide: () => ui.showGuide(goMenu),
@@ -81,9 +86,67 @@ function goMenu(): void {
   });
 }
 
+const LEVEL_NAMES = ['12F 開放辦公區', '9F 會議室層', '7F 檔案室', '4F 人資部', '2F 執行長室', '1F 大廳'];
+
+function slotInfos(): SlotInfo[] {
+  const out: SlotInfo[] = [];
+  for (let i = 1; i <= SLOT_COUNT; i++) {
+    const r = readSave(i);
+    if (!r.ok) {
+      out.push({ slot: i, used: false });
+      continue;
+    }
+    const d = r.data;
+    const t = new Date(d.savedAt);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    out.push({
+      slot: i,
+      used: true,
+      floor: LEVEL_NAMES[d.level - 1] ?? '12F',
+      when: `${t.getMonth() + 1}/${t.getDate()} ${pad(t.getHours())}:${pad(t.getMinutes())}`,
+      time: fmtTimeLocal(d.playTimeSec),
+      signatures: d.player.signatures,
+      manual: !!d.manual,
+    });
+  }
+  return out;
+}
+
+/** 存檔欄位列表：讀取／開新遊戲／遊戲中手動存檔 */
+function showSlotList(mode: 'load' | 'new' | 'save'): void {
+  const back = mode === 'save' ? pause : goMenu;
+  const title = { load: '讀取存檔', new: '選擇存檔欄位', save: '儲存遊戲' }[mode];
+  ui.showSlots(title, slotInfos(), mode, (slot) => {
+    if (mode === 'load') {
+      setActiveSlot(slot);
+      continueGame();
+      return;
+    }
+    const used = hasSave(slot);
+    const go = () => {
+      if (mode === 'new') {
+        setActiveSlot(slot);
+        startNew();
+        return;
+      }
+      const ok = game!.manualSave(slot);
+      if (ok) setActiveSlot(slot);
+      sfx.beep();
+      ui.showConfirm(ok ? `已儲存到欄位 ${slot}。<br>之後打卡鐘也會自動存到這一格。` : '檔案寫入失敗。', pause, pause, '確定', '返回');
+    };
+    if (used) ui.showConfirm(`欄位 ${slot} 已經有存檔，要覆蓋嗎？`, go, () => showSlotList(mode), '覆蓋');
+    else go();
+  }, back, activeSlot());
+}
+
 function newGame(): void {
-  if (hasSave()) ui.showConfirm('此欄位有存檔，開新遊戲將覆蓋。', startNew, goMenu, '覆蓋');
-  else startNew();
+  // 測試捷徑（?floor／?at）直接開始
+  const qs = new URLSearchParams(location.search);
+  if (qs.has('floor') || qs.has('at')) {
+    startNew();
+    return;
+  }
+  showSlotList('new');
 }
 
 function startNew(): void {
@@ -285,9 +348,14 @@ function pause(): void {
   game?.closeModal();
   ui.showPause({
     onResume: resume,
+    onSave: () => {
+      const why = game?.manualSaveBlocked();
+      if (why) ui.showConfirm(why, pause, pause, '確定', '返回');
+      else showSlotList('save');
+    },
     onGuide: () => ui.showGuide(pause),
     onSettings: () => ui.showSettings(pause, true),
-    onMenu: () => ui.showConfirm('最後一次打卡後的進度將會遺失。', goMenu, pause, '回主選單'),
+    onMenu: () => ui.showConfirm('最後一次存檔（打卡或手動儲存）後的進度將會遺失。', goMenu, pause, '回主選單'),
   });
 }
 

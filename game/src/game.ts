@@ -9,7 +9,7 @@ import type { UI, ShopItem } from './ui';
 import { sfx } from './audio';
 import { settings } from './settings';
 import { tex, animateServerGlow } from './textures';
-import { type SaveData, SAVE_VERSION, writeSave, readSave, profile, saveProfile } from './save';
+import { type SaveData, SAVE_VERSION, writeSave, readSave, profile, saveProfile, activeSlot } from './save';
 import { PAY, type Upgrade } from './upgrades';
 import { WEAPONS, WEAPON_ORDER, MELEE, MODS, gunStats, isMelee, usesClip, type WeaponSpec } from './weapons';
 import { buildWeaponModel, type ViewInfo } from './viewmodel';
@@ -422,7 +422,7 @@ export abstract class Game {
     this.checkpoint = d.checkpoint;
     for (const t of this.triggers) if (/clock/.test(t)) this.clockCounts[t] = 1;
     this.applyPlayer(d.player);
-    this.placePlayer(this.checkpoints[d.checkpoint] ?? this.checkpoints[this.startCheckpoint]);
+    this.placePlayer(d.pos ?? this.checkpoints[d.checkpoint] ?? this.checkpoints[this.startCheckpoint]);
     for (const id of d.world.enemiesKilled) {
       const e = this.enemies.find((en) => en.def.id === id);
       if (e) e.kill();
@@ -1196,7 +1196,7 @@ export abstract class Game {
   protected buildSave(checkpoint: string): SaveData {
     return {
       version: SAVE_VERSION,
-      slot: 1,
+      slot: activeSlot(),
       savedAt: new Date().toISOString(),
       playTimeSec: Math.floor(this.playTime),
       difficulty: 'normal',
@@ -1226,6 +1226,30 @@ export abstract class Game {
       writeSave(r.data);
     }
     return n;
+  }
+
+  /** 現在能不能手動存檔；不行的話回傳原因 */
+  manualSaveBlocked(): string | null {
+    const p = this.player;
+    if (this.mode !== 'dark') return '序章進行中，還不能存檔。';
+    if (this.cutscene) return '現在不能存檔。';
+    if (p.hiding) return '躲在置物櫃裡不能存檔。';
+    if (this.enemies.some((e) => e.isBoss && e.alive && (e as unknown as { active?: boolean }).active)) return '主管面談中，不能存檔。';
+    if (this.enemies.some((e) => (e as unknown as { hrMode?: string }).hrMode === 'chase')) return '人資長正在追你，不能存檔。';
+    const busy = this.enemies.some(
+      (e) => e.alive && e.hittable && e.hostile && e.mesh.visible && e.state !== 'seated' && e.state !== 'returning' && e.distTo(p) < 20,
+    );
+    if (busy) return '附近有醒著的同事，不能存檔。';
+    return null;
+  }
+
+  /** 暫停選單的「儲存遊戲」：存目前的位置到某個欄位 */
+  manualSave(slot: number): boolean {
+    const d = this.buildSave(this.checkpoint);
+    d.slot = slot;
+    d.manual = true;
+    d.pos = { x: this.player.x, z: this.player.z, yaw: this.player.yaw };
+    return writeSave(d);
   }
 
   saveCheckpoint(checkpoint: string, silent = false): boolean {
