@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { tex } from './textures';
+import { muralMaterial, MURAL_SUBJECTS } from './murals';
 
 export const WALL_H = 3;
 
@@ -233,7 +234,11 @@ export class Level {
   }
 
   /** 貼在牆上的平面；facing：平面朝向（'s' 朝南、'n' 朝北、'e' 朝東、'w' 朝西） */
+  /** 牆上已經掛了東西的格子（壁畫不要疊上去） */
+  readonly wallUsed = new Set<string>();
+
   protected wallPlane(t: THREE.Texture | THREE.Material, w: number, h: number, x: number, y: number, z: number, facing: 'n' | 's' | 'e' | 'w'): THREE.Mesh {
+    this.wallUsed.add(`${Math.floor(x)},${Math.floor(z)}`);
     const mat = t instanceof THREE.Material ? t : this.lambert(t);
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
     m.position.set(x, y, z);
@@ -638,6 +643,70 @@ export class Level {
     m.position.set(x, 1.35, z);
     m.rotation.y = { s: 0, n: Math.PI, e: Math.PI / 2, w: -Math.PI / 2 }[facing];
     this.group.add(m);
+    this.wallUsed.add(`${Math.floor(x)},${Math.floor(z)}`);
+  }
+
+  /**
+   * 恐怖壁畫：在空牆上掛公司的宣傳畫。離起點（沿路徑）越遠越恐怖：dread 從 lo 漸變到 hi（0～4）。
+   * 回傳掛了幾張。
+   */
+  placeMurals(sx: number, sz: number, lo: number, hi: number, seed: number, count = 10): Array<{ x: number; z: number; dread: number; subject: number }> {
+    const field = this.distanceField(sx, sz);
+    const near = (x: number, z: number) => {
+      for (let dz = -1; dz <= 1; dz++)
+        for (let dx = -1; dx <= 1; dx++) {
+          if (this.isDoorCell(x + dx, z + dz) || this.wallUsed.has(`${x + dx},${z + dz}`)) return true;
+        }
+      return false;
+    };
+    const cand: Array<{ x: number; z: number; f: number; dx: number; dz: number; face: 'n' | 's' | 'e' | 'w' }> = [];
+    const wall = (x: number, z: number) => this.inside(x, z) && this.cells[this.idx(x, z)] === 1 && !this.isDoorCell(x, z);
+    const open = (x: number, z: number) => this.inside(x, z) && this.cells[this.idx(x, z)] === 0 && !this.isDoorCell(x, z);
+    for (let z = 0; z < this.NZ; z++)
+      for (let x = 0; x < this.W; x++) {
+        if (!open(x, z)) continue;
+        const f = field[this.idx(x, z)];
+        if (f < 3 || near(x, z)) continue;
+        for (const [dx, dz, face] of [[0, -1, 's'], [0, 1, 'n'], [-1, 0, 'e'], [1, 0, 'w']] as const) {
+          if (!wall(x + dx, z + dz)) continue;
+          // 牆要往兩邊延伸，前面兩側也要是空地（畫不會卡在角落或傢俱旁）
+          const ax = dz !== 0 ? 1 : 0;
+          const az = dx !== 0 ? 1 : 0;
+          if (!wall(x + dx + ax, z + dz + az) || !wall(x + dx - ax, z + dz - az)) continue;
+          if (!open(x + ax, z + az) || !open(x - ax, z - az)) continue;
+          // 對面要有足夠的距離才看得到整張畫
+          if (!open(x - dx, z - dz)) continue;
+          cand.push({ x, z, f, dx, dz, face });
+          break;
+        }
+      }
+    if (!cand.length) return [];
+    cand.sort((a, b) => a.f - b.f);
+    const maxF = cand[cand.length - 1].f;
+    // 沿路線平均挑：每一段取一張，彼此至少隔 5 公尺
+    const out: Array<{ x: number; z: number; dread: number; subject: number }> = [];
+    let k = seed;
+    const r = () => {
+      k = (k * 16807) % 2147483647;
+      return (k - 1) / 2147483646;
+    };
+    const picked: typeof cand = [];
+    for (let i = 0; i < count; i++) {
+      const fLo = (maxF * i) / count;
+      const fHi = (maxF * (i + 1)) / count;
+      const seg = cand.filter((c) => c.f >= fLo && c.f <= fHi && picked.every((p) => Math.hypot(p.x - c.x, p.z - c.z) >= 5));
+      if (!seg.length) continue;
+      picked.push(seg[Math.floor(r() * seg.length)]);
+    }
+    picked.forEach((c, i) => {
+      const t = maxF > 0 ? c.f / maxF : 0;
+      const dread = Math.max(0, Math.min(4, Math.round(lo + (hi - lo) * t)));
+      const subject = (seed + i) % MURAL_SUBJECTS;
+      const m = this.wallPlane(muralMaterial(subject, dread, seed + i), 1.5, 0.94, c.x + 0.5 + c.dx * 0.48, 1.6, c.z + 0.5 + c.dz * 0.48, c.face);
+      m.name = `mural_${dread}`;
+      out.push({ x: c.x + 0.5, z: c.z + 0.5, dread, subject });
+    });
+    return out;
   }
 
   /** 出口燈 */

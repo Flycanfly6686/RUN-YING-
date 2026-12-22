@@ -46,11 +46,34 @@ export class Level4 extends AsciiLevel {
       floorTint: 0xb8a684,
     });
     // 擺設：人資部的辦公桌（12F 那一套）、吊牌、海報
-    this.dressOffice(404);
+    // 面談室（中間的小房間）不放電腦，另外擺：兩張相對的椅子、面紙、兩杯水、一疊面談紀錄
+    this.dressOffice(404, (s) => !(s.x > 15 && s.x < 22 && s.z < 6));
+    this.dressInterview();
     this.dirt(26, 41);
     this.sign(signTexture('人資部'), 14, 15.5);
     this.sign(signTexture('人才發展'), 30, 15.5);
     for (const [x, z] of [[1.5, 15.5], [34.5, 11.5], [12.5, 7.5]] as const) this.onWall(tex.hrPoster, 0.75, 1.0, x, z, 1.6);
     this.flush();
+  }
+
+  private dressInterview(): void {
+    const CHAIR = 0x23252b;
+    for (const [z, back] of [[2.3, 1.98], [4.7, 5.02]] as Array<[number, number]>) {
+      this.propAt(CHAIR, 0.46, 0.07, 0.46, 19.5, 0.44, z);
+      this.propAt(CHAIR, 0.46, 0.55, 0.06, 19.5, 0.5, back);
+      this.propAt(CHAIR, 0.06, 0.44, 0.06, 19.5, 0, z);
+    }
+    // 面紙盒（抽出一張）
+    this.propAt(0xe8e8f0, 0.24, 0.1, 0.12, 18.9, 0.75, 3.15);
+    this.propAt(0xffffff, 0.08, 0.07, 0.03, 18.9, 0.85, 3.15);
+    // 兩杯水（一杯沒喝）
+    this.propAt(0xf0ece0, 0.07, 0.1, 0.07, 19.8, 0.75, 2.85);
+    this.propAt(0xf0ece0, 0.07, 0.1, 0.07, 19.3, 0.75, 4.15);
+    // 400 多頁的面談紀錄、一支筆
+    this.propAt(0xe6e0cc, 0.22, 0.2, 0.3, 20.4, 0.75, 3.55);
+    this.propAt(0x2a4a7a, 0.24, 0.02, 0.32, 20.4, 0.95, 3.55);
+    this.propAt(0x1a1a1a, 0.15, 0.015, 0.015, 20.0, 0.75, 3.9, 0.5);
+    // 揉成一團的面紙
+    for (const [x, z] of [[18.2, 4.1], [17.6, 3.6], [18.4, 1.6]] as Array<[number, number]>) this.propAt(0xf4f4f8, 0.07, 0.05, 0.06, x, 0, z, x);
   }
 }

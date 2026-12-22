@@ -40,6 +40,9 @@ export class Floor4 extends Game {
   private stampProp: THREE.Mesh;
   private searchLine = 0;
   private alertOn = false;
+  private heartT = 0;
+  /** 香氛機冒出來的霧 */
+  private mist: Array<{ s: THREE.Sprite; x: number; z: number; y0: number; t: number; life: number }> = [];
 
   constructor(ui: UI, input: Input, cb: GameCallbacks) {
     super(ui, input, cb, new Level4());
@@ -72,6 +75,18 @@ export class Floor4 extends Game {
       this.ui.subtitle('找到你了，小穎。', '人資長', 2.5);
     };
     this.hr.onLose = () => this.ui.subtitle('……跑去哪了呢？', '人資長', 2.5);
+    // 腳步聲：分左右、隔牆變悶，16 公尺外聽不到
+    this.hr.onStep = (running) => {
+      const p = this.player;
+      const dx = this.hr.x - p.x;
+      const dz = this.hr.z - p.z;
+      const d = Math.hypot(dx, dz);
+      const vol = 1 - d / 16;
+      if (vol <= 0) return;
+      const pan = d > 0.1 ? (dx * Math.cos(p.yaw) - dz * Math.sin(p.yaw)) / d : 0;
+      const wall = !this.level.lineOfSight(p.x, p.z, this.hr.x, this.hr.z);
+      sfx.footstep(vol * (wall ? 0.6 : 1), pan * 0.8, wall, running);
+    };
     this.hr.onSearchNear = () => {
       sfx.heartbeat();
       this.ui.subtitle(SEARCH_LINES[this.searchLine++ % SEARCH_LINES.length], '人資長', 3);
@@ -97,8 +112,49 @@ export class Floor4 extends Game {
     this.addPickup('l4_nails_1', 'nails', 11.5, 3.5, true);
     this.addPickup('l4_armor_1', 'armor', 33.5, 10.5, true);
     this.addLockers(lv.lockers);
+    this.buildDiffusers();
     this.level.setDoorLocked('toStairs', true);
     this.buildInteractables();
+  }
+
+  /** 香氛機：桌上的小白瓶，一直冒出淡紫色的霧（「有香氛的味道」） */
+  private buildDiffusers(): void {
+    const body = new THREE.MeshLambertMaterial({ color: 0xece8f0 });
+    const wood = new THREE.MeshLambertMaterial({ color: 0x8a6040, map: tex.grain });
+    const glow = new THREE.MeshBasicMaterial({ color: 0xb8a0ff });
+    for (const [x, y, z] of [
+      [18.3, 0.75, 3.65], // 面談室
+      [31.4, 0.75, 2.4], // 人資長辦公室
+      [2.0, 0, 5.4], // 一進門的地方
+      [16.5, 0, 7.2], // 走廊
+      [4.3, 0.75, 12.4], // 辦公區
+      [23.6, 0.75, 18.4],
+    ] as Array<[number, number, number]>) {
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.16), wood);
+      base.position.set(x, y + 0.02, z);
+      const b = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, 0.12), body);
+      b.position.set(x, y + 0.12, z);
+      const led = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.02, 0.125), glow);
+      led.position.set(x, y + 0.07, z);
+      this.scene.add(base, b, led);
+      for (let i = 0; i < 5; i++) {
+        const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.smoke, color: 0xd8ccff, transparent: true, opacity: 0, depthWrite: false }));
+        this.scene.add(s);
+        this.mist.push({ s, x, z, y0: y + 0.22, t: i / 5, life: 2.6 });
+      }
+    }
+  }
+
+  protected override updateFloorEffects(dt: number): void {
+    for (const m of this.mist) {
+      m.t = (m.t + dt / m.life) % 1;
+      const k = m.t;
+      const sway = Math.sin((k + m.x) * 6) * 0.06 * k;
+      m.s.position.set(m.x + sway, m.y0 + k * 0.9, m.z + sway * 0.5);
+      const sc = 0.12 + k * 0.45;
+      m.s.scale.set(sc, sc, sc);
+      (m.s.material as THREE.SpriteMaterial).opacity = 0.3 * Math.sin(k * Math.PI);
+    }
   }
 
   private at(c: string): { x: number; z: number } {
@@ -234,9 +290,18 @@ export class Floor4 extends Game {
     }
   }
 
-  protected override updateFloor(): void {
+  protected override updateFloor(dt: number): void {
     const p = this.player;
     const t = this.triggers;
+    // 人資長越近，心跳越快越大聲
+    if (t.has('l4_hunt') && this.hr.mesh.visible) {
+      const d = this.hr.distTo(p);
+      this.heartT -= dt;
+      if (d < 9 && this.heartT <= 0) {
+        this.heartT = 0.42 + (d / 9) * 0.9;
+        sfx.heartbeatSoft(1 - d / 11);
+      }
+    }
     if (!t.has('l4_hunt') && t.has('l4_toner') && (p.z > 9.5 || p.x > 22)) this.startHunt();
     // 被追的時候畫面邊緣變紅
     const chased = this.hr.hrMode === 'chase';

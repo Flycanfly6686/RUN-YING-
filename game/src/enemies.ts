@@ -166,6 +166,11 @@ export class HRChief extends Enemy {
   /** 搜查時靠近躲著的玩家 */
   onSearchNear: (() => void) | null = null;
   private nearSaid = 0;
+  /** 腳步聲：每走一步呼叫一次（running＝在追人） */
+  onStep: ((running: boolean) => void) | null = null;
+  private lastX = NaN;
+  private lastZ = NaN;
+  private stepAcc = 0;
 
   constructor(id: string, x: number, z: number) {
     super({ id, seatX: x, seatZ: z, dir: 1, outfit: CHAR.hr, aggro: 0, leash: false }, 1.12);
@@ -227,6 +232,18 @@ export class HRChief extends Enemy {
     if (!this.alive || !this.mesh.visible) return;
     this.anim += dt;
     this.flash = Math.max(0, this.flash - dt);
+    // 腳步：用上一幀走了多遠來算
+    if (!Number.isNaN(this.lastX)) {
+      const mv = Math.hypot(this.x - this.lastX, this.z - this.lastZ);
+      if (mv < 1) this.stepAcc += mv;
+      const stride = this.hrMode === 'chase' ? 1.05 : 0.75;
+      if (this.stepAcc >= stride) {
+        this.stepAcc = 0;
+        this.onStep?.(this.hrMode === 'chase');
+      }
+    }
+    this.lastX = this.x;
+    this.lastZ = this.z;
     const p = host.playerPos;
     const dist = this.distTo(p);
     const hidden = !!host.playerHidden?.();

@@ -1261,7 +1261,18 @@ export abstract class Game {
   }
 
   // ───────────────────── 主迴圈 ─────────────────────
+  /** 各樓層壁畫的恐怖程度（起點 → 最深處），12F 還很正常，1F 已經完全不對勁 */
+  protected muralDread(): [number, number] {
+    return ([[0, 1.4], [0.8, 2.2], [1.6, 3], [2.2, 3.4], [3, 4], [3.6, 4]] as Array<[number, number]>)[this.floor - 1] ?? [0, 1];
+  }
+  murals: Array<{ x: number; z: number; dread: number; subject: number }> | null = null;
+
   update(rawDt: number): void {
+    if (!this.murals) {
+      const cp = this.checkpoints[this.startCheckpoint];
+      const [lo, hi] = this.muralDread();
+      this.murals = this.level.placeMurals(cp.x, cp.z, lo, hi, this.floor * 31 + 7, 10);
+    }
     if (this.closeNote) {
       // 筆記開著時遊戲暫停；左鍵／互動鍵也能關閉（販賣機的 E 是「購買」，由介面處理）
       const shop = this.ui.shopOpen;

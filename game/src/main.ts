@@ -1,5 +1,6 @@
 // 進入點與狀態機（UI 文件 §18）：
 // loading → tap_to_start → main_menu → in_game ⇄ paused；in_game → dead／ended
+import { muralMaterial, MURAL_SUBJECTS, MURAL_W, MURAL_H } from './murals';
 import './style.css';
 // 封面圖（素材放在 game/素材庫/）
 import coverUrl from '../素材庫/Gemini_Generated_Image_b9b329b161d9b29e.jpeg';
@@ -377,6 +378,17 @@ if (new URLSearchParams(location.search).has('debug')) {
     state: () => state,
     input,
     forcePlay: backToPlay,
+    /** 所有壁畫拼成一張圖（列＝題材、欄＝恐怖程度 0～4） */
+    muralSheet: () => {
+      const c = document.createElement('canvas');
+      c.width = MURAL_W * 5 * 3;
+      c.height = MURAL_H * MURAL_SUBJECTS * 3;
+      const g = c.getContext('2d')!;
+      g.imageSmoothingEnabled = false;
+      for (let s = 0; s < MURAL_SUBJECTS; s++)
+        for (let d = 0; d < 5; d++) g.drawImage(muralMaterial(s, d).map!.image as HTMLCanvasElement, d * MURAL_W * 3, s * MURAL_H * 3, MURAL_W * 3, MURAL_H * 3);
+      return c.toDataURL();
+    },
   };
 }
 

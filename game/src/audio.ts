@@ -279,6 +279,25 @@ class Sfx {
     this.tone(160, 0.09, 'sine', 0.35, 70); // 悶擊
   }
   /** 日光燈閃的時候「滋」一聲（很小聲） */
+  /** 人資長的腳步（皮鞋「叩」）：vol 隨距離、pan 左右（-1～1）、隔牆會變悶 */
+  footstep(vol: number, pan: number, muffled: boolean, running: boolean): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || vol <= 0.02) return;
+    const pn = ctx.createStereoPanner();
+    pn.pan.value = Math.max(-1, Math.min(1, pan));
+    pn.connect(this.master);
+    const v = Math.min(1, vol) * (running ? 1.15 : 1);
+    if (!muffled) this.noise(0.025, 0.3 * v, 3000, 4, 0, 'bandpass', pn); // 鞋跟
+    this.noise(0.06, 0.32 * v, muffled ? 500 : 1100, 2, 0.005, 'bandpass', pn);
+    this.tone(muffled ? 70 : 95, 0.08, 'sine', 0.32 * v, 55, 0, pn);
+    setTimeout(() => pn.disconnect(), 400);
+  }
+  /** 心跳（vol 可調） */
+  heartbeatSoft(vol: number): void {
+    const v = Math.max(0.05, Math.min(1, vol));
+    this.tone(55, 0.12, 'sine', 0.5 * v, 40);
+    this.tone(50, 0.14, 'sine', 0.4 * v, 38, 0.22);
+  }
   /** 抽搐瞬移：骨頭「喀」一聲 */
   boneCrack(vol = 1): void {
     const v = Math.max(0.05, Math.min(1, vol));
