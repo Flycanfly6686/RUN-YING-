@@ -210,10 +210,10 @@ export class AsciiLevel extends Level {
   }
 
   /** 會議桌：椅子＋筆電、資料、紙杯、投影機 */
-  dressMeetingRoom(seed: number): void {
-    const seats = this.tableSeats();
+  dressMeetingRoom(seed: number, inside?: (x: number, z: number) => boolean): void {
+    const seats = this.tableSeats().filter((s) => !inside || inside(s.x, s.z));
     this.seatFurniture(seats, false);
-    this.dressMeeting(seats, seed, this.tableCenters());
+    this.dressMeeting(seats, seed, this.tableCenters().filter(([x, z]) => !inside || inside(x, z)));
   }
 
   sign(t: THREE.Texture, x: number, z: number, rotY = 0): void {

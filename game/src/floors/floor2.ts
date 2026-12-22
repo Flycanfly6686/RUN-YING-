@@ -1,7 +1,7 @@
 // 2F 執行長室：AI 分身、最終頭目執行長（三階段：本體 → AI 分身護盾 → 人資長加入）（劇情文件 §3.5）
 import * as THREE from 'three';
 import { Game, type GameCallbacks, type Checkpoint, wait } from '../game';
-import { Level2 } from '../levels/level2';
+import { Level2, PHONE } from '../levels/level2';
 import type { Enemy } from '../enemy';
 import { Sales, Filer, HRChief } from '../enemies';
 import { CeoBoss } from '../boss';
@@ -11,6 +11,15 @@ import type { UI } from '../ui';
 import { sfx } from '../audio';
 import { tex } from '../textures';
 import { SHOP_2F } from '../upgrades';
+import { settings } from '../settings';
+import { faceLook, faceBlink, faceRed, setKpiState, animateKpi } from '../ceo';
+
+interface FaceScreen {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshLambertMaterial;
+  blink: number;
+  next: number;
+}
 
 const CHECKPOINTS: Record<string, Checkpoint> = {
   l5_start: { x: 3.5, z: 3.5, yaw: Math.PI },
@@ -33,7 +42,12 @@ export class Floor2 extends Game {
   readonly boss: CeoBoss;
   private wave: Enemy[] = [];
   private hr: HRChief | null = null;
-  private screenMat = new THREE.MeshLambertMaterial({ map: tex.screenPopup, emissive: 0x6aa8ff, emissiveMap: tex.screenPopup, emissiveIntensity: 0.9 });
+  /** 走廊螢幕：小創的臉，眼睛跟著玩家轉 */
+  private faces: FaceScreen[] = [];
+  private faceGlitch = 0;
+  private faceGlitchNext = 9;
+  private phone: 'idle' | 'ringing' | 'done' = 'idle';
+  private phoneT = 0;
   private ceoLight = new THREE.PointLight(0xff3a3a, 0, 14, 1.2);
 
   constructor(ui: UI, input: Input, cb: GameCallbacks) {
@@ -56,8 +70,26 @@ export class Floor2 extends Game {
     this.ceoLight.position.set(24, 2.6, 19.5);
     this.scene.add(this.ceoLight);
     // 走廊的螢幕牆：每一台都是小創
-    for (const x of [4, 9, 15, 20, 26, 32]) lv.onWall(this.screenMat, 1.4, 0.8, x + 0.5, 9.5, 1.7);
-    for (const x of [9, 15, 20, 26, 32]) lv.onWall(this.screenMat, 1.4, 0.8, x + 0.5, 7.5, 1.7);
+    setKpiState('normal');
+    lv.possessPortraits(false);
+    const face = (x: number, z: number) => {
+      const mat = new THREE.MeshLambertMaterial({ map: faceLook[2], emissive: 0xffffff, emissiveMap: faceLook[2], emissiveIntensity: 0.9 });
+      const mesh = lv.onWall(mat, 1.4, 0.93, x + 0.5, z, 1.7);
+      if (mesh) this.faces.push({ mesh, mat, blink: 0, next: 2 + Math.random() * 5 });
+    };
+    for (const x of [4, 9, 15, 20, 26, 32]) face(x, 9.5);
+    for (const x of [9, 15, 20, 26, 32]) face(x, 7.5);
+    // 執行長室的燈：檯燈、KPI 螢幕、窗外
+    for (const [x, y, z, c, i, d] of [
+      [28.4, 1.3, 27.3, 0xffc890, 1.4, 6],
+      [24.5, 1.8, 12.2, 0x6aa8ff, 0.9, 9],
+      [30.5, 2.0, 28.2, 0x4060a0, 0.5, 7],
+      [19, 2.4, 26.5, 0xffb070, 0.6, 7],
+    ] as Array<[number, number, number, number, number, number]>) {
+      const l = new THREE.PointLight(c, i, d, 1.4);
+      l.position.set(x, y, z);
+      this.scene.add(l);
+    }
     lv.clockAt(...lv.mark('k'));
     lv.clockAt(...lv.mark('l'));
     lv.exitAt(12.5, 24.5);
@@ -118,6 +150,11 @@ export class Floor2 extends Game {
       },
     });
     this.add({
+      id: 'phone', x: PHONE[0], z: PHONE[1] - 0.8, r: 1.5,
+      label: () => (this.phone === 'ringing' ? '接電話' : null),
+      act: () => void this.answerPhone(),
+    });
+    this.add({
       id: 'note_13', ...this.at('o'), r: 1.6,
       label: () => (this.flags.note_found_13 ? null : '閱讀 會議桌上的簡報'),
       act: () => this.collectNote('note_13', '董事會簡報（機密）', '執行長室',
@@ -125,7 +162,7 @@ export class Floor2 extends Game {
     });
     this.add({
       id: 'note_14', ...this.at('r'), r: 1.6,
-      label: () => (this.flags.note_found_14 ? null : '閱讀 祕書桌上的便條'),
+      label: () => (this.flags.note_found_14 || this.phone === 'ringing' ? null : '閱讀 祕書桌上的便條'),
       act: () => this.collectNote('note_14', '祕書的便條', '執行長祕書',
         '執行長今天又問我：「你什麼時候要離職？」<br>我說我沒有要離職。<br>他說：「很好。大家都這麼說。」<br><br>我好像已經在這裡坐了很久。<br>我不記得我是哪一年來的。'),
     });
@@ -194,7 +231,9 @@ export class Floor2 extends Game {
       this.signatures = Math.max(this.signatures, 5);
       this.level.setDoorLocked('toLobby', false);
       this.ceoLight.intensity = 0.6;
+      setKpiState('down');
     }
+    if (t.has('l5_phone')) this.phone = 'done';
   }
 
   // ───────────────────── 頭目 ─────────────────────
@@ -208,6 +247,7 @@ export class Floor2 extends Game {
     p.yaw = Math.atan2(-(this.boss.x - p.x), -(this.boss.z - p.z));
     p.pitch = 0.05;
     this.ceoLight.intensity = 2.2;
+    setKpiState('alert');
     sfx.doorUnlock();
     sfx.scare();
     this.updateObjective();
@@ -235,6 +275,7 @@ export class Floor2 extends Game {
       sfx.glitch();
       await wait(1200);
       this.ui.hint('執行長張開了護盾：打倒所有 AI 分身', 4);
+      this.lv.possessPortraits(true);
       const kinds = ['clone', 'sales', 'filer', 'clone'] as const;
       this.lv.marks.d.forEach(([x, z], i) => {
         const id = `l5_w${i}`;
@@ -250,6 +291,7 @@ export class Floor2 extends Game {
       this.updateObjective();
     } else if (ev === 'phase3') {
       this.ui.subtitle('人資長。帶她回座位。', '執行長', 3.5);
+      setKpiState('hr');
       await wait(1500);
       const [hx, hz] = this.lv.mark('h');
       const hr = new HRChief('l5_hr', hx, hz);
@@ -293,6 +335,8 @@ export class Floor2 extends Game {
     }
     this.ui.alert(null);
     this.ceoLight.intensity = 0.6;
+    setKpiState('down');
+    this.lv.possessPortraits(false);
     this.ui.subtitle('……你以為下樓，就是離開了嗎？', '執行長', 4);
     this.addPickup('l5_boss_med', 'medkit', this.boss.x, this.boss.z + 0.8, false);
     await wait(2600);
@@ -308,9 +352,92 @@ export class Floor2 extends Game {
     this.updateObjective();
   }
 
-  protected override updateFloor(): void {
+  // ───────────────────── 擺設的演出 ─────────────────────
+  protected override updateFloorEffects(dt: number): void {
+    animateKpi(dt);
+    this.updateFaces(dt);
+    if (this.phone === 'ringing') {
+      const on = Math.floor(this.phoneT * 4) % 2 === 0;
+      (this.lv.phoneLed.material as THREE.MeshBasicMaterial).color.setHex(on ? 0xff2020 : 0x401010);
+    }
+  }
+
+  /** 每個螢幕裡的小創都看著你；偶爾全部一起變紅 */
+  private updateFaces(dt: number): void {
+    const p = this.player;
+    const v = new THREE.Vector3();
+    const inCorridor = p.z > 6.3 && p.z < 10.2;
+    if (this.faceGlitch > 0) this.faceGlitch -= dt;
+    else if (inCorridor && this.triggers.has('l5_clock_1')) {
+      this.faceGlitchNext -= dt;
+      if (this.faceGlitchNext <= 0) {
+        this.faceGlitchNext = 10 + Math.random() * 10;
+        this.faceGlitch = settings.reduceFlicker ? 0.9 : 0.45;
+        sfx.glitch();
+      }
+    }
+    for (const f of this.faces) {
+      v.set(p.x, 1.6, p.z);
+      f.mesh.worldToLocal(v);
+      const look = Math.max(-2, Math.min(2, Math.round(v.x / 1.8))) + 2;
+      let t: THREE.Texture = faceLook[look];
+      if (this.faceGlitch > 0) t = faceRed[look];
+      else {
+        f.next -= dt;
+        if (f.next <= 0) {
+          f.blink = 0.14;
+          f.next = 2.5 + Math.random() * 5;
+        }
+        if (f.blink > 0) {
+          f.blink -= dt;
+          t = faceBlink;
+        }
+      }
+      if (f.mat.map !== t) {
+        f.mat.map = t;
+        f.mat.emissiveMap = t;
+        f.mat.needsUpdate = true;
+      }
+    }
+  }
+
+  private async answerPhone(): Promise<void> {
+    this.phone = 'done';
+    this.triggers.add('l5_phone');
+    (this.lv.phoneLed.material as THREE.MeshBasicMaterial).color.setHex(0x401010);
+    sfx.stopPhone();
+    sfx.beep();
+    const lines: Array<[string, string, number]> = [
+      ['……祕書？', '電話裡的聲音', 2200],
+      ['喔，是小穎啊。不用敲門，直接進來。', '電話裡的聲音', 3200],
+      ['妳的位子，我已經幫妳留好了。', '電話裡的聲音', 3200],
+    ];
+    for (const [l, who, ms] of lines) {
+      this.ui.subtitle(l, who, ms / 1000);
+      await wait(ms);
+    }
+    sfx.beep();
+    this.ui.subtitle('（嘟——嘟——嘟——）', '', 2);
+  }
+
+  protected override updateFloor(dt: number): void {
     const p = this.player;
     const t = this.triggers;
+    // 走進祕書室：桌上的電話響了
+    if (this.phone === 'idle' && p.x < 13 && p.z > 10.6 && p.z < 18) {
+      this.phone = 'ringing';
+      this.phoneT = 0;
+      sfx.phoneRing();
+    }
+    if (this.phone === 'ringing') {
+      this.phoneT += dt;
+      if (this.phoneT > 5.4) {
+        this.phone = 'done';
+        t.add('l5_phone');
+        (this.lv.phoneLed.material as THREE.MeshBasicMaterial).color.setHex(0x401010);
+        this.ui.subtitle('……掛斷了。', '小穎', 2);
+      }
+    }
     if (!t.has('l5_boss_intro') && t.has('l5_clock_2') && p.x > 14.5 && p.z > 10.5) void this.startBoss();
     if (this.boss.active && this.boss.alive) this.ui.bossBar(this.boss.title, this.boss.frac);
     if (this.hr) this.ui.alert(this.hr.hrMode === 'chase' ? '人資長正在追你' : null);

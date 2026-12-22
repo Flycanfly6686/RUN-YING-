@@ -371,14 +371,31 @@ class Sfx {
   }
 
   // ── 演出 ──
+  private phoneBus: GainNode | null = null;
   phoneRing(): void {
+    const ctx = this.ctx;
+    let bus: AudioNode | undefined;
+    if (ctx && this.master) {
+      this.phoneBus = ctx.createGain();
+      this.phoneBus.connect(this.master);
+      bus = this.phoneBus;
+    }
     for (let i = 0; i < 3; i++) {
       for (let j = 0; j < 8; j++) {
         const d = i * 1.8 + j * 0.1;
-        this.tone(440, 0.05, 'sine', 0.12, undefined, d);
-        this.tone(480, 0.05, 'sine', 0.12, undefined, d);
+        this.tone(440, 0.05, 'sine', 0.12, undefined, d, bus);
+        this.tone(480, 0.05, 'sine', 0.12, undefined, d, bus);
       }
     }
+  }
+  /** 接起來：剩下的鈴聲馬上停 */
+  stopPhone(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.phoneBus) return;
+    this.phoneBus.gain.setTargetAtTime(0, ctx.currentTime, 0.01);
+    const b = this.phoneBus;
+    setTimeout(() => b.disconnect(), 300);
+    this.phoneBus = null;
   }
   elevatorDing(): void {
     this.tone(1046, 0.9, 'sine', 0.2);
