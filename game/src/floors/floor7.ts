@@ -1,7 +1,8 @@
 // 7F 檔案室／機房：沒有燈、歸檔者、IT 阿哲（真相＋釘槍）、門禁卡（劇情文件 §3.3）
 import * as THREE from 'three';
 import { Game, type GameCallbacks, type Checkpoint, wait } from '../game';
-import { Level7 } from '../levels/level7';
+import { Level7, type CabinetFace } from '../levels/level7';
+import { settings } from '../settings';
 import type { Enemy } from '../enemy';
 import { Sales, Filer } from '../enemies';
 import { CHAR } from '../sprites';
@@ -37,6 +38,12 @@ export class Floor7 extends Game {
   private swarmIds: string[] = [];
   private talking = false;
   private emergency: THREE.PointLight[] = [];
+  private beacons: Array<{ light: THREE.PointLight; mat: THREE.MeshBasicMaterial; ph: number }> = [];
+  private beaconT = 0;
+  private blackout = false;
+  private drawerT = 6;
+  private drawers: Array<{ g: THREE.Group; face: CabinetFace; t: number; out: number }> = [];
+  private usedFaces = new Set<CabinetFace>();
 
   constructor(ui: UI, input: Input, cb: GameCallbacks) {
     super(ui, input, cb, new Level7());
@@ -54,7 +61,17 @@ export class Floor7 extends Game {
       const l = new THREE.PointLight(c, i, 9, 1.4);
       l.position.set(x, 2.4, z);
       this.scene.add(l);
-      if (c === 0xff6a4a) this.emergency.push(l);
+      if (c === 0xff6a4a) {
+        this.emergency.push(l);
+        // 牆上的警示燈座：會慢慢明滅
+        const mat = new THREE.MeshBasicMaterial({ color: 0xff2a1a });
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.12), mat);
+        lamp.position.set(x, 2.55, 8.07);
+        const base = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.06, 0.16), new THREE.MeshLambertMaterial({ color: 0x2a2a2a }));
+        base.position.set(x, 2.45, 8.09);
+        this.scene.add(lamp, base);
+        this.beacons.push({ light: l, mat, ph: this.beacons.length * 1.7 });
+      }
     }
     lv.clockAt(...lv.mark('k'));
     lv.clockAt(...lv.mark('l'));
@@ -237,7 +254,7 @@ export class Floor7 extends Game {
     // 伏擊：緊急照明也熄了
     setTimeout(() => {
       sfx.blackout();
-      this.emergency.forEach((l) => (l.intensity = 0));
+      this.setBlackout();
       this.swarmIds.forEach((id, i) => {
         const e = this.enemyById(id);
         this.summon(e, e.def.seatX, e.def.seatZ, 0.6 + i * 0.4);
@@ -280,7 +297,7 @@ export class Floor7 extends Game {
     if (t.has('l3_door')) this.level.setDoorLocked('server', false);
     if (t.has('l3_card')) {
       this.cardProp.visible = false;
-      this.emergency.forEach((l) => (l.intensity = 0));
+      this.setBlackout();
       for (const id of this.swarmIds) {
         const e = this.enemyById(id);
         if (e.alive && !t.has('l3_sig')) e.ambush();
@@ -290,6 +307,92 @@ export class Floor7 extends Game {
       this.signatures = Math.max(this.signatures, 3);
       this.level.setDoorLocked('toStairs', false);
     }
+  }
+
+  private setBlackout(): void {
+    this.blackout = true;
+    this.emergency.forEach((l) => (l.intensity = 0));
+    for (const b of this.beacons) b.mat.color.setHex(0x1a0806);
+  }
+
+  /** 走廊警示燈：像旋轉燈一樣一明一暗 */
+  private updateBeacons(dt: number): void {
+    if (this.blackout) return;
+    this.beaconT += dt;
+    const calm = settings.reduceFlicker;
+    for (const b of this.beacons) {
+      const s = Math.max(0, Math.sin(this.beaconT * (calm ? 1.2 : 2.6) + b.ph));
+      const k = calm ? 0.6 + 0.4 * s : 0.15 + 0.85 * s * s;
+      b.light.intensity = 0.25 + 1.1 * k;
+      b.mat.color.setRGB(0.25 + 0.75 * k, 0.06 + 0.14 * k, 0.04 + 0.06 * k);
+    }
+  }
+
+  /** 離機房越近，伺服器的嗡嗡聲越大 */
+  private updateServerHum(): void {
+    const p = this.player;
+    const dx = Math.max(24 - p.x, 0, p.x - 35);
+    const dz = Math.max(11 - p.z, 0, p.z - 21);
+    const d = Math.hypot(dx, dz);
+    sfx.humLevel(1 + 3 * Math.max(0, 1 - d / 8));
+  }
+
+  /** 檔案室：抽屜偶爾自己滑開，或櫃子裡傳出敲擊聲（在玩家身後、看不到的地方） */
+  private updateDrawers(dt: number): void {
+    for (const d of this.drawers) {
+      if (d.t >= 1) continue;
+      d.t = Math.min(1, d.t + dt / 0.35);
+      const e = 1 - (1 - d.t) * (1 - d.t);
+      d.g.position.set(d.face.x + d.face.fx * d.out * e, 0, d.face.z + d.face.fz * d.out * e);
+    }
+    const p = this.player;
+    if (!this.triggers.has('l3_archive') || p.x > 23 || p.z < 10.5) return;
+    this.drawerT -= dt;
+    if (this.drawerT > 0) return;
+    this.drawerT = 9 + Math.random() * 13;
+    const fwdX = -Math.sin(p.yaw);
+    const fwdZ = -Math.cos(p.yaw);
+    const cand = this.lv.cabinetFaces.filter((f) => {
+      const dx = f.x - p.x;
+      const dz = f.z - p.z;
+      const dist = Math.hypot(dx, dz);
+      return dist > 2.5 && dist < 8 && (dx * fwdX + dz * fwdZ) / dist < 0.3 && !this.usedFaces.has(f);
+    });
+    if (!cand.length) return;
+    const f = cand[Math.floor(Math.random() * cand.length)];
+    const vol = 1 - Math.hypot(f.x - p.x, f.z - p.z) / 10;
+    if (this.drawers.length >= 12 || Math.random() < 0.35) {
+      sfx.cabinetKnock(vol);
+      return;
+    }
+    this.usedFaces.add(f);
+    this.drawers.push({ g: this.makeDrawer(f), face: f, t: 0, out: 0.475 + 0.17 + Math.random() * 0.12 });
+    sfx.drawer(vol);
+  }
+
+  private makeDrawer(f: CabinetFace): THREE.Group {
+    const g = new THREE.Group();
+    const row = Math.floor(Math.random() * 4);
+    const y = row * 0.5 + 0.04;
+    const along = f.fx ? [0.34, 0.8] : [0.8, 0.34];
+    const body = new THREE.Mesh(new THREE.BoxGeometry(along[0], 0.42, along[1]), new THREE.MeshLambertMaterial({ color: 0x4c5356, map: tex.grain }));
+    body.position.y = y + 0.21;
+    const paper = new THREE.Mesh(new THREE.BoxGeometry(along[0] * 0.85, 0.06, along[1] * 0.85), new THREE.MeshLambertMaterial({ color: 0xe6e0cc, map: tex.grain }));
+    paper.position.y = y + 0.44;
+    paper.rotation.y = (Math.random() - 0.5) * 0.25;
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(f.fx ? 0.03 : 0.24, 0.03, f.fx ? 0.24 : 0.03), new THREE.MeshLambertMaterial({ color: 0x9a9ea4 }));
+    handle.position.set(f.fx * (along[0] / 2 + 0.015), y + 0.3, f.fz * (along[1] / 2 + 0.015));
+    g.add(body, paper, handle);
+    // 一開始藏在櫃子裡面
+    g.position.set(f.x, 0, f.z);
+    this.scene.add(g);
+    return g;
+  }
+
+  protected override updateFloorEffects(dt: number): void {
+    this.updateBeacons(dt);
+    this.updateServerHum();
+    this.updateDrawers(dt);
   }
 
   protected override updateFloor(): void {

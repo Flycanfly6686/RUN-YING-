@@ -53,6 +53,38 @@ export function signTexture(text: string): THREE.CanvasTexture {
   });
 }
 
+/** 機櫃燈號：每顆燈有自己的閃爍節奏（t 秒） */
+const LEDS: Array<{ x: number; y: number; c: string; rate: number; ph: number; duty: number }> = [];
+function drawServerGlow(g: CanvasRenderingContext2D, w: number, h: number, t: number): void {
+  if (!LEDS.length)
+    for (let y = 3; y < h - 2; y += 4) {
+      const amber = rnd() < 0.2;
+      LEDS.push({ x: 12, y, c: amber ? '#ffb03d' : '#3dff7a', rate: 0.4 + rnd() * 1.2, ph: rnd(), duty: amber ? 0.5 : 0.85 });
+      if (rnd() < 0.6) LEDS.push({ x: 14, y, c: rnd() < 0.85 ? '#3dff7a' : '#ff4a3d', rate: 3 + rnd() * 9, ph: rnd(), duty: 0.35 + rnd() * 0.4 });
+      if (rnd() < 0.3) LEDS.push({ x: 2 + Math.floor(rnd() * 6), y: y + 1, c: '#2a8cff', rate: 0.15 + rnd() * 0.3, ph: rnd(), duty: 0.7 });
+    }
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, w, h);
+  for (const l of LEDS) {
+    if ((t * l.rate + l.ph) % 1 > l.duty) continue;
+    g.fillStyle = l.c;
+    g.fillRect(l.x, l.y, 1, 1);
+  }
+}
+let serverT = 0;
+let serverStep = 0;
+/** 每幀呼叫：機房燈號閃爍（約 12 fps 重畫一次 16×32 的小貼圖） */
+export function animateServerGlow(dt: number): void {
+  serverT += dt;
+  serverStep += dt;
+  if (serverStep < 1 / 12) return;
+  serverStep = 0;
+  const t = tex.serverGlow;
+  const c = t.image as HTMLCanvasElement;
+  drawServerGlow(c.getContext('2d')!, c.width, c.height, serverT);
+  t.needsUpdate = true;
+}
+
 export const tex = {
   carpet: canvasTexture(32, 32, (g, w, h) => {
     g.fillStyle = '#3b4352';
@@ -412,16 +444,34 @@ export const tex = {
     g.fillRect(1, 1, 14, 2);
   }),
 
-  cabinet: canvasTexture(16, 16, (g, w, h) => {
+  // 檔案櫃：四層抽屜，每層有標籤卡、把手、縫隙與刮痕
+  cabinet: canvasTexture(16, 32, (g, w, h) => {
     g.fillStyle = '#7b8088';
     g.fillRect(0, 0, w, h);
-    g.fillStyle = '#5f646c';
-    g.fillRect(0, 5, w, 1);
-    g.fillRect(0, 10, w, 1);
-    g.fillStyle = '#c9ccd2';
-    g.fillRect(6, 2, 4, 1);
-    g.fillRect(6, 7, 4, 1);
-    g.fillRect(6, 12, 4, 1);
+    speckle(g, w, h, ['#737880', '#848990', '#6d7279'], 0.25);
+    for (let i = 0; i < 4; i++) {
+      const y = i * 8;
+      g.fillStyle = '#4a4e55';
+      g.fillRect(0, y, w, 1);
+      g.fillStyle = '#90959d';
+      g.fillRect(1, y + 1, w - 2, 1);
+      // 標籤卡
+      g.fillStyle = '#5a5f66';
+      g.fillRect(4, y + 2, 8, 3);
+      g.fillStyle = rnd() < 0.8 ? '#e6e0cc' : '#d8c890';
+      g.fillRect(5, y + 3, 6, 1);
+      g.fillStyle = '#7a7466';
+      g.fillRect(5 + Math.floor(rnd() * 3), y + 3, 2, 1);
+      // 把手
+      g.fillStyle = '#2e3136';
+      g.fillRect(5, y + 6, 6, 1);
+      g.fillStyle = '#c9ccd2';
+      g.fillRect(6, y + 5, 4, 1);
+    }
+    // 刮痕、鏽
+    speckle(g, w, h, ['#5b4a3a', '#a2a6ad'], 0.03);
+    g.fillStyle = '#3d4046';
+    g.fillRect(0, h - 1, w, 1);
   }),
 
   // 機櫃：黑色機殼＋綠燈（emissive 用 serverGlow）
@@ -433,15 +483,7 @@ export const tex = {
     g.fillStyle = '#0d0f12';
     for (let y = 3; y < h - 2; y += 4) g.fillRect(2, y, 8, 1);
   }),
-  serverGlow: canvasTexture(16, 32, (g, w, h) => {
-    g.fillStyle = '#000';
-    g.fillRect(0, 0, w, h);
-    for (let y = 3; y < h - 2; y += 4) {
-      g.fillStyle = Math.random() < 0.8 ? '#3dff7a' : '#ffb03d';
-      g.fillRect(12, y, 1, 1);
-      if (Math.random() < 0.5) g.fillRect(14, y, 1, 1);
-    }
-  }),
+  serverGlow: canvasTexture(16, 32, (g, w, h) => drawServerGlow(g, w, h, 0)),
   // 置物櫃（可以躲進去）
   locker: canvasTexture(16, 32, (g, w, h) => {
     g.fillStyle = '#6d7f8c';

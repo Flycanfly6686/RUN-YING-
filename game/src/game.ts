@@ -8,7 +8,7 @@ import { type Input, isTouch } from './input';
 import type { UI, ShopItem } from './ui';
 import { sfx } from './audio';
 import { settings } from './settings';
-import { tex } from './textures';
+import { tex, animateServerGlow } from './textures';
 import { type SaveData, SAVE_VERSION, writeSave, readSave, profile, saveProfile } from './save';
 import { PAY, type Upgrade } from './upgrades';
 import { WEAPONS, WEAPON_ORDER, MELEE, MODS, gunStats, isMelee, usesClip, type WeaponSpec } from './weapons';
@@ -458,6 +458,7 @@ export abstract class Game {
       this.level.exitSignMat.emissiveIntensity = 1;
       for (const e of this.enemies) e.glowEyes = true;
       sfx.startHum();
+      sfx.humLevel(1);
     }
     this.applyBrightness();
   }
@@ -1024,6 +1025,7 @@ export abstract class Game {
     }
     this.impacts = this.impacts.filter((im) => im.t > 0);
     this.updateFloorEffects(dt);
+    animateServerGlow(dt);
   }
 
   /** 擊倒：統計＋加班費 */

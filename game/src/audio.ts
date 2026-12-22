@@ -279,6 +279,30 @@ class Sfx {
     this.tone(160, 0.09, 'sine', 0.35, 70); // 悶擊
   }
   /** 日光燈閃的時候「滋」一聲（很小聲） */
+  /** 抽屜自己滑開：金屬滑軌摩擦＋撞到底的「喀」（vol 隨距離） */
+  drawer(vol = 1): void {
+    const v = Math.max(0.05, Math.min(1, vol));
+    this.noise(0.32, 0.16 * v, 1400, 3);
+    this.noise(0.28, 0.09 * v, 600, 2, 0.03);
+    this.tone(320, 0.25, 'sawtooth', 0.02 * v, 260);
+    this.noise(0.05, 0.4 * v, 2000, 6, 0.3);
+    this.tone(140, 0.12, 'triangle', 0.22 * v, 90, 0.3);
+  }
+  /** 櫃子裡面的敲擊聲（兩三下） */
+  cabinetKnock(vol = 1): void {
+    const v = Math.max(0.05, Math.min(1, vol));
+    for (let i = 0; i < 2 + Math.floor(Math.random() * 2); i++) {
+      this.tone(170 + Math.random() * 30, 0.08, 'triangle', 0.3 * v, 110, i * 0.22);
+      this.noise(0.04, 0.2 * v, 900, 2, i * 0.22);
+    }
+  }
+  /** 嗡嗡聲的大小（1 = 平常；靠近機房會變大） */
+  private humMul = 1;
+  humLevel(mul: number): void {
+    if (!this.hum || !this.ctx || Math.abs(mul - this.humMul) < 0.05) return;
+    this.humMul = mul;
+    this.hum.gain.gain.setTargetAtTime(0.05 * mul, this.ctx.currentTime, 0.4);
+  }
   lampBuzz(): void {
     this.tone(120, 0.06, 'sawtooth', 0.025);
     this.noise(0.03, 0.04, 4000, 2);
@@ -363,6 +387,7 @@ class Sfx {
     osc.start();
     osc2.start();
     this.hum = { osc, osc2, gain };
+    this.humMul = 1;
   }
 
   stopHum(): void {
