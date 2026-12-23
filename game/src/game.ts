@@ -479,6 +479,105 @@ export abstract class Game {
       }
   }
 
+  // ───────────────────── 頭目登場運鏡 ─────────────────────
+  /** 運鏡：鏡頭從 from 移到 to、看的點從 lookFrom 移到 lookTo；結束後停在 to */
+  private cine: {
+    from: THREE.Vector3; to: THREE.Vector3; lookFrom: THREE.Vector3; lookTo: THREE.Vector3;
+    t: number; dur: number; done: (() => void) | null;
+  } | null = null;
+  private cineShake = 0;
+  private cineLook = new THREE.Vector3();
+
+  private updateCine(dt: number): void {
+    // 還沒登場的頭目：藏起來
+    for (const e of this.enemies) {
+      if (e.introHidden && (e as { active?: boolean }).active) e.introHidden = false; // 開打了（讀檔、重來）就不用再藏
+      if (e.introHidden && e.alive) e.mesh.visible = false;
+      if (e.liftY > 0) e.liftY = Math.max(0, e.liftY - dt * 11);
+    }
+    const c = this.cine;
+    if (!c) return;
+    c.t = Math.min(c.dur, c.t + dt);
+    const u = c.t / c.dur;
+    const k = u * u * (3 - 2 * u);
+    const cam = this.camera;
+    cam.position.lerpVectors(c.from, c.to, k);
+    this.cineLook.lerpVectors(c.lookFrom, c.lookTo, k);
+    this.cineShake = Math.max(0, this.cineShake - dt * 2.5);
+    if (this.cineShake > 0 && !settings.reduceFlicker) {
+      const a = this.cineShake * 0.06;
+      cam.position.x += (Math.random() - 0.5) * a;
+      cam.position.y += (Math.random() - 0.5) * a;
+    }
+    cam.lookAt(this.cineLook);
+    if (c.t >= c.dur && c.done) {
+      const d = c.done;
+      c.done = null;
+      d();
+    }
+  }
+
+  /** 鏡頭移動到 pos、看著 look，花 sec 秒 */
+  private camShot(pos: THREE.Vector3, look: THREE.Vector3, sec: number): Promise<void> {
+    const from = this.camera.position.clone();
+    const lookFrom = this.cine ? this.cineLook.clone() : this.camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(3).add(from);
+    return new Promise((res) => {
+      this.cine = { from, to: pos.clone(), lookFrom, lookTo: look.clone(), t: 0, dur: sec, done: res };
+    });
+  }
+
+  /**
+   * 頭目登場：鏡頭轉過去、推近空蕩蕩的位子，頭目從天花板掉下來、出現名字，再回到玩家視角。
+   * 呼叫的樓層接著播自己的台詞、開打。玩家這段時間不能動。
+   */
+  protected async bossEntrance(boss: Enemy & { title: string }, sub: string): Promise<void> {
+    const p = this.player;
+    p.frozen = true;
+    this.cutscene = true;
+    boss.introHidden = true;
+    this.ui.setHudVisible(false);
+    this.ui.cinematic(true);
+    const eye = new THREE.Vector3(p.x, p.eyeY, p.z);
+    let dx = p.x - boss.x;
+    let dz = p.z - boss.z;
+    const dist = Math.hypot(dx, dz) || 1;
+    dx /= dist;
+    dz /= dist;
+    const spot = new THREE.Vector3(boss.x, 1.0 * boss.size, boss.z);
+    // 1) 轉頭看那個空位
+    await this.camShot(eye, spot, 0.7);
+    if (this.dead) return;
+    // 2) 推近（站在頭目和玩家之間，稍微低一點往上看）
+    const near = Math.min(1.9 * boss.size, dist * 0.7);
+    const close = new THREE.Vector3(boss.x + dx * near + dz * 0.5, 1.1, boss.z + dz * near - dx * 0.5);
+    const face = new THREE.Vector3(boss.x, 1.3 * boss.size, boss.z);
+    await this.camShot(close, face, 1.1);
+    if (this.dead) return;
+    await wait(250);
+    // 3) 從天花板掉下來
+    boss.introHidden = false;
+    boss.mesh.visible = true;
+    boss.liftY = 3;
+    sfx.scare();
+    await wait(280);
+    sfx.heavyHit();
+    this.cineShake = 1;
+    // 4) 名字
+    this.ui.bossTitle(boss.title, sub);
+    const push = close.clone().lerp(face, 0.18);
+    void this.camShot(push, face, 2.6);
+    await wait(2700);
+    if (this.dead) return;
+    // 5) 回到玩家視角（面向頭目）
+    const back = new THREE.Vector3(boss.x, p.eyeY - 0.1, boss.z);
+    await this.camShot(eye, back, 0.6);
+    this.cine = null;
+    p.yaw = Math.atan2(-(boss.x - p.x), -(boss.z - p.z));
+    p.pitch = 0.05;
+    this.ui.cinematic(false);
+    this.ui.setHudVisible(true);
+  }
+
   // ───────────────────── 通風管 ─────────────────────
   private ventsReady = false;
   /** 每個通風口都能拆蓋子；拆過的記在 flags（讀檔後還是開的） */
@@ -1408,6 +1507,7 @@ export abstract class Game {
 
     if (this.exec) this.updateExecution(rawDt);
     p.update(rawDt, this.input, this.level);
+    this.updateCine(rawDt);
 
     // 敵人尋路用的距離場
     this.fieldTimer -= dt;

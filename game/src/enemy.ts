@@ -105,6 +105,10 @@ export class Enemy {
   /** 打卡鐘「系統忙碌中」要不要算它 */
   hostile = true;
   isBoss = false;
+  /** 頭目還沒登場：藏起來、打不到（登場運鏡時才現身） */
+  introHidden = false;
+  /** 登場時從上面掉下來：模型往上偏移的高度 */
+  liftY = 0;
   /** 坐著時會發出打字聲 */
   types = true;
   /** 待機時站著（業務、人資長）：用站姿 */
@@ -113,7 +117,7 @@ export class Enemy {
   deathCause = '被永久員工「協助加班」';
 
   protected planeH: number;
-  protected size: number;
+  size: number;
   /** 移動方式；walk＝一般走路 */
   gait: Gait = 'walk';
   /** 可以被分配怪異的移動方式（業務、人資長、頭目不行） */
@@ -505,7 +509,7 @@ export class Enemy {
     const shown = this.gaitShown();
     const geo = shown ? this.gaitGeo! : this.baseGeo;
     if (this.mesh.geometry !== geo) this.mesh.geometry = geo;
-    this.mesh.position.set(this.x, shown ? (this.gf!.h * PXM * this.size) / 2 : this.planeH / 2, this.z);
+    this.mesh.position.set(this.x, (shown ? (this.gf!.h * PXM * this.size) / 2 : this.planeH / 2) + this.liftY, this.z);
     if (shown) {
       const gf = this.gf!;
       if (this.state === 'windup') {

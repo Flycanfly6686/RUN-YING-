@@ -427,6 +427,8 @@ export class FloorB1 extends Game {
     p.pitch = 0.05;
     sfx.handbell();
     this.updateObjective();
+    await this.bossEntrance(this.boss, 'B1 永久員工宿舍　舍監');
+    if (this.dead) return;
     const lines: Array<[string, number]> = [
       ['……又一個晚歸的。', 2400],
       ['熄燈時間過了喔，小穎。', 2600],

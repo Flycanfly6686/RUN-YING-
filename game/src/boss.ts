@@ -28,6 +28,7 @@ export abstract class Boss extends Enemy {
     this.radius = 0.5;
     this.height = 1.65 * size;
     this.state = 'chase';
+    this.introHidden = true;
   }
 
   get frac(): number {

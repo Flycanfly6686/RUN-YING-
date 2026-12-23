@@ -665,6 +665,8 @@ export class Floor12 extends Game {
     sfx.scare();
     this.cutscene = true;
     this.updateObjective();
+    await this.bossEntrance(this.boss, '研發一部　直屬主管');
+    if (this.dead) return;
     // 鏡頭轉向陳組長
     const p = this.player;
     p.frozen = true;

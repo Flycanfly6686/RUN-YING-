@@ -74,7 +74,14 @@ export class UI {
   readonly fadeEl: HTMLElement;
   touchRoot: HTMLElement;
 
+  /** 運鏡用的上下黑邊、頭目名字 */
+  private cine: HTMLElement;
+  private cineTitle: HTMLElement;
   constructor(root: HTMLElement) {
+    this.cine = el('div', 'cine');
+    this.cine.innerHTML = '<i class="bar top"></i><i class="bar bot"></i><div class="btitle"><span class="sub"></span><span class="name"></span><span class="line"></span></div>';
+    root.appendChild(this.cine);
+    this.cineTitle = this.cine.querySelector<HTMLElement>('.btitle')!;
     this.hud = el('div', 'hud hidden');
     this.hud.innerHTML = `
       <div class="hidevignette"></div>
@@ -671,6 +678,20 @@ export class UI {
 ├───┤├─────────────┴──────┤
 │    電梯廳　★你在這裡       │
 └────────────────────────┘</pre>`, onClose);
+  }
+
+  // ───────────────────── 運鏡 ─────────────────────
+  cinematic(on: boolean): void {
+    this.cine.classList.toggle('on', on);
+    if (!on) this.cineTitle.classList.remove('on');
+  }
+  /** 頭目登場：大大的名字＋一行介紹 */
+  bossTitle(name: string, sub: string): void {
+    this.cineTitle.querySelector('.name')!.textContent = name;
+    this.cineTitle.querySelector('.sub')!.textContent = sub;
+    this.cineTitle.classList.remove('on');
+    void this.cineTitle.offsetWidth;
+    this.cineTitle.classList.add('on');
   }
 
   // ───────────────────── HUD ─────────────────────

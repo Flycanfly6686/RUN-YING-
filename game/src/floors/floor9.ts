@@ -362,6 +362,8 @@ export class Floor9 extends Game {
     this.projLight.intensity = 2;
     sfx.doorUnlock();
     this.updateObjective();
+    await this.bossEntrance(this.boss, '業務部　簡報永遠講不完');
+    if (this.dead) return;
     this.ui.subtitle('請坐。今天的議程只有一項——', '林經理', 3);
     await wait(2600);
     this.ui.subtitle('你的離職。我們先來看一下簡報。', '林經理', 3);

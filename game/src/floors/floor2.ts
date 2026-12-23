@@ -248,6 +248,8 @@ export class Floor2 extends Game {
     p.pitch = 0.05;
     this.ceoLight.intensity = 2.2;
     setKpiState('alert');
+    await this.bossEntrance(this.boss, '創AI　創辦人兼執行長');
+    if (this.dead) return;
     sfx.doorUnlock();
     sfx.scare();
     this.updateObjective();
