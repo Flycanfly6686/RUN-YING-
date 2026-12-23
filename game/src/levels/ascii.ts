@@ -61,8 +61,6 @@ export class AsciiLevel extends Level {
     }
     this.buildFurniture();
     this.buildDoors();
-    this.buildVents();
-    this.buildLowPassages();
   }
 
   private static parseDoors(spec: AsciiSpec): Record<string, DoorDef> {
@@ -255,7 +253,15 @@ export class AsciiLevel extends Level {
   }
   flush(): void {
     this.flushProps();
+    // 通風管、塌掉的天花板最後才蓋：樓層自己標的傢俱（床等）都已經標好了
+    if (!this.ventsBuilt) {
+      this.ventsBuilt = true;
+      this.buildVents();
+      this.buildLowPassages();
+    }
   }
+  private ventsBuilt = false;
+
 
   /** 標記位置（第 i 個） */
   mark(c: string, i = 0): [number, number] {

@@ -6,6 +6,20 @@ import { isTouch } from './input';
 import { ViewModel } from './viewmodel';
 import { WEAPONS, type WeaponId } from './weapons';
 
+/** 背包用的武器小圖示（線條 SVG） */
+const wic = (d: string) => `<svg viewBox="0 0 48 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">${d}</svg>`;
+const WEAPON_ICON: Partial<Record<WeaponId, string>> = {
+  cutter: wic('<path d="M4 15h22l4-4H8z"/><path d="M26 15l16-6-12 2"/><path d="M10 13h6"/>'),
+  keyboard: wic('<rect x="4" y="7" width="40" height="11" rx="1"/><path d="M8 11h2M13 11h2M18 11h2M23 11h2M28 11h2M33 11h2M38 11h2M12 15h22"/>'),
+  umbrella: wic('<path d="M4 12h36"/><path d="M40 12c0-5 4-8 4-8M40 12c0 5 4 8 4 8"/><path d="M4 12c0-3 2-4 4-4"/>'),
+  extinguisher: wic('<rect x="8" y="8" width="26" height="10" rx="5"/><path d="M34 13h6l4-4M14 8V5h8"/>'),
+  golf: wic('<path d="M4 6l34 10"/><path d="M38 16l6 1-1 3-6-1z"/>'),
+  stapler: wic('<path d="M4 9h30l4 3H8z"/><path d="M8 12v4h6l2 5h5l-2-5h17v-4"/>'),
+  shredder: wic('<path d="M2 8h30v6H2z"/><path d="M32 9h12v4H32"/><path d="M10 14l-2 7h6l2-7M20 14v4h6"/><path d="M5 11h24"/>'),
+  nailgun: wic('<rect x="10" y="4" width="20" height="9" rx="2"/><path d="M30 8h8v3h-8M38 9h6"/><path d="M16 13l-3 9h6l2-9"/><path d="M22 13v6h6v-6"/><path d="M12 7h6"/>'),
+  toner: wic('<rect x="6" y="7" width="34" height="10" rx="2"/><path d="M40 10h4v4h-4M12 7v10M34 7v10"/>'),
+};
+
 export interface ShopItem {
   id: string;
   name: string;
@@ -134,6 +148,8 @@ export class UI {
     const fresh = el('div', `screen ${cls}`, html);
     this.screen.replaceWith(fresh);
     this.screen = fresh;
+    // 手機：開著選單、手冊、筆記、販賣機時，操控按鈕整組藏起來（不然會擋住）
+    this.touchRoot?.classList.toggle('menu', cls !== 'hidden');
     return fresh;
   }
 
@@ -326,17 +342,18 @@ export class UI {
   showGuide(onBack: () => void, backLabel = '返回'): void {
     const keys: [string, string][] = isTouch
       ? [
-          ['移動', '左下搖桿'],
+          ['移動', '左半邊螢幕：手指按哪裡，搖桿就出現在哪裡'],
           ['轉動視角', '右半螢幕滑動'],
           ['攻擊／射擊', '攻擊鈕（拿訂書機時，準星對到敵人會自動開火）'],
           ['跳躍（跳得上桌子、紙箱）', '跳躍鈕'],
           ['蹲下（鑽通風管、塌掉的天花板；比較不容易被看到）', '蹲下鈕'],
           ['閃避', '閃避鈕（短暫無敵）'],
           ['手電筒', '手電筒鈕'],
-          ['互動・打卡・看筆記', '互動鈕'],
-          ['處決', '處決鈕（敵人「當機」時）'],
+          ['互動・打卡・看筆記', '能互動時，畫面中間會跳出手掌鈕'],
+          ['處決', '敵人「當機」時，畫面中間跳出紅色骷髏鈕'],
           ['換彈', '換彈鈕'],
-          ['切換武器', '換武器鈕'],
+          ['切換武器', '點右上角的武器面板'],
+          ['背包（選要帶的武器）', '右上角背包鈕'],
           ['暫停', '右上角 ❚❚'],
         ]
       : [
@@ -350,7 +367,8 @@ export class UI {
           ['互動・打卡・看筆記・躲櫃子', 'E'],
           ['處決', 'E（敵人「當機」時，優先於互動）'],
           ['換彈', 'R'],
-          ['切換武器', 'Q／數字鍵 1–5（1 連按：輪流切換近戰武器）'],
+          ['切換武器', 'Q／數字鍵 1–5'],
+          ['背包（選要帶的武器：近戰 1、遠程 2）', 'B'],
           ['瞄準／副功能', '右鍵按住（槍：瞄準，鏡頭拉近、更準；雨傘：撐傘擋子彈）'],
           ['高爾夫球桿', '按住左鍵蓄力，放開揮擊'],
           ['投擲碳粉匣', '拿著碳粉匣時按左鍵'],
@@ -359,8 +377,9 @@ export class UI {
     const ctrl = `<table class="guide-keys">${keys.map(([a, k]) => `<tr><td>${a}</td><td><b>${k}</b></td></tr>`).join('')}</table>`;
     const tips: [string, string][] = [
       ['目標', '帶著離職單逃出創AI。畫面上方會顯示目前要去哪裡。'],
-      ['打卡＝存檔', '碰到打卡機會自動存檔，手電筒也會充滿。暫停選單的「儲存遊戲」可以隨時手動存到 5 個欄位之一（被追、頭目戰、躲櫃子時不行）。血量歸零會「被慰留」，從最後一次存檔重來。'],
-      ['手電筒', '照到的同事會變慢。開著會耗電，關掉時會慢慢回充。'],
+      ['打卡＝存檔', '碰到打卡機會自動存檔。暫停選單的「儲存遊戲」可以隨時手動存到 5 個欄位之一（被追、頭目戰、躲櫃子時不行）。血量歸零會「被慰留」，從最後一次存檔重來。'],
+      ['手電筒', '照到的同事會變慢。不耗電，可以一直開著。'],
+      ['背包', '身上只能帶 1 把近戰、2 把遠程，其他的放在背包。撿到新武器時身上滿了，會把同類的另一把放進背包。'],
       ['處決', `把同事打到「當機」後靠近按${isTouch ? '處決鈕' : ' E'}：必定掉補給，加班費 +200。`],
       ['武器', '近戰武器不用彈藥，各樓層撿得到更多把（鍵盤、雨傘、滅火器、球桿）；訂書手槍、碎紙霰彈槍、釘槍、碳粉匣要撿補給。'],
       ['人資長', '打不死，被碰到就是被慰留。躲進置物櫃、關掉手電筒、丟碳粉匣擋住他的視線。'],
@@ -842,6 +861,63 @@ export class UI {
     return this.screen.classList.contains('choice');
   }
 
+  get bagOpen(): boolean {
+    return this.screen.classList.contains('bag');
+  }
+
+  /** 背包：點武器帶上／放下（近戰 1、遠程 2） */
+  showBag(owned: WeaponId[], carried: () => WeaponId[], onToggle: (w: WeaponId) => void, onClose: () => void): () => void {
+    const s = this.open('bag', `
+      <div class="win bagwin">
+        <div class="win-title">背包　<small>身上：近戰 1 把、遠程 2 把</small></div>
+        <div class="win-body">
+          <div class="bag-sec"><div class="bag-h">近戰</div><div class="bag-row melee"></div></div>
+          <div class="bag-sec"><div class="bag-h">遠程</div><div class="bag-row ranged"></div></div>
+          <p class="vend-help">${isTouch ? '點武器：帶上／放回背包' : '點武器：帶上／放回背包　B／Esc 關閉'}</p>
+          <button class="vend-close">關閉</button>
+        </div>
+      </div>`);
+    const tiles = owned.map((w) => {
+      const spec = WEAPONS[w];
+      const t = el('button', 'bag-tile', `<span class="bag-ic">${WEAPON_ICON[w] ?? ''}</span><span class="bag-n">${spec.name}</span><span class="bag-tag"></span>`);
+      t.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onToggle(w);
+        sync();
+      });
+      s.querySelector(spec.kind === 'melee' ? '.bag-row.melee' : '.bag-row.ranged')!.appendChild(t);
+      return { w, t };
+    });
+    const sync = () => {
+      const c = carried();
+      for (const { w, t } of tiles) {
+        const on = c.includes(w);
+        t.classList.toggle('on', on);
+        t.querySelector('.bag-tag')!.textContent = on ? '身上' : '背包';
+      }
+    };
+    sync();
+    let closed = false;
+    const close = () => {
+      if (closed || this.screen !== s) return;
+      closed = true;
+      sfx.back();
+      this.hideScreen();
+      onClose();
+    };
+    s.querySelector('.vend-close')!.addEventListener('click', close);
+    s.addEventListener('click', (e) => {
+      if (e.target === s) close();
+    });
+    setTimeout(() => {
+      if (this.screen !== s) return;
+      this.bindKeys((e) => {
+        if (['KeyB', 'KeyI', 'Escape', 'Backspace'].includes(e.code)) close();
+      });
+    }, 200);
+    return close;
+  }
+
   get shopOpen(): boolean {
     return this.screen.classList.contains('shop');
   }
@@ -854,7 +930,8 @@ export class UI {
         <div class="win-body">
           <p class="vend-pay">加班費餘額：<b>${pay}</b></p>
           <div class="vend-list"></div>
-          <p class="vend-help">${isTouch ? '點選品項購買' : '滑鼠點選或 W／S＋E 購買　Esc 離開'}</p>
+          <p class="vend-help">${isTouch ? '點選品項，再按「確認購買」' : '滑鼠點選或 W／S＋E 購買　Esc 離開'}</p>
+          ${isTouch ? '<button class="vend-confirm" disabled>請先選擇品項</button>' : ''}
           <button class="vend-close">離開</button>
         </div>
       </div>`);
@@ -877,10 +954,29 @@ export class UI {
       r.addEventListener('mousemove', () => sel !== i && setSel(i));
       r.addEventListener('click', (e) => {
         e.stopPropagation();
-        onBuy(it.id, i);
+        // 手機：點一下只是選取，要再按「確認購買」才會買
+        if (isTouch) {
+          setSel(i);
+          armed = true;
+          sfx.menuMove();
+          syncConfirm();
+        } else onBuy(it.id, i);
       });
       list.appendChild(r);
       return r;
+    });
+    let armed = false;
+    const confirm = s.querySelector<HTMLButtonElement>('.vend-confirm');
+    const syncConfirm = () => {
+      if (!confirm) return;
+      const it = items[sel];
+      const ok = armed && it.state === 'buy';
+      confirm.disabled = !ok;
+      confirm.textContent = !armed ? '請先選擇品項' : ok ? `確認購買　${it.name}　$${it.price}` : tag[it.state] || '無法購買';
+    };
+    confirm?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!confirm.disabled) onBuy(items[sel].id, sel);
     });
     const setSel = (i: number) => {
       rows.forEach((r) => r.classList.remove('sel'));
@@ -889,6 +985,7 @@ export class UI {
       rows[sel].scrollIntoView({ block: 'nearest' });
     };
     setSel(sel);
+    syncConfirm();
     let closed = false;
     const close = () => {
       if (closed || this.screen !== s) return;
@@ -928,14 +1025,14 @@ export class UI {
     q('.armor').classList.toggle('empty', st.armor <= 0);
     q('.armor .fill').style.width = `${(st.armor / 50) * 100}%`;
     q('.armor .num').textContent = String(Math.ceil(st.armor));
-    const showBat = st.hasFlashlight && (st.flashlightOn || st.battery < 0.3);
+    const showBat = false;
     q('.battery').classList.toggle('hidden', !showBat);
     q('.battery .fill').style.width = `${st.battery * 100}%`;
     q('.battery .num').textContent = `${Math.floor(st.battery * 100)}%`;
     q('.battery').classList.toggle('low', st.battery < 0.2);
     this.hud.querySelectorAll('.stamps i').forEach((e, i) => e.classList.toggle('on', i < st.signatures));
     const p = q('.prompt');
-    p.textContent = st.prompt ? `${isTouch ? '［互動］' : '［E］'}${st.prompt}` : '';
+    p.textContent = st.prompt ? `${isTouch ? '' : '［E］'}${st.prompt}` : '';
     p.classList.toggle('on', !!st.prompt);
     // 手機：互動、處決鈕只在能用的時候出現
     this.touchRoot.classList.toggle('can-interact', !!st.prompt);

@@ -53,7 +53,21 @@ function widen(rows: string[]): string[] {
   r = dupRow(dupRow(r, 27), 12);
   return r;
 }
-export const MAP_9F = widen(BASE_9F);
+/**
+ * 加寬之後再改的格子（座標是加寬後的）：
+ * 南走廊的通風管（12,30–31）通到牆裡的藏身處（9–15, 32–33）；西邊兩間辦公室之間塌了一段天花板（10,20）
+ */
+function extras(rows: string[]): string[] {
+  const r = rows.map((row) => row.split(''));
+  const set = (x: number, z: number, c: string) => (r[z][x] = c);
+  set(12, 30, '=');
+  set(12, 31, '=');
+  set(12, 29, 'B');
+  for (let z = 32; z <= 33; z++) for (let x = 9; x <= 15; x++) set(x, z, '.');
+  set(10, 20, '_');
+  return r.map((row) => row.join(''));
+}
+export const MAP_9F = extras(widen(BASE_9F));
 /** 舊座標 → 加寬後的座標 */
 export const X = (x: number): number => x + (x >= 3 ? 1 : 0) + (x >= 34 ? 1 : 0);
 export const Z = (z: number): number => z + (z >= 13 ? 1 : 0) + (z >= 28 ? 1 : 0);
@@ -76,6 +90,7 @@ export class Level9 extends AsciiLevel {
     this.paper(([[25.5, 15.5], [28.5, 16.5], [31.5, 15.5], [26.5, 17.5], [30.5, 17.5], [24.5, 18.5]] as Array<[number, number]>).map(([x, z]) => [X(x), Z(z)] as [number, number]), 91);
     this.dirt(30, 99);
     this.sign(signTexture('會議室層'), X(18), 11.5);
+    this.stash(9, 32, 15, 33, 909);
     this.flush();
   }
 }

@@ -95,6 +95,12 @@ export class Floor1 extends Game {
     this.scene.add(this.rain);
     this.level.setDoorLocked('exit', true);
     this.buildInteractables();
+    this.addStash('l6_stash', this.lv.stashNotes[0], '大廳的夜班保全', '保全（識別證掉在睡袋旁邊）',
+      '大廳的音樂一直在播。同一首。我數了三千多遍。<br>' +
+      '門是開的。我出去過一次。外面的街一直是同一個晚上、同一場雨，走到底又回到這扇門。<br>' +
+      '所以我爬進牆裡。至少這裡聽不到音樂。<br><br>' +
+      '<b>電梯有時候會自己往下走。不要跟著它下去。</b>',
+      [['armor', 8.6, 2.4], ['medkit', 13.5, 4.5]]);
   }
 
   private allNotes(): boolean {

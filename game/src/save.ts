@@ -24,6 +24,8 @@ export interface SaveData {
     /** v0.3 起：加班費（販賣機貨幣）與已買的升級 */
     overtimePay?: number;
     upgrades?: string[];
+    /** 放在背包、沒帶在身上的武器 */
+    bag?: string[];
   };
   world: {
     enemiesKilled: string[];

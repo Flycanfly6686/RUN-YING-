@@ -115,6 +115,12 @@ export class Floor9 extends Game {
     this.level.setDoorLocked('toBoss', true);
     this.level.setDoorLocked('toStairs', true);
     this.buildInteractables();
+    this.addStash('l2_stash', this.lv.stashNotes[0], '躲在牆裡的業務', '業務部（名片上的名字被塗掉了）',
+      '季末前我爬進來。他們以為我去拜訪客戶了。<br>' +
+      '林經理每天在會議室裡對著空椅子做簡報。我在牆裡都聽得到。<br>' +
+      '今天他念到我的名字，說我的業績「還有成長空間」。然後全場鼓掌。<br>' +
+      '會議室裡明明沒有人。<br><br><b>他們不會蹲。走廊那邊有一段天花板塌了，從底下鑽過去，他們就追不上。</b>',
+      [['armor', 9.6, 32.4], ['nails', 14.2, 33.4], ['medkit', 10.8, 33.5]]);
   }
 
   private buildCorridorLamps(): void {
@@ -186,7 +192,7 @@ export class Floor9 extends Game {
     const t = this.triggers;
     this.add({ id: 'clock1', ...this.at('k'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l2_clock_1') });
     this.add({ id: 'clock2', ...this.at('l'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l2_clock_2') });
-    this.add({ id: 'vending', ...this.at('m'), r: 1.6, label: () => '員工福利販賣機', act: () => this.openShop() });
+    this.add({ id: 'vending', ...this.at('m'), r: 2.5, label: () => '員工福利販賣機', act: () => this.openShop() });
     // 近戰武器：會議室角落
     this.placeWeapon('umbrella', X(11.5), Z(14.5));
     this.add({

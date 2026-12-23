@@ -254,8 +254,11 @@ export class Level {
           const nz = z + dz;
           const nc = this.inside(nx, nz) ? this.cells[this.idx(nx, nz)] : 1;
           if (nc === 3) continue;
-          if (nc === 1) {
-            // 管壁（蓋住旁邊那格牆的內側）
+          // 地板、或踩得上去的矮東西（墊腳的紙箱）＝管口；其他（牆、床、高櫃）＝管壁
+          const ni = this.inside(nx, nz) ? this.idx(nx, nz) : -1;
+          const open = nc === 0 || (nc === 2 && ni >= 0 && this.top[ni] <= VENT.floor + 0.01);
+          if (!open) {
+            // 管壁（蓋住旁邊那格牆／傢俱的內側）
             const w = new THREE.PlaneGeometry(1, H);
             w.rotateY(dx === 1 ? -Math.PI / 2 : dx === -1 ? Math.PI / 2 : dz === 1 ? Math.PI : 0);
             w.translate(x + 0.5 + dx * 0.495, VENT.floor + H / 2, z + 0.5 + dz * 0.495);
@@ -519,7 +522,11 @@ export class Level {
   readonly wallUsed = new Set<string>();
 
   protected wallPlane(t: THREE.Texture | THREE.Material, w: number, h: number, x: number, y: number, z: number, facing: 'n' | 's' | 'e' | 'w'): THREE.Mesh {
-    this.wallUsed.add(`${Math.floor(x)},${Math.floor(z)}`);
+    // 寬的東西（電梯門、白板）會蓋到好幾格牆：每一格都登記，壁畫才不會疊上去
+    const alongX = facing === 's' || facing === 'n';
+    const c = alongX ? x : z;
+    for (let k = Math.floor(c - w / 2 + 0.02); k <= Math.floor(c + w / 2 - 0.02); k++)
+      this.wallUsed.add(alongX ? `${k},${Math.floor(z)}` : `${Math.floor(x)},${k}`);
     const mat = t instanceof THREE.Material ? t : this.lambert(t);
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
     m.position.set(x, y, z);
@@ -656,6 +663,48 @@ export class Level {
     this.group.add(new THREE.Mesh(mergeGeometries(chairGeos), this.lambert(tex.chair)));
     for (const [m, geos] of scrByMat) this.group.add(new THREE.Mesh(mergeGeometries(geos), m));
   }
+
+  /**
+   * 通風管後面的藏身處（有人在這裡躲過）：睡袋、紙箱桌＋檯燈＋筆電、泡麵碗、寶特瓶、牆上的正字記號。
+   * 房間是格子 x0–x1、z0–z1（含）。回傳筆電的位置（樓層在那裡放日記）。
+   */
+  protected stash(x0: number, z0: number, x1: number, z1: number, seed: number): [number, number] {
+    let st = seed;
+    const r = () => ((st = (st * 16807) % 2147483647) - 1) / 2147483646;
+    const zc = (z0 + z1 + 1) / 2;
+    const len = Math.min(1.8, z1 - z0 + 0.8);
+    // 睡袋（靠西牆）、枕頭、外套
+    this.prop(0x3d5a3a - (seed % 3) * 0x060606, 0.8, 0.12, len, x0 + 0.55, 0, zc);
+    this.prop(0x2e4a2c, 0.82, 0.04, len * 0.3, x0 + 0.55, 0.12, zc + len * 0.3);
+    this.prop(0xd8d4c8, 0.5, 0.12, 0.3, x0 + 0.55, 0.12, zc - len / 2 + 0.2);
+    // 紙箱桌（東北角）、筆電、檯燈
+    const bx = x1 + 0.45;
+    const bz = z0 + 0.5;
+    this.prop(0xb08a58, 0.6, 0.45, 0.5, bx, 0, bz);
+    this.prop(0x202226, 0.34, 0.02, 0.24, bx - 0.05, 0.45, bz + 0.05, 0.2);
+    this.prop(0x2a2a2e, 0.06, 0.3, 0.06, bx + 0.2, 0.45, bz - 0.15);
+    this.prop(0xe8c060, 0.16, 0.08, 0.12, bx + 0.15, 0.72, bz - 0.1);
+    const lamp = new THREE.PointLight(0xffc070, 1.5, 4.5, 1.4);
+    lamp.position.set(bx + 0.1, 0.8, bz + 0.1);
+    this.group.add(lamp);
+    // 吃完的泡麵碗、寶特瓶
+    for (let i = 0; i < 6; i++) {
+      const x = x0 + 1.2 + r() * Math.max(0.5, x1 - x0 - 1.4);
+      const z = z0 + 0.3 + r() * (z1 - z0 + 0.4);
+      if (i < 4) this.prop(0xf2e6c8, 0.13, 0.1, 0.13, x, 0, z, r() * 3);
+      else this.prop(0x9fd0e0, 0.07, 0.24, 0.07, x, 0, z);
+    }
+    // 牆上的正字記號（找一面牆）
+    const ink = new THREE.MeshLambertMaterial({ map: tex.tally, transparent: true, alphaTest: 0.3 });
+    const tx = Math.floor((x0 + x1) / 2) + 0.5;
+    const wz = this.cells[this.idx(Math.floor(tx), z1 + 1)] === 1 ? z1 + 0.99 : z0 + 0.01;
+    this.wallPlane(ink, 1.6, 1.07, tx, 1.4, wz, wz > z1 ? 'n' : 's');
+    const note: [number, number] = [bx - 0.05, bz + 0.45];
+    this.stashNotes.push(note);
+    return note;
+  }
+  /** 藏身處筆電的位置（樓層在那裡放日記） */
+  readonly stashNotes: Array<[number, number]> = [];
 
   // ───────────────────────── 桌面擺設（加班到一半的辦公室） ─────────────────────────
   /** 依顏色收集小方塊，最後每種顏色合併成一個網格（不然幾千個小東西會很慢） */

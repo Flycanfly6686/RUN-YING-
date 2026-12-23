@@ -7,6 +7,9 @@ import { sfx } from './audio';
 import { WEAPONS, WEAPON_ORDER, isMelee, type WeaponId } from './weapons';
 import { isTouch } from './input';
 
+export const MAX_MELEE = 1;
+export const MAX_RANGED = 2;
+
 export type { WeaponId } from './weapons';
 
 export const PLAYER = {
@@ -111,6 +114,41 @@ export class Player {
   flashlightOn = false;
   hasFlashlight = false;
   weapons: string[] = [];
+  /** 放在背包裡、沒帶在身上的武器（身上最多：近戰 1、遠程 2） */
+  bag: string[] = [];
+
+  /** 帶在身上的武器 */
+  get carried(): WeaponId[] {
+    return (this.weapons as WeaponId[]).filter((w) => !this.bag.includes(w));
+  }
+
+  /**
+   * 整理背包：身上近戰只留 1 把、遠程只留 2 把，多的放進背包。
+   * prefer：優先留在身上的武器（剛撿到的）。回傳這次被放進背包的武器。
+   */
+  fixLoadout(prefer?: WeaponId): WeaponId[] {
+    this.bag = this.bag.filter((w) => this.weapons.includes(w));
+    const benched: WeaponId[] = [];
+    const rank = (w: WeaponId) => (w === prefer ? 0 : w === this.current ? 1 : w === this.lastMelee ? 2 : 3 + WEAPON_ORDER.indexOf(w));
+    for (const [melee, max] of [[true, MAX_MELEE], [false, MAX_RANGED]] as const) {
+      const on = this.carried.filter((w) => isMelee(w) === melee).sort((a, b) => rank(a) - rank(b));
+      for (const w of on.slice(max)) {
+        this.bag.push(w);
+        benched.push(w);
+      }
+      if (melee && on.length === 0) {
+        // 一定要有一把近戰
+        const back = (this.weapons as WeaponId[]).filter(isMelee).sort((a, b) => rank(a) - rank(b))[0];
+        if (back) this.bag = this.bag.filter((w) => w !== back);
+      }
+    }
+    if (this.weapons.length && !this.carried.includes(this.current)) {
+      this.current = this.carried.find(isMelee) ?? this.carried[0] ?? 'cutter';
+    }
+    if (isMelee(this.current)) this.lastMelee = this.current;
+    else if (!this.carried.includes(this.lastMelee)) this.lastMelee = this.carried.find(isMelee) ?? 'cutter';
+    return benched;
+  }
   /** 鎖住操作（過場、處決） */
   frozen = false;
   /** 被定身（可以轉頭，不能移動）：歸檔者、躲在櫃子裡 */
@@ -240,7 +278,7 @@ export class Player {
       }
 
       if (this.hasFlashlight && input.consume('flashlight')) {
-        if (this.flashlightOn || this.battery > 0.02) {
+        {
           this.flashlightOn = !this.flashlightOn;
           sfx.menuMove();
         }
@@ -252,13 +290,8 @@ export class Player {
       this.lastMove = 0;
     }
 
-    // 手電筒電量
-    if (this.flashlightOn) {
-      this.battery = Math.max(0, this.battery - this.batteryDrain * dt);
-      if (this.battery <= 0) this.flashlightOn = false;
-    } else {
-      this.battery = Math.min(1, this.battery + PLAYER.batteryRecharge * dt);
-    }
+    // 手電筒不再耗電（v1.21）
+    this.battery = 1;
     this.updateLight(dt);
 
     // 跳躍、站上傢俱、走下桌子（凍結時也讓人落地）

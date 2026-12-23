@@ -8,6 +8,7 @@ export type Action =
   | 'dodge'
   | 'jump'
   | 'flashlight'
+  | 'bag'
   | 'pause'
   | 'reload'
   | 'switch'
@@ -59,6 +60,8 @@ export class Input {
       const map: Record<string, Action> = {
         KeyE: 'interact',
         KeyF: 'flashlight',
+        KeyB: 'bag',
+        KeyI: 'bag',
         Space: 'jump',
         ShiftLeft: 'dodge',
         ShiftRight: 'dodge',
@@ -175,9 +178,12 @@ export class Input {
       aim: ic('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/>'),
       reload: ic('<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>'),
       light: ic('<path d="M8 3h8l-1 6H9z"/><path d="M9 9v11h6V9"/><path d="M12 13v3"/>'),
+      hand: ic('<path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11"/><path d="M11 10V4.5a1.5 1.5 0 0 1 3 0V11"/><path d="M14 10.5V6a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-7 7 6 6 0 0 1-5.2-3L3 14.6a1.5 1.5 0 0 1 2.5-1.6L8 15"/>'),
+      exec: ic('<path d="M12 3c-4.4 0-8 3.2-8 7.5 0 2.6 1.3 4.3 3 5.3V20h10v-4.2c1.7-1 3-2.7 3-5.3C20 6.2 16.4 3 12 3z"/><circle cx="9" cy="11" r="1.6" fill="currentColor"/><circle cx="15" cy="11" r="1.6" fill="currentColor"/><path d="M10 20v-2M14 20v-2"/>'),
+      bag: ic('<path d="M6 8h12l-1 13H7z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/><path d="M9 13h6"/>'),
     };
     wrap.innerHTML = `
-      <div class="stick"><div class="knob"></div></div>
+      <div class="move-zone"><div class="stick"><div class="knob"></div></div></div>
       <div class="look"></div>
       <button class="tbtn t-attack" data-a="attack">${ICON.attack}</button>
       <button class="tbtn t-jump" data-a="jump">${ICON.jump}</button>
@@ -186,23 +192,32 @@ export class Input {
       <button class="tbtn t-aim" data-a="aim">${ICON.aim}</button>
       <button class="tbtn t-reload" data-a="reload">${ICON.reload}</button>
       <button class="tbtn t-light" data-a="flashlight">${ICON.light}</button>
-      <button class="tbtn pill t-interact" data-a="interact">互動</button>
-      <button class="tbtn pill t-execute" data-a="execute">處決</button>
+      <button class="tbtn t-bag" data-a="bag">${ICON.bag}</button>
+      <button class="tbtn pill t-interact" data-a="interact">${ICON.hand}</button>
+      <button class="tbtn pill t-execute" data-a="execute">${ICON.exec}</button>
       <button class="tbtn t-pause" data-a="pause">❚❚</button>`;
     root.appendChild(wrap);
 
+    // 不鎖定式搖桿：左半邊任何地方按下去，搖桿就出現在手指下面；放開回到左下角（淡淡的）
     const stick = wrap.querySelector<HTMLElement>('.stick')!;
     const knob = wrap.querySelector<HTMLElement>('.knob')!;
+    const zone = wrap.querySelector<HTMLElement>('.move-zone')!;
     let stickId: number | null = null;
     let cx = 0;
     let cy = 0;
     const R = 50;
-    stick.addEventListener('touchstart', (e) => {
+    zone.addEventListener('touchstart', (e) => {
+      if (stickId !== null) return;
       const t = e.changedTouches[0];
       stickId = t.identifier;
-      const r = stick.getBoundingClientRect();
-      cx = r.left + r.width / 2;
-      cy = r.top + r.height / 2;
+      cx = t.clientX;
+      cy = t.clientY;
+      const z = zone.getBoundingClientRect();
+      const half = stick.offsetWidth / 2;
+      stick.style.left = `${cx - z.left - half}px`;
+      stick.style.top = `${cy - z.top - half}px`;
+      stick.style.bottom = 'auto';
+      stick.classList.add('active');
       e.preventDefault();
     }, { passive: false });
     const moveStick = (e: TouchEvent) => {
@@ -228,11 +243,15 @@ export class Input {
         this.stickX = 0;
         this.stickY = 0;
         knob.style.transform = '';
+        stick.style.left = '';
+        stick.style.top = '';
+        stick.style.bottom = '';
+        stick.classList.remove('active');
       }
     };
-    stick.addEventListener('touchmove', moveStick, { passive: false });
-    stick.addEventListener('touchend', endStick);
-    stick.addEventListener('touchcancel', endStick);
+    zone.addEventListener('touchmove', moveStick, { passive: false });
+    zone.addEventListener('touchend', endStick);
+    zone.addEventListener('touchcancel', endStick);
 
     // 右半螢幕滑動轉視角
     const look = wrap.querySelector<HTMLElement>('.look')!;

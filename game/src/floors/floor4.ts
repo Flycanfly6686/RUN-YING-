@@ -170,7 +170,7 @@ export class Floor4 extends Game {
     const t = this.triggers;
     this.add({ id: 'clock1', ...this.at('k'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l4_clock_1') });
     this.add({ id: 'clock2', ...this.at('l'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l4_clock_2') });
-    this.add({ id: 'vending', ...this.at('m'), r: 1.6, label: () => '員工福利販賣機', act: () => this.openShop() });
+    this.add({ id: 'vending', ...this.at('m'), r: 2.5, label: () => '員工福利販賣機', act: () => this.openShop() });
     // 通風管後面的藏身處：筆電上留著的日記
     this.add({
       id: 'hideout_log', x: 18.85, z: 24.9, r: 1.4,

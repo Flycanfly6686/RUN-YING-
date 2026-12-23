@@ -20,7 +20,7 @@ export const PAY = {
 export const SHOP_12F: Upgrade[] = [
   { id: 'raise', name: '年度調薪 1%', desc: '訂書機彈匣 12 → 16', price: 400 },
   { id: 'tools', name: '效率工具補助', desc: '換彈時間縮短約 30%', price: 300 },
-  { id: 'energy', name: '節能補助', desc: '手電筒 90 → 120 秒', price: 300 },
+  { id: 'energy', name: '加班誤餐費', desc: '撿到的血量、急救箱效果 +50%', price: 300 },
   { id: 'trip', name: '員工旅遊', desc: '本年度取消', price: 0, soldOut: true, soldOutText: '「員工旅遊：本年度取消。感謝您的體諒。」' },
 ];
 
@@ -36,7 +36,7 @@ export const SHOP_9F: Upgrade[] = [
 export const SHOP_7F: Upgrade[] = [
   { id: 'health', name: '健康檢查補助', desc: '血量上限 100 → 120', price: 500 },
   { id: 'bonus', name: '績效獎金', desc: '處決的加班費 +50%', price: 400 },
-  { id: 'energy', name: '節能補助', desc: '手電筒 90 → 120 秒', price: 300 },
+  { id: 'energy', name: '加班誤餐費', desc: '撿到的血量、急救箱效果 +50%', price: 300 },
   { id: 'trip', name: '員工旅遊', desc: '本年度取消', price: 0, soldOut: true, soldOutText: '「員工旅遊：本年度取消。明年也是。」' },
 ];
 

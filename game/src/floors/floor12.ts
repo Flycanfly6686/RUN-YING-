@@ -124,6 +124,12 @@ export class Floor12 extends Game {
     }
     for (const d of [...ENEMY_DEFS, ...PROLOGUE_ONLY]) this.addEnemy(d);
     // 陳組長：坐在自己的辦公桌前
+    this.addStash('l1_stash', this.level.stashNotes[0], '比你早一步離職的人', '前研發一部工程師',
+      '我交了離職單的那天晚上，陳組長說：「交接完再走。」<br>' +
+      '交接文件寫了 300 頁。他說不夠。<br>' +
+      '後來我發現，大家都不會彎腰。桌子底下、通風管裡、塌掉的天花板下面——他們都進不來。<br><br>' +
+      '<b>蹲下（C）就鑽得進去。祝你好運，小穎。你的位子我幫你擦過了。</b>',
+      [['armor', 23.6, -19.6], ['medkit', 27.4, -18.5]]);
     this.boss = this.addCustomEnemy(new ChenBoss(14.5, -24.4));
     this.scene.add(this.boss.fx);
     this.boss.onEvent = (ev) => this.onBossEvent(ev);
@@ -329,7 +335,7 @@ export class Floor12 extends Game {
       },
     });
     add({ id: 'clock', x: 36.5, z: 1.9, r: 1.5, label: () => (isPro() ? null : '打卡'), act: () => this.clockIn('l1_clock_1') });
-    add({ id: 'vending', x: 37.7, z: 3.5, r: 1.6, label: () => (isPro() ? null : '員工福利販賣機'), act: () => this.openShop() });
+    add({ id: 'vending', x: 37.7, z: 3.5, r: 2.5, label: () => (isPro() ? null : '員工福利販賣機'), act: () => this.openShop() });
     // 近戰武器：G 區入口的地上（全員起立前撿得到）
     this.placeWeapon('keyboard', 25.5, -7.5);
     // ── E 影印室 ──

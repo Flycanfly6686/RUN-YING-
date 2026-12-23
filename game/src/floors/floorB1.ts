@@ -241,7 +241,7 @@ export class FloorB1 extends Game {
     const t = this.triggers;
     this.add({ id: 'clock1', ...this.at('k'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l7_clock_1') });
     this.add({ id: 'clock2', ...this.at('l'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l7_clock_2') });
-    this.add({ id: 'vending', ...this.at('m'), r: 1.6, label: () => '員工福利販賣機', act: () => this.openShop() });
+    this.add({ id: 'vending', ...this.at('m'), r: 2.5, label: () => '員工福利販賣機', act: () => this.openShop() });
     this.add({
       id: 'elevator_in', x: 3.5, z: 1.8, r: 1.4,
       label: () => '電梯',

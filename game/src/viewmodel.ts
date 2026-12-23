@@ -77,6 +77,15 @@ function box(
   return m;
 }
 
+/** 圓柱（預設直立；rx＝π/2 變成前後向，rz＝π/2 變成左右向） */
+function cyl(parent: THREE.Object3D, r: number, h: number, color: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 10), mat(color));
+  m.position.set(x, y, z);
+  m.rotation.set(rx, ry, rz);
+  parent.add(m);
+  return m;
+}
+
 const SKIN = 0xf1c7a1;
 const SLEEVE = 0x8ea9c9;
 const CUFF = 0xe9eef4;
@@ -269,19 +278,34 @@ export function buildWeaponModel(id: WeaponId, hands = true): WeaponModel {
       break;
     }
     case 'nailgun': {
-      // 釘槍：黃色工具槍＋加長槍管＋斜插的釘條
-      box(g, 0.085, 0.11, 0.3, 0xf0bf2a, 0, 0.065, -0.09);
-      box(g, 0.088, 0.045, 0.1, 0x202124, 0, 0.1, 0.02);
-      box(g, 0.09, 0.02, 0.3, 0x202124, 0, 0.005, -0.09);
-      box(g, 0.052, 0.06, 0.18, 0x2a2a2d, 0, 0.04, -0.31); // 槍管
-      box(g, 0.036, 0.036, 0.05, 0xc9cdd3, 0, 0.035, -0.42);
-      box(g, 0.02, 0.02, 0.06, 0xf0bf2a, 0, 0.08, -0.33); // 上方導軌
-      box(g, 0.054, 0.13, 0.066, 0x1c1c1f, 0, -0.06, 0.045, -0.2); // 握把
-      box(g, 0.095, 0.055, 0.13, 0x1c1c1f, 0, -0.135, 0.06); // 電池
-      box(g, 0.097, 0.014, 0.132, 0xf0bf2a, 0, -0.12, 0.06);
+      // 釘槍（v1.21 改版）：青綠色氣動釘槍，前面一支橘色高壓氣缸，左側掛一個捲釘鼓，屁股接橘色氣管
+      // 跟碎紙機（灰色大方盒）一眼就分得出來：細長、圓的零件多、顏色是青綠＋橘
+      const TEAL = 0x17998f;
+      const TEAL_D = 0x0d5f59;
+      const ORANGE = 0xff7a1a;
+      box(g, 0.06, 0.06, 0.3, TEAL, 0, 0.055, -0.08); // 機身（細長）
+      box(g, 0.064, 0.014, 0.3, TEAL_D, 0, 0.088, -0.08); // 上緣
+      cyl(g, 0.05, 0.11, ORANGE, 0, 0.085, -0.22); // 直立的高壓氣缸
+      cyl(g, 0.054, 0.02, 0x1c1c1f, 0, 0.145, -0.22); // 氣缸頂蓋
+      cyl(g, 0.054, 0.016, 0x1c1c1f, 0, 0.028, -0.22);
+      box(g, 0.012, 0.024, 0.012, 0xff3030, 0.045, 0.11, -0.22, 0, 0, 0, true); // 氣壓警示燈
+      box(g, 0.028, 0.028, 0.24, 0xc9cdd3, 0, 0.035, -0.33); // 細長擊釘槍管
+      box(g, 0.05, 0.012, 0.03, 0xc9cdd3, 0, 0.052, -0.44); // 安全頂桿（U 字）
+      box(g, 0.012, 0.05, 0.03, 0xc9cdd3, 0.02, 0.035, -0.44);
+      box(g, 0.012, 0.05, 0.03, 0xc9cdd3, -0.02, 0.035, -0.44);
+      box(g, 0.05, 0.13, 0.064, 0x1c1c1f, 0, -0.055, 0.045, -0.2); // 握把
+      box(g, 0.052, 0.03, 0.066, ORANGE, 0, -0.005, 0.03, -0.2); // 握把上的橘色護套
+      box(g, 0.012, 0.012, 0.07, TEAL_D, 0, -0.035, -0.03); // 扳機護弓
+      box(g, 0.01, 0.03, 0.01, 0xb5b9bf, 0, -0.02, -0.02); // 扳機
+      // 屁股的快速接頭＋往下垂的氣管
+      cyl(g, 0.012, 0.03, 0xb08a2a, 0, -0.125, 0.085, Math.PI / 2);
+      for (let i = 0; i < 3; i++) box(g, 0.018, 0.018, 0.04, ORANGE, 0, -0.14 - i * 0.03, 0.1 + i * 0.012, -0.9);
       const mag = new THREE.Group();
-      box(mag, 0.03, 0.045, 0.24, 0xe2671e, 0, -0.04, -0.2, 0.35); // 釘條
-      box(mag, 0.032, 0.015, 0.24, 0xc5c9cf, 0, -0.015, -0.2, 0.35);
+      // 左側的捲釘鼓（換彈時拆下來）
+      cyl(mag, 0.07, 0.045, 0xd23b2a, -0.06, -0.005, -0.2, 0, 0, Math.PI / 2);
+      cyl(mag, 0.05, 0.047, 0xd8dce2, -0.06, -0.005, -0.2, 0, 0, Math.PI / 2); // 一圈釘子
+      cyl(mag, 0.018, 0.05, 0x1c1c1f, -0.06, -0.005, -0.2, 0, 0, Math.PI / 2);
+      box(mag, 0.03, 0.02, 0.06, 0xd8dce2, -0.03, 0.02, -0.24); // 進釘口
       g.add(mag);
       m.mag = mag;
       // 改裝：前握把、高速電池、加長槍管
@@ -293,8 +317,8 @@ export function buildWeaponModel(id: WeaponId, hands = true): WeaponModel {
       box(bat, 0.11, 0.07, 0.15, 0x1d3a6a, 0, -0.14, 0.06);
       glowBox(bat, 0.112, 0.012, 0.152, 0x5fd8ff, 0, -0.11, 0.06);
       // 槍身上方的電量燈條
-      box(bat, 0.05, 0.016, 0.09, 0x202124, 0, 0.128, 0.0);
-      for (let i = 0; i < 4; i++) glowBox(bat, 0.012, 0.01, 0.016, 0x5fd8ff, -0.018 + i * 0.012, 0.14, 0.0);
+      box(bat, 0.05, 0.016, 0.09, 0x202124, 0, 0.095, 0.0);
+      for (let i = 0; i < 4; i++) glowBox(bat, 0.012, 0.01, 0.016, 0x5fd8ff, -0.018 + i * 0.012, 0.107, 0.0);
       const brl = modPart(g, 'mod_nailgun_barrel');
       box(brl, 0.046, 0.046, 0.15, 0x3a3a3e, 0, 0.035, -0.51);
       for (let i = 0; i < 3; i++) glowBox(brl, 0.05, 0.05, 0.01, 0xff4a4a, 0, 0.035, -0.46 - i * 0.04);

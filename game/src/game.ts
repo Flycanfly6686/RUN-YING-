@@ -2,7 +2,7 @@
 // 每層樓繼承 Game（floors/floorXX.ts），只寫該層的劇情、物件與觸發事件。
 import * as THREE from 'three';
 import { WALL_H, type Level } from './level';
-import { Player, PLAYER, type WeaponId } from './player';
+import { Player, PLAYER, MAX_MELEE, MAX_RANGED, type WeaponId } from './player';
 import { Enemy, type EnemyDef, type EnemyHost, type ProjKind } from './enemy';
 import { type Input, isTouch } from './input';
 import type { UI, ShopItem } from './ui';
@@ -302,8 +302,10 @@ export abstract class Game {
   }
 
   protected addPickup(id: string, kind: PickupKind, x: number, z: number, saved: boolean): void {
+    // 手電筒不耗電了：舊的電池改成血量
+    if (kind === 'battery') kind = 'health';
     const t =
-      kind === 'battery' ? tex.battery
+      false ? tex.battery
       : kind === 'ammo' ? tex.ammo
       : kind === 'paper' ? tex.paperBale
       : kind === 'nails' ? tex.nails
@@ -319,6 +321,12 @@ export abstract class Game {
     this.pickups.push({ id, kind, x, z, mesh, taken: false, saved });
   }
 
+  /** 通風管後面的藏身處：筆電上的日記＋留下來的補給 */
+  protected addStash(id: string, at: [number, number], title: string, author: string, body: string, items: Array<[PickupKind, number, number]>): void {
+    this.add({ id: `${id}_log`, x: at[0], z: at[1], r: 1.4, label: () => '看 筆電上的文字檔', act: () => this.openNote(title, author, body) });
+    items.forEach(([k, x, z], i) => this.addPickup(`${id}_${i}`, k, x, z, true));
+  }
+
   protected add(i: Interactable): void {
     this.interactables.push(i);
   }
@@ -330,14 +338,16 @@ export abstract class Game {
     const p = this.player;
     let text = '';
     if (pk.kind === 'medkit') {
-      p.hp = Math.min(p.maxHp, p.hp + 25);
-      text = '急救箱 +25';
+      const n = p.upgrades.has('energy') ? 38 : 25;
+      p.hp = Math.min(p.maxHp, p.hp + n);
+      text = `急救箱 +${n}`;
     } else if (pk.kind === 'health') {
-      p.hp = Math.min(p.maxHp, p.hp + 15);
-      text = '血量 +15';
+      const n = p.upgrades.has('energy') ? 22 : 15;
+      p.hp = Math.min(p.maxHp, p.hp + n);
+      text = `血量 +${n}`;
     } else if (pk.kind === 'battery') {
       p.battery = Math.min(1, p.battery + (pk.saved ? 0.4 : 0.2));
-      text = '電池';
+      text = '';
     } else if (pk.kind === 'armor') {
       p.armor = Math.min(PLAYER.maxArmor, p.armor + 25);
       text = '識別證套：護甲 +25';
@@ -373,6 +383,7 @@ export abstract class Game {
       current: p.current,
       overtimePay: p.overtimePay,
       upgrades: [...p.upgrades],
+      bag: [...p.bag],
     };
   }
 
@@ -389,6 +400,9 @@ export abstract class Game {
     }
     p.current = (d.current as WeaponId) ?? 'cutter';
     if (!p.weapons.includes(p.current)) p.current = (p.weapons[0] as WeaponId) ?? 'cutter';
+    p.bag = [...(d.bag ?? [])];
+    if (isMelee(p.current)) p.lastMelee = p.current;
+    p.fixLoadout();
     p.overtimePay = d.overtimePay ?? 0;
     p.upgrades.clear();
     (d.upgrades ?? []).forEach((u) => p.upgrades.add(u));
@@ -663,17 +677,22 @@ export abstract class Game {
       p.weapons.push(w);
       p.weapons.sort((a, b) => WEAPON_ORDER.indexOf(a as WeaponId) - WEAPON_ORDER.indexOf(b as WeaponId));
     }
+    p.bag = p.bag.filter((x) => x !== w);
+    const benched = p.fixLoadout(w);
     if (usesClip(w)) p.ammo[w].clip = p.clipSizeOf(w);
     p.addAmmo(w, reserve);
     this.switchWeapon(w, true);
     sfx.pickup();
-    if (hint) this.ui.hint(hint, 5);
+    if (benched.length) {
+      const names = benched.map((b) => WEAPONS[b].name).join('、');
+      this.ui.hint(`${hint ? hint + '　' : ''}身上只能帶 1 把近戰、2 把遠程：${names}放進背包了（${isTouch ? '右上角背包' : 'B 鍵'}可以換）`, 6);
+    } else if (hint) this.ui.hint(hint, 5);
   }
 
   protected switchWeapon(w: WeaponId, silent = false): void {
     this.input.setAimToggle(false);
     const p = this.player;
-    if (!p.weapons.includes(w) || (p.current === w && !silent)) return;
+    if (!p.carried.includes(w) || (p.current === w && !silent)) return;
     p.current = w;
     if (isMelee(w)) p.lastMelee = w;
     p.reloadT = 0;
@@ -688,7 +707,7 @@ export abstract class Game {
     const p = this.player;
     // 1：近戰（有好幾把時輪流切換）；2–5：槍與碳粉匣
     if (this.input.consume('w1')) {
-      const own = MELEE.filter((w) => p.weapons.includes(w));
+      const own = MELEE.filter((w) => p.carried.includes(w));
       if (own.length) {
         const next = isMelee(p.current) ? own[(own.indexOf(p.current) + 1) % own.length] : own.includes(p.lastMelee) ? p.lastMelee : own[0];
         if (next !== p.current) this.switchWeapon(next);
@@ -700,10 +719,12 @@ export abstract class Game {
       const w = WEAPON_ORDER.find((id) => WEAPONS[id].slot === i + 2);
       if (w) this.switchWeapon(w);
     });
-    if (this.input.consume('switch') && p.weapons.length > 1) {
-      const i = p.weapons.indexOf(p.current);
-      this.switchWeapon(p.weapons[(i + 1) % p.weapons.length] as WeaponId);
+    const carried = p.carried;
+    if (this.input.consume('switch') && carried.length > 1) {
+      const i = carried.indexOf(p.current);
+      this.switchWeapon(carried[(i + 1) % carried.length]);
     }
+    if (this.input.consume('bag') && p.weapons.length) this.openBag();
     if (this.input.consume('reload')) this.startReload();
   }
 
@@ -908,7 +929,7 @@ export abstract class Game {
     this.scene.add(mesh);
     const sp = 11;
     this.projectiles.push({ mesh, x: o.x, y: o.y - 0.1, z: o.z, vx: d.x * sp, vy: d.y * sp + 3, vz: d.z * sp, dmg: WEAPONS.toner.damage, life: 2.5, cause: '', toner: true });
-    if (p.reserve <= 0 && p.weapons.length > 1) setTimeout(() => this.switchWeapon(p.weapons.includes(p.lastMelee) ? p.lastMelee : 'cutter', true), 400);
+    if (p.reserve <= 0 && p.carried.length > 1) setTimeout(() => this.switchWeapon(p.carried.includes(p.lastMelee) ? p.lastMelee : p.carried[0], true), 400);
   }
 
   protected explodeToner(x: number, z: number): void {
@@ -1218,6 +1239,7 @@ export abstract class Game {
     this.impacts = this.impacts.filter((im) => im.t > 0);
     this.updateFloorEffects(dt);
     this.crawlHint(dt);
+    this.setupVents();
     animateServerGlow(dt);
   }
 
@@ -1236,6 +1258,48 @@ export abstract class Game {
     const v = Math.round(n * bonus);
     this.player.overtimePay += v;
     this.ui.payPopup(v);
+  }
+
+  // ───────────────────── 背包 ─────────────────────
+  /** 背包：選要帶在身上的武器（近戰 1、遠程 2） */
+  protected openBag(): void {
+    sfx.menuMove();
+    this.input.clear();
+    if (!this.cursorFree) {
+      this.cursorFree = true;
+      this.cb.setCursor?.(true);
+    }
+    const p = this.player;
+    this.closeNote = this.ui.showBag(
+      p.weapons as WeaponId[],
+      () => p.carried,
+      (w) => this.toggleCarry(w),
+      this.onModalClosed,
+    );
+  }
+
+  /** 背包裡點一把武器：帶上（同類滿了就換掉同類最後拿的那把）或放回背包 */
+  protected toggleCarry(w: WeaponId): void {
+    const p = this.player;
+    const melee = isMelee(w);
+    if (p.carried.includes(w)) {
+      // 近戰至少要帶一把：近戰只能用換的
+      if (melee) return sfx.empty();
+      p.bag.push(w);
+    } else {
+      const same = p.carried.filter((x) => isMelee(x) === melee);
+      const max = melee ? MAX_MELEE : MAX_RANGED;
+      if (same.length >= max) {
+        // 換掉同類裡不是手上的那把
+        const out = same.find((x) => x !== p.current) ?? same[0];
+        p.bag.push(out);
+      }
+      p.bag = p.bag.filter((x) => x !== w);
+    }
+    p.fixLoadout();
+    if (!p.carried.includes(p.current)) this.switchWeapon(p.carried.find(isMelee) ?? p.carried[0], true);
+    else this.ui.setViewmodel(p.current);
+    sfx.menuMove();
   }
 
   // ───────────────────── 販賣機 ─────────────────────
@@ -1486,7 +1550,7 @@ export abstract class Game {
     }
     if (this.closeNote) {
       // 筆記開著時遊戲暫停；左鍵／互動鍵也能關閉（販賣機的 E 是「購買」，由介面處理）
-      const shop = this.ui.shopOpen;
+      const shop = this.ui.shopOpen || this.ui.bagOpen;
       const click = this.input.consume('attack');
       const use = this.input.consume('interact');
       this.input.consume('jump');
@@ -1612,7 +1676,7 @@ export abstract class Game {
           return sp2 * (Math.tan((68 * Math.PI) / 360) / Math.tan((this.camera.fov * Math.PI) / 360));
         })(),
         pay: p.overtimePay,
-        owned: p.weapons,
+        owned: p.carried,
         clipSize: p.clipSize,
         tracker: this.tracker,
       },
@@ -1935,11 +1999,11 @@ export abstract class Game {
       // GDD §6.2：彈藥 50%／血量 30%／電池 20%；血量低於 30 時血量 60%
       const r = Math.random();
       const healthChance = p.hp < 30 ? 0.6 : 0.3;
-      const guns = p.weapons.filter((w) => AMMO_KIND[w as WeaponId]) as WeaponId[];
+      const guns = p.carried.filter((w) => AMMO_KIND[w]);
       const ammoW = AMMO_KIND[p.current] ? p.current : guns[Math.floor(Math.random() * guns.length)];
       if (r < healthChance) kind = 'health';
-      else if (!ammoW) kind = 'battery';
-      else kind = r < healthChance + (1 - healthChance) * (5 / 7) ? AMMO_KIND[ammoW]! : 'battery';
+      else if (!ammoW) kind = 'health';
+      else kind = r < 0.85 ? AMMO_KIND[ammoW]! : 'armor';
     }
     this.addPickup(`drop_${this.dropSeq++}`, kind, e.x, e.z, false);
   }
@@ -1962,6 +2026,8 @@ export abstract class Game {
       if (d > it.r) continue;
       const facing = d < 0.3 ? 1 : (dx * f.x + dz * f.z) / d;
       if (facing < 0.25) continue;
+      // 範圍比較大的（販賣機）要看得到，不然隔壁房間也會跳提示
+      if (it.r > 2 && !this.level.lineOfSight(p.x, p.z, it.x, it.z)) continue;
       const score = d - facing;
       if (score < bestScore) {
         bestScore = score;
@@ -1984,7 +2050,11 @@ export abstract class Game {
         const w = AMMO_OF[pk.kind];
         if (w && (!p.weapons.includes(w) && w !== 'toner')) continue;
         if (w && p.ammo[w].reserve >= WEAPONS[w].maxReserve) continue;
-        if (w === 'toner' && !p.weapons.includes('toner')) p.weapons.push('toner');
+        if (w === 'toner' && !p.weapons.includes('toner')) {
+          p.weapons.push('toner');
+          // 身上滿了就直接放背包
+          if (p.carried.filter((x) => !isMelee(x)).length > MAX_RANGED) p.bag.push('toner');
+        }
         this.takePickup(pk);
       }
     }

@@ -168,6 +168,14 @@ export class Level12 extends Level {
     this.solid(27, 13);
     this.solid(27, 3);
     this.solid(1, -15, 2, -15);
+    // 通風管：G 區北牆（影印機旁邊）往北爬進牆裡的藏身處（x 23–27、z -20～-18）
+    this.markVent(26, -16);
+    this.markVent(26, -17);
+    for (let z = -20; z <= -18; z++) for (let x = 23; x <= 27; x++) this.cells[this.idx(x, z)] = 0;
+    this.solid(26, -15); // 墊腳的紙箱
+    this.setTop(26, -15, 1.0);
+    // 電梯廳和 C 區之間塌了一段天花板（蹲著鑽過去）
+    this.markLow(24, 15);
   }
 
   // ───────────────────────── 建模 ─────────────────────────
@@ -178,6 +186,11 @@ export class Level12 extends Level {
       skipLight: (x, z) => z === 14 || (x === 28 && z < 15),
     });
     this.floorPatch(tex.lino, 29, -10, 10, 10); // 影印室：灰色塑膠地板
+    this.buildVents();
+    this.buildLowPassages();
+    this.box(tex.box, 0.9, 1.0, 0.9, 26.5, -14.5);
+    this.stash(23, -20, 27, -18, 1212);
+    this.flushProps();
     this.floorPatch(tex.pantryFloor, 29, 1, 10, 14); // 茶水間磁磚
     this.floorPatch(tex.lino, 1, -26, 6, 10); // 樓梯間
 

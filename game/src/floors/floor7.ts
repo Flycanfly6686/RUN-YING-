@@ -111,6 +111,12 @@ export class Floor7 extends Game {
     this.level.setDoorLocked('server', true);
     this.level.setDoorLocked('toStairs', true);
     this.buildInteractables();
+    this.addStash('l3_stash', this.lv.stashNotes[0], '把自己歸檔的人', '檔案室（編號 7F-0000）',
+      '我把自己的人事資料抽出來燒掉了。不存在的文件，他們找不到。<br>' +
+      '晚上那些櫃子會自己打開，一格一格地找。找我。<br>' +
+      '我在通風管裡聽著抽屜開關的聲音，數到天亮。<br><br>' +
+      '<b>檔案櫃中間那條走道塌了。蹲下去鑽，檔案櫃後面的東西過不來。</b>',
+      [['armor', 9.6, 3.4], ['battery', 15.5, 5.4], ['medkit', 12.5, 5.5]]);
   }
 
   private at(c: string): { x: number; z: number } {
@@ -127,7 +133,7 @@ export class Floor7 extends Game {
     const t = this.triggers;
     this.add({ id: 'clock1', ...this.at('k'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l3_clock_1') });
     this.add({ id: 'clock2', ...this.at('l'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l3_clock_2') });
-    this.add({ id: 'vending', ...this.at('m'), r: 1.6, label: () => '員工福利販賣機', act: () => this.openShop() });
+    this.add({ id: 'vending', ...this.at('m'), r: 2.5, label: () => '員工福利販賣機', act: () => this.openShop() });
     // 近戰武器：機房牆邊
     this.placeWeapon('extinguisher', 33.5, 12.5);
     this.add({
