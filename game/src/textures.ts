@@ -499,6 +499,18 @@ export const tex = {
     g.fillRect(5, 16, 1, 3);
     g.fillRect(10, 16, 1, 3);
   }),
+  // 置物櫃的側面、背面、頂面：素面鋼板
+  lockerSide: canvasTexture(16, 32, (g, w, h) => {
+    g.fillStyle = '#62737f';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#56656f';
+    g.fillRect(0, 0, w, 1);
+    g.fillRect(0, h - 2, w, 2);
+    g.fillRect(0, 0, 1, h);
+    g.fillRect(w - 1, 0, 1, h);
+    g.fillStyle = '#6b7c88';
+    g.fillRect(3, 10, 1, 12);
+  }),
   // 業務的名片（飛行道具）
   bizcard: canvasTexture(12, 8, (g) => {
     g.fillStyle = '#f4f1e8';

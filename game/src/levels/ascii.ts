@@ -81,15 +81,19 @@ export class AsciiLevel extends Level {
 
   /** 朝向最近的走道（用在販賣機、置物櫃） */
   private openSide(x: number, z: number): [number, number] {
-    for (const [dx, dz] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+    const free = (dx: number, dz: number) => {
       const c = this.ch(x + dx, z + dz);
-      if (!SOLID.includes(c) && c !== '#' && c !== ' ' && c !== 'P') return [dx, dz];
-    }
+      return !SOLID.includes(c) && c !== '#' && c !== ' ' && c !== 'P';
+    };
+    const dirs: Array<[number, number]> = [[0, 1], [0, -1], [1, 0], [-1, 0]];
+    // 背靠牆的那一面優先：門朝牆的反方向
+    for (const [dx, dz] of dirs) if (free(dx, dz) && this.ch(x - dx, z - dz) === '#') return [dx, dz];
+    for (const [dx, dz] of dirs) if (free(dx, dz)) return [dx, dz];
     return [0, 1];
   }
 
   private buildFurniture(): void {
-    const geos: Record<string, THREE.BufferGeometry[]> = { T: [], B: [], C: [], S: [], L: [] };
+    const geos: Record<string, THREE.BufferGeometry[]> = { T: [], B: [], C: [], S: [] };
     const add = (k: string, w: number, h: number, d: number, x: number, z: number) => {
       const g = new THREE.BoxGeometry(w, h, d);
       g.translate(x, h / 2, z);
@@ -105,8 +109,13 @@ export class AsciiLevel extends Level {
         else if (c === 'C') add('C', 0.95, 2.0, 0.95, cx, cz);
         else if (c === 'S') add('S', 0.95, 2.3, 0.95, cx, cz);
         else if (c === 'L') {
-          add('L', 0.95, 2.1, 0.95, cx, cz);
           const [fx, fz] = this.openSide(x, z);
+          // 只有正面（+z，轉向走道）有門，其他面是素面鋼板
+          const side = this.lambert(tex.lockerSide);
+          const m = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.1, 0.95), [side, side, side, side, this.lambert(tex.locker), side]);
+          m.position.set(cx, 1.05, cz);
+          m.rotation.y = Math.atan2(fx, fz);
+          this.group.add(m);
           this.lockers.push({ x: cx, z: cz, fx, fz });
         } else if (c === 'G') {
           // 玻璃：依相鄰的玻璃決定方向
@@ -130,7 +139,6 @@ export class AsciiLevel extends Level {
       B: this.lambert(tex.box),
       C: this.lambert(tex.cabinet),
       S: this.serverMat,
-      L: this.lambert(tex.locker),
     };
     for (const [k, list] of Object.entries(geos)) if (list.length) this.group.add(new THREE.Mesh(mergeGeometries(list), mats[k]));
   }
