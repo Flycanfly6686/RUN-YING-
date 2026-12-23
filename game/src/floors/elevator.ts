@@ -6,6 +6,8 @@ import type { Input } from '../input';
 import type { UI } from '../ui';
 import { sfx } from '../audio';
 import { writeSave, type SaveData } from '../save';
+import { settings } from '../settings';
+import { jolt } from '../postfx';
 
 /** 樓層表的顯示名稱（1＝12F … 7＝B1） */
 const LABEL = ['12', '9', '7', '4', '2', '1', 'B1'];
@@ -59,6 +61,12 @@ export class ElevatorRide extends Game {
   private b1Flash = 0;
   private rumble = 0;
   private shown = '';
+  /** 途中突然往下掉（行程的哪裡；-1＝這趟不會掉） */
+  private dropAt = -1;
+  private dropT = -1;
+  private braked = false;
+  private dropSaid = false;
+  private carColor = 0xffffff;
 
   constructor(ui: UI, input: Input, cb: GameCallbacks, private ride: RideInfo) {
     super(ui, input, cb, new LevelElevator());
@@ -211,12 +219,19 @@ export class ElevatorRide extends Game {
         if (u >= 1) {
           this.phase = 'ride';
           this.t = 0;
+          // 這棟樓撐不住了：去 4F、B1 一定會、其他三成機率，途中突然往下掉一段再緊急煞車
+          this.dropAt = this.dest === 4 || this.dest === 7 || Math.random() < 0.3 ? 0.3 + Math.random() * 0.25 : -1;
           this.updateObjective();
         }
         break;
       }
       case 'ride': {
         const u = Math.min(1, this.t / RIDE_T);
+        if (this.dropAt >= 0 && this.dropT < 0 && u >= this.dropAt) this.startDrop();
+        if (this.dropT >= 0 && this.dropT < 2.4) {
+          this.updateDrop(dt);
+          break;
+        }
         // 樓層顯示一格一格往下數
         const from = this.ride.from.floor;
         const seq = this.floorSequence(from, this.dest);
@@ -237,6 +252,7 @@ export class ElevatorRide extends Game {
           this.phase = 'arrive';
           this.t = 0;
           sfx.elevatorDing();
+          if (this.dropT >= 0) L.carLight.color.setHex(this.carColor);
           L.drawHallSign(NAME[this.dest - 1]);
           if (this.dest === 7) L.hallLight.color.setHex(0x7aff9a);
           this.updateObjective();
@@ -255,6 +271,44 @@ export class ElevatorRide extends Game {
       }
       default:
         break;
+    }
+  }
+
+  /** 鋼索斷了一下：燈全滅、整台往下掉 */
+  private startDrop(): void {
+    this.dropT = 0;
+    this.carColor = this.lv.carLight.color.getHex();
+    sfx.cableSnap();
+    jolt(1);
+    this.player.shake = 1;
+    this.ui.subtitle('……！', '小穎', 1.2);
+  }
+
+  private updateDrop(dt: number): void {
+    const L = this.lv;
+    const t = (this.dropT += dt);
+    const calm = settings.reduceFlicker ? 0.3 : 1;
+    if (t < 0.95) {
+      // 自由落體：人有點飄起來，燈一閃一閃，樓層亂跳
+      this.camera.position.y += (0.07 * Math.min(1, t / 0.15) + (Math.random() - 0.5) * 0.03) * calm;
+      L.carLight.intensity = settings.reduceFlicker ? 0.15 : Math.random() < 0.25 ? 0.6 : 0;
+      if (Math.random() < 0.3) L.display.set(String(1 + Math.floor(Math.random() * 12)), -1);
+      return;
+    }
+    if (!this.braked) {
+      // 緊急煞車：刺耳的摩擦聲，整台重重一頓
+      this.braked = true;
+      sfx.brakeScreech();
+      this.player.shake = 1;
+      jolt(0.8);
+    }
+    const k = Math.max(0, 1 - (t - 0.95) / 1.2);
+    this.camera.position.y += (-0.12 * k + (Math.random() - 0.5) * 0.04 * k) * calm;
+    L.carLight.color.setHex(0xff3322);
+    L.carLight.intensity = 0.9;
+    if (t > 1.8 && !this.dropSaid) {
+      this.dropSaid = true;
+      this.ui.subtitle('……這棟樓，真的快撐不住了。', '小穎', 3);
     }
   }
 

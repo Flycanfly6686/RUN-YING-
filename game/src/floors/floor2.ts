@@ -52,6 +52,8 @@ export class Floor2 extends Game {
 
   constructor(ui: UI, input: Input, cb: GameCallbacks) {
     super(ui, input, cb, new Level2());
+    // 突然倒塌：螢幕走廊（留一排能過）
+    this.collapses.add({ id: 'screens', kind: 'rubble', regions: [[20, 8, 21, 9]], zones: [[24, 7, 27, 9]], line: '……這層樓撐不住了。' });
     const lv = (this.lv = this.level as Level2);
     for (const [x, z, c, i] of [
       [3, 3, 0x4dff88, 1.2],

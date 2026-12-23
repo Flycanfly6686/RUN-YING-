@@ -47,6 +47,14 @@ export class Floor7 extends Game {
 
   constructor(ui: UI, input: Input, cb: GameCallbacks) {
     super(ui, input, cb, new Level7());
+    // 突然倒塌：檔案室中間的走道，塌在玩家正前方的那一條
+    this.collapses.add({
+      id: 'archive',
+      kind: 'rubble',
+      regions: [[5, 21, 6, 22], [9, 21, 10, 22], [17, 21, 18, 22], [13, 18, 14, 19], [17, 18, 18, 19], [21, 18, 22, 19]],
+      zones: [[1, 14, 22, 16]],
+      line: '……上面有東西在動？',
+    });
     const lv = (this.lv = this.level as Level7);
     // 機房的綠光、走廊的緊急照明；檔案室全黑
     for (const [x, z, c, i] of [

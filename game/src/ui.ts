@@ -462,6 +462,7 @@ export class UI {
         <label>垂直靈敏度 <input type="range" min="0" max="100" data-k="sensitivityY"><span></span></label>
         <label>亮度 <input type="range" min="0" max="100" data-k="brightness"><span></span></label>
         <label class="chk"><input type="checkbox" data-k="reduceFlicker"> 減少畫面閃爍與晃動</label>
+        <label class="chk"><input type="checkbox" data-k="eerieFx"> 詭異濾鏡（雜訊、色偏、畫面撕裂）</label>
         <label class="chk"><input type="checkbox" data-k="officeWording"> 辦公室用語</label>
         <label class="chk"><input type="checkbox" data-k="guideArrow"> 目標箭頭</label>
         ${isTouch ? '<label class="chk"><input type="checkbox" data-k="autoAttack"> 自動攻擊（準星對到敵人時）</label>' : ''}

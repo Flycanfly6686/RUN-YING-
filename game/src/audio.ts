@@ -1,5 +1,6 @@
 // 程式產生的音效（原型階段不使用音檔）
 import { settings, onSettingsChange } from './settings';
+import { jolt } from './postfx';
 
 type Wave = OscillatorType;
 
@@ -379,6 +380,7 @@ class Sfx {
   }
   /** 跳出式驚嚇（受「驚嚇音量上限」影響的地方之後再接） */
   scare(): void {
+    jolt(1);
     this.tone(1400, 0.5, 'sawtooth', 0.35, 300);
     this.tone(90, 0.6, 'sawtooth', 0.45, 40);
     this.noise(0.5, 0.5, 2000, 0.5);
@@ -427,6 +429,44 @@ class Sfx {
   elevatorHum(): void {
     this.tone(48, 2.4, 'sine', 0.16, 46);
     this.noise(2.3, 0.05, 140, 0.6, 0, 'lowpass');
+  }
+  // ── 倒塌 ──
+  /** 天花板嘎吱作響、裂開（倒塌前的預警） */
+  creak(): void {
+    this.tone(62, 1.3, 'sawtooth', 0.12, 44);
+    this.tone(95, 0.9, 'triangle', 0.08, 70, 0.25);
+    this.tone(820, 0.7, 'sine', 0.025, 610, 0.4);
+    for (let i = 0; i < 6; i++) this.noise(0.05, 0.18, 1600 + Math.random() * 1600, 2.5, 0.1 + i * 0.17 + Math.random() * 0.08);
+  }
+  /** 小碎片、掉灰 */
+  debrisTick(v = 1): void {
+    this.noise(0.04 + Math.random() * 0.04, 0.22 * v, 1200 + Math.random() * 2400, 1.6);
+  }
+  /** 整片天花板砸下來（v：距離衰減 0–1） */
+  collapse(v = 1): void {
+    this.noise(1.4, 0.9 * v, 380, 0.5, 0, 'lowpass');
+    this.tone(55, 0.9, 'sine', 0.8 * v, 28);
+    this.tone(110, 0.4, 'square', 0.18 * v, 45);
+    for (let i = 0; i < 10; i++) this.noise(0.08 + Math.random() * 0.12, (0.25 + Math.random() * 0.3) * v, 700 + Math.random() * 2600, 1.2, 0.05 + Math.random() * 0.9);
+    // 日光燈管碎掉
+    this.noise(0.25, 0.3 * v, 6500, 1.5, 0.18);
+    this.noise(0.18, 0.22 * v, 8000, 2, 0.42);
+    // 鐵條
+    this.tone(1240, 0.5, 'triangle', 0.06 * v, 1180, 0.3);
+    this.tone(1710, 0.4, 'triangle', 0.04 * v, 1650, 0.33);
+  }
+  /** 電梯：鋼索斷一下 */
+  cableSnap(): void {
+    this.noise(0.12, 0.8, 2200, 1.0);
+    this.tone(180, 0.6, 'sawtooth', 0.3, 40);
+    this.noise(1.2, 0.35, 300, 0.7, 0.1, 'lowpass');
+  }
+  /** 電梯：緊急煞車 */
+  brakeScreech(): void {
+    this.tone(2400, 1.4, 'sawtooth', 0.06, 1900);
+    this.tone(2460, 1.4, 'sawtooth', 0.05, 2000);
+    this.noise(1.4, 0.25, 3200, 3);
+    this.tone(70, 0.5, 'sine', 0.6, 30, 1.3);
   }
   elevatorDing(): void {
     this.tone(1046, 0.9, 'sine', 0.2);

@@ -46,6 +46,8 @@ export class Floor4 extends Game {
 
   constructor(ui: UI, input: Input, cb: GameCallbacks) {
     super(ui, input, cb, new Level4());
+    // 突然倒塌：開放辦公區東側。聲音很大，人資長會過來查看
+    this.collapses.add({ id: 'office', kind: 'rubble', regions: [[29, 15, 30, 16]], zones: [[27, 11, 34, 12]], noise: true, line: '……這麼大聲，人資長一定聽到了。' });
     const lv = (this.lv = this.level as Level4);
     for (const [x, z, c, i] of [
       [3, 3, 0x4dff88, 1.2],

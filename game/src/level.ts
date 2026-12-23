@@ -27,6 +27,8 @@ export const STEP_UP = 0.3;
 export const VENT = { floor: 1.2, ceil: 2.25 };
 /** 低矮通道（塌下來的天花板底下）：要蹲著鑽 */
 export const LOW_CEIL = 1.05;
+/** 倒塌的碎石堆：跳得上去 */
+export const RUBBLE_TOP = 0.6;
 
 export interface Seat {
   x: number;
@@ -234,6 +236,24 @@ export class Level {
     this.cells[i] = 2;
     this.top[i] = 0;
     this.ceil[i] = LOW_CEIL;
+  }
+
+  /** 倒塌：碎石堆（跳得上去、敵人過不去）／塌下來的天花板（要蹲著鑽）／堵死 */
+  bury(x: number, z: number, kind: 'rubble' | 'low' | 'block'): void {
+    if (!this.inside(x, z) || this.isDoorCell(x, z)) return;
+    const i = this.idx(x, z);
+    const c = this.cells[i];
+    if (c === 1 || c === 3) return;
+    if (kind === 'low') {
+      if (c !== 0) return;
+      this.cells[i] = 2;
+      this.top[i] = 0;
+      this.ceil[i] = LOW_CEIL;
+      return;
+    }
+    if (kind === 'block') this.top[i] = 9;
+    else this.top[i] = c === 2 ? (this.top[i] >= 9 ? 9 : Math.max(this.top[i], RUBBLE_TOP)) : RUBBLE_TOP;
+    this.cells[i] = 2;
   }
 
   /** 通風管的管口（管子格子旁邊就是地板）：拆蓋子用 */

@@ -14,6 +14,8 @@ import { PAY, type Upgrade } from './upgrades';
 import { WEAPONS, WEAPON_ORDER, MELEE, MODS, gunStats, isMelee, usesClip, type WeaponSpec } from './weapons';
 import { buildWeaponModel, type ViewInfo } from './viewmodel';
 import { HRChief } from './enemies';
+import { jolt, type FxState } from './postfx';
+import { Collapses } from './collapse';
 import type { Gait } from './sprites';
 
 type ShopState = 'buy' | 'owned' | 'poor' | 'soldout';
@@ -135,6 +137,9 @@ export function wait(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+/** 詭異濾鏡：每層「不對勁」的程度（越往下越重；0＝電梯） */
+const FX_DEPTH: Record<number, number> = { 0: 0.3, 1: 0.06, 2: 0.2, 3: 0.38, 4: 0.5, 5: 0.64, 6: 0.72, 7: 1 };
+
 /** 全部 15 張筆記的 flag 名稱 */
 export const ALL_NOTES = Array.from({ length: 15 }, (_, i) => `note_found_${String(i + 1).padStart(2, '0')}`);
 
@@ -183,6 +188,8 @@ export abstract class Game {
   protected cutscene = false;
   protected closeNote: (() => void) | null = null;
   /** 用空白鍵關掉筆記時，同一下按鍵不要變成跳躍 */
+  /** 突然倒塌的天花板 */
+  protected readonly collapses: Collapses;
   protected readonly onModalClosed = (): void => {
     this.closeNote = null;
     this.input.consume('jump');
@@ -225,6 +232,22 @@ export abstract class Game {
     this.scene.add(this.camera);
     this.scene.add(this.ambient, this.hemi);
     this.player = new Player(this.camera);
+    // 突然倒塌（每層樓在建構時 this.collapses.add(...)）
+    this.collapses = new Collapses({
+      scene: this.scene,
+      camera: this.camera,
+      level: this.level,
+      enemies: this.enemies,
+      player: this.player,
+      floor: () => this.floor,
+      flags: () => this.flags,
+      hurt: (n, cause) => this.hurtPlayer(n, cause),
+      crush: (e) => this.damageEnemy(e, 9999),
+      say: (text) => this.ui.subtitle(text, '小穎', 2.6),
+      hint: (text) => this.ui.hint(text, 5),
+      noise: (x, z, r) => this.makeNoise(x, z, r),
+      touch: isTouch,
+    });
     this.arrow.renderOrder = 999;
     this.arrow.visible = false;
     this.scene.add(this.arrow);
@@ -423,6 +446,7 @@ export abstract class Game {
     this.applyPlayer(carry.player);
     this.flags = { ...carry.flags };
     this.setupVents();
+    this.collapses.restore();
     this.stats = { ...carry.stats };
     this.stars = { ...(carry.stars ?? {}) };
     this.playTime = carry.playTimeSec;
@@ -444,6 +468,7 @@ export abstract class Game {
     d.world.triggersFired.forEach((t) => this.triggers.add(t));
     this.flags = { ...d.flags };
     this.setupVents();
+    this.collapses.restore();
     this.stats = { ...d.stats };
     this.stars = { ...(d.stars ?? {}) };
     this.floorBase = d.floorBase ?? { ...this.stats, time: d.playTimeSec };
@@ -1629,6 +1654,7 @@ export abstract class Game {
       p.charge = 0;
     }
     this.updateEffects(dt);
+    this.collapses.update(rawDt, this.mode === 'dark' && !this.cutscene && !this.cine && !p.frozen && !this.dead);
     this.updateProjectiles(dt);
     this.updateSummons(dt);
     this.updatePickups();
@@ -1636,7 +1662,37 @@ export abstract class Game {
     else this.updatePrologue(dt);
     this.updateArrow();
     this.updateAmbience(dt);
+    this.updateFx(rawDt);
     this.sync();
+  }
+
+  // ───────────────────── 詭異濾鏡 ─────────────────────
+  private fxFear = 0;
+  private fxHurt = 0;
+
+  /** 給畫面後製：樓層深度、恐懼、受傷 */
+  fxState(): FxState {
+    return { depth: this.mode === 'prologue' ? 0 : FX_DEPTH[this.floor] ?? 0.4, fear: this.fxFear, hurt: this.fxHurt };
+  }
+
+  /** 恐懼：被追、人資長、頭目戰、低血量 */
+  private updateFx(dt: number): void {
+    const p = this.player;
+    let target = 0;
+    for (const e of this.enemies) {
+      if (!e.alive || !e.mesh.visible) continue;
+      const d = e.distTo(p);
+      if (e.isBoss) {
+        if ((e as { active?: boolean }).active) target = Math.max(target, 0.7);
+      } else if (e instanceof HRChief) {
+        if (e.hrMode === 'chase') target = Math.max(target, d < 6 ? 1 : 0.8);
+        else if (e.hrMode === 'search' && d < 8) target = Math.max(target, 0.4);
+      } else if ((e.state === 'chase' || e.state === 'windup') && d < 10) target = Math.max(target, 0.3 + 0.4 * (1 - d / 10));
+    }
+    if (p.hp < 30) target = Math.max(target, 0.5 + (30 - p.hp) / 60);
+    target = Math.min(1, target);
+    this.fxFear += (target - this.fxFear) * Math.min(1, dt * (target > this.fxFear ? 2.5 : 0.5));
+    this.fxHurt = Math.max(0, this.fxHurt - dt * 1.5);
   }
 
   /** 序章（只有 12F 有） */
@@ -2083,6 +2139,8 @@ export abstract class Game {
     if (this.dead || this.exec) return;
     const dmg = this.player.takeDamage(n);
     if (dmg <= 0) return;
+    this.fxHurt = Math.min(1, 0.45 + dmg / 40);
+    if (dmg >= 20) jolt(Math.min(1, dmg / 50));
     sfx.hurt();
     this.ui.damageFlash();
     this.deathCause = cause;

@@ -46,6 +46,9 @@ export class Floor9 extends Game {
 
   constructor(ui: UI, input: Input, cb: GameCallbacks) {
     super(ui, input, cb, new Level9());
+    // 突然倒塌：東側走廊（碎石，留一格能過）、南側走廊（整片塌到半空，要蹲著鑽；走廊是一圈，敵人會繞路）
+    this.collapses.add({ id: 'east', kind: 'rubble', regions: [[35, 22, 36, 23]], zones: [[34, 17, 36, 19], [34, 26, 36, 28]], line: '……這棟樓在晃。' });
+    this.collapses.add({ id: 'south', kind: 'low', regions: [[16, 27, 18, 29]], zones: [[11, 27, 13, 29], [21, 27, 23, 29]], line: '上面……！' });
     const lv = (this.lv = this.level as Level9);
     // 照明：玻璃會議室、茶水間、出口燈（走廊改成會閃的日光燈，見 buildCorridorLamps）
     const lights: Array<[number, number, number, number]> = [

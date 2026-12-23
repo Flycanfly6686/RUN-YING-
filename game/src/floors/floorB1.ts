@@ -62,6 +62,8 @@ export class FloorB1 extends Game {
 
   constructor(ui: UI, input: Input, cb: GameCallbacks) {
     super(ui, input, cb, new LevelB1());
+    // 突然倒塌：西側走廊（留一半能過）
+    this.collapses.add({ id: 'corridor', kind: 'rubble', regions: [[4, 19, 5, 20]], zones: [[2, 15, 5, 16]], line: '……別、別吵醒他們……' });
     const lv = (this.lv = this.level as LevelB1);
     for (const [x, z, c, i, flicker, boss] of [
       [3, 3.5, 0xb8ffd0, 0.9, false, false],

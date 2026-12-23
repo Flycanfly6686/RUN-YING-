@@ -13,6 +13,7 @@ import { ElevatorRide } from './floors/elevator';
 import type { Floor12 } from './floors/floor12';
 import { type SaveData, SAVE_VERSION } from './save';
 import { sfx } from './audio';
+import { PostFx } from './postfx';
 import { readSave, hasSave, deleteSave, writeSave, profile, saveProfile, clearAllData, SLOT_COUNT, activeSlot, setActiveSlot, latestSlot } from './save';
 
 document.documentElement.style.setProperty('--cover', `url("${coverUrl}")`);
@@ -23,6 +24,8 @@ const uiRoot = document.getElementById('ui') as HTMLElement;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
 renderer.setPixelRatio(1);
 renderer.setClearColor(0x10121c);
+/** 詭異濾鏡（後製） */
+const post = new PostFx(renderer);
 
 /** 內部渲染解析度：像素風的核心（UI 文件 §8.4 中＝480×270） */
 const INTERNAL_H = 270;
@@ -49,6 +52,7 @@ function setState(s: State): void {
 function resize(): void {
   const aspect = window.innerWidth / window.innerHeight;
   renderer.setSize(Math.round(INTERNAL_H * aspect), INTERNAL_H, false);
+  post.setSize(Math.round(INTERNAL_H * aspect), INTERNAL_H);
   ui.vm3d.resize(aspect);
   if (game) {
     game.camera.aspect = aspect;
@@ -523,6 +527,9 @@ function frame(now: number): void {
       if (input.consume('pause')) pause();
       else game.update(dt);
     } else game.sync();
+    // 詭異濾鏡：先畫進貼圖，最後再加後製畫到螢幕上
+    const fx = post.enabled;
+    if (fx) post.begin();
     renderer.render(game.scene, game.camera);
     // 第一人稱武器：清掉深度再畫，永遠在最上面
     const vm = ui.vm3d;
@@ -533,6 +540,7 @@ function frame(now: number): void {
       renderer.render(vm.scene, vm.camera);
       renderer.autoClear = true;
     }
+    if (fx) post.finish(dt, game.fxState(), state === 'playing');
   } else {
     renderer.clear();
   }

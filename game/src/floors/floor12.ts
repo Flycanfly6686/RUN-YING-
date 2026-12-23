@@ -111,6 +111,8 @@ export class Floor12 extends Game {
 
   constructor(ui: UI, input: Input, cb: GameCallbacks) {
     super(ui, input, cb, new Level12());
+    // 突然倒塌：停電後往茶水間的路上，天花板塌在前面
+    this.collapses.add({ id: 'aisle', kind: 'rubble', regions: [[21, 11, 22, 12]], zones: [[15, 1, 18, 14]], line: '……天花板在響？' });
     this.lv = this.level as Level12;
     this.mode = 'prologue';
     this.checkpoint = 'l1_start';

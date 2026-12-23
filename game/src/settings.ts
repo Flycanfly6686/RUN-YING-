@@ -12,6 +12,8 @@ export interface Settings {
   guideArrow: boolean;
   /** 手機：準星對到敵人時自動攻擊 */
   autoAttack: boolean;
+  /** 詭異濾鏡（顆粒、色差、暗角、畫面撕裂） */
+  eerieFx: boolean;
 }
 
 const KEY = 'xyk_settings';
@@ -27,6 +29,7 @@ export const DEFAULT_SETTINGS: Settings = {
   officeWording: true,
   guideArrow: true,
   autoAttack: true,
+  eerieFx: true,
 };
 
 function load(): Settings {
