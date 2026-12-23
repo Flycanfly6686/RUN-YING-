@@ -9,6 +9,7 @@ import { UI, type SlotInfo } from './ui';
 import { Input, isTouch } from './input';
 import type { Game, FloorClearInfo, GameCallbacks } from './game';
 import { makeFloor, FLOOR_COUNT } from './floors';
+import { ElevatorRide } from './floors/elevator';
 import type { Floor12 } from './floors/floor12';
 import { type SaveData, SAVE_VERSION } from './save';
 import { sfx } from './audio';
@@ -29,6 +30,7 @@ const INTERNAL_H = 270;
 const ui = new UI(uiRoot);
 const input = new Input(canvas);
 if (isTouch) input.buildTouchControls(ui.touchRoot);
+input.onAutoToggle = (on) => ui.hint(on ? '自動攻擊：開（準星對到敵人就會攻擊）' : '自動攻擊：關', 2);
 document.body.classList.toggle('touch-mode', isTouch);
 ui.onClearData = () => {
   clearAllData();
@@ -198,9 +200,12 @@ function continueGame(): void {
 
 function createGame(floor: number): void {
   disposeGame();
-  const cb: GameCallbacks = { onDeath, onEnd, setCursor, onFloorClear, onEnding, onSwitchFloor };
-  game = makeFloor(floor, ui, input, cb);
+  game = makeFloor(floor, ui, input, gameCallbacks());
   resize();
+}
+
+function gameCallbacks(): GameCallbacks {
+  return { onDeath, onEnd, setCursor, onFloorClear, onEnding, onSwitchFloor, onRideEnd };
 }
 
 /** 測試用：直接跳到某層時給的裝備 */
@@ -221,12 +226,11 @@ function testCarry(floor: number): SaveData {
   };
 }
 
-/** 走進樓梯間：績效考核表 → 下一層 */
+/** 過關：搭電梯（車廂裡的螢幕放績效考核表、下一層介紹）→ 下一層 */
 function onFloorClear(info: FloorClearInfo, carry: SaveData): void {
   setState('modal');
   input.enabled = false;
   input.clear();
-  input.releaseLock();
   ui.setHudVisible(false);
   sfx.stopHum();
   const next = info.floor + 1;
@@ -234,11 +238,29 @@ function onFloorClear(info: FloorClearInfo, carry: SaveData): void {
   carry.level = Math.min(next, FLOOR_COUNT);
   carry.checkpoint = 'next';
   writeSave(carry);
-  sfx.beep();
-  ui.showFloorClear(info, 3, () => {
-    createGame(carry.level);
+  void ui.fade(true, 700).then(() => {
+    disposeGame();
+    const ride = new ElevatorRide(ui, input, gameCallbacks(), { from: info, noteMax: 3, next: carry.level, carry });
+    game = ride;
+    resize();
+    ride.begin();
+    enterPlay();
+    void ui.fade(false, 700);
+  });
+}
+
+/** 電梯到站：下一層（或 B1） */
+function onRideEnd(dest: number, carry: SaveData): void {
+  setState('modal');
+  input.enabled = false;
+  input.clear();
+  ui.setHudVisible(false);
+  writeSave(carry);
+  void ui.fade(true, 700).then(() => {
+    createGame(dest);
     game!.startFloor(carry);
     enterPlay();
+    void ui.fade(false, 700);
   });
 }
 

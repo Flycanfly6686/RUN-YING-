@@ -401,12 +401,12 @@ export class Floor12 extends Game {
     });
     add({
       id: 'door_i', x: 8, z: -21.5, r: 1.6,
-      label: () => (this.level.lockedDoors.has('toI') ? '樓梯間' : null),
+      label: () => (this.level.lockedDoors.has('toI') ? '電梯廳' : null),
       act: () => this.ui.subtitle('「需要直屬主管簽核」', '門禁面板'),
     });
     add({
-      id: 'stairs', x: 3.5, z: -22, r: 2.4,
-      label: () => (this.triggers.has('l1_boss_down') ? '下樓（9F）' : null),
+      id: 'stairs', x: 3.5, z: -24.9, r: 2.0,
+      label: () => (this.triggers.has('l1_boss_down') ? '搭電梯（9F）' : null),
       act: () => this.clearFloor(),
     });
   }
@@ -476,8 +476,8 @@ export class Floor12 extends Game {
     } else if (!t.has('l1_clock_2')) this.ui.objective('到陳組長辦公室門口打卡');
     else if (!t.has('l1_boss_intro')) this.ui.objective('進入陳組長辦公室');
     else if (!t.has('l1_boss_down')) this.ui.objective('拿到陳組長的簽名');
-    else if (!REGION.stairs(this.player.x, this.player.z)) this.ui.objective('從西側的樓梯間下樓');
-    else this.ui.objective('下樓（9F）');
+    else if (!REGION.stairs(this.player.x, this.player.z)) this.ui.objective('到西側的電梯廳，搭電梯下樓');
+    else this.ui.objective('搭電梯（9F）');
   }
 
   protected objectiveTarget(): { x: number; y: number; z: number } | null {
@@ -771,7 +771,7 @@ export class Floor12 extends Game {
     this.level.setDoorLocked('toI', false);
     if (!loading) {
       sfx.doorUnlock();
-      setTimeout(() => this.ui.hint('西側的樓梯間解鎖了', 3), 2000);
+      setTimeout(() => this.ui.hint('西側的電梯廳解鎖了', 3), 2000);
     }
     if (!this.memoProp) this.memoProp = this.addProp(tex.note, 14.5, 0.79, -25.4, 0.2);
   }
@@ -821,8 +821,8 @@ export class Floor12 extends Game {
     }
     // 走進陳組長辦公室（過了門口一格）→ 門關上、開打
     if (!t.has('l1_boss_intro') && t.has('l1_g_clear') && p.z < -17.2 && p.x > H_ROOM.x0 && p.x < H_ROOM.x1 + 1) void this.startBossFight();
-    // 走進樓梯間：結算
-    if (t.has('l1_boss_down') && !t.has('l1_stairs') && REGION.stairs(p.x, p.z) && p.x < 5) {
+    // 走到電梯門口：搭電梯（結算在電梯裡的螢幕）
+    if (t.has('l1_boss_down') && !t.has('l1_stairs') && Math.hypot(p.x - 3.5, p.z + 25.3) < 1.1) {
       t.add('l1_stairs');
       this.clearFloor();
     }

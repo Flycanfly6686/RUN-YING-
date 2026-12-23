@@ -251,7 +251,29 @@ export class AsciiLevel extends Level {
   propAt(color: number, w: number, h: number, d: number, x: number, y: number, z: number, rotY = 0): void {
     this.prop(color, w, h, d, x, y, z, rotY);
   }
+  /** 出口（標記 x）：找最近的牆，放過關用的電梯門 */
+  private exitBuilt = false;
+  private buildExitElevator(): void {
+    if (this.exitBuilt) return;
+    this.exitBuilt = true;
+    const m = this.marks.x?.[0];
+    if (!m) return;
+    const cx = Math.floor(m[0]);
+    const cz = Math.floor(m[1]);
+    const wall = (x: number, z: number) => this.inside(x, z) && this.cells[this.idx(x, z)] === 1 && !this.isDoorCell(x, z);
+    for (let r = 1; r <= 3; r++)
+      for (const [dx, dz, f] of [[0, -1, 's'], [0, 1, 'n'], [-1, 0, 'e'], [1, 0, 'w']] as const) {
+        if (!wall(cx + dx * r, cz + dz * r)) continue;
+        // 牆面（貼著空地那一面）
+        const wx = dx === 0 ? cx + 0.5 : dx < 0 ? cx - r + 1 : cx + r;
+        const wz = dz === 0 ? cz + 0.5 : dz < 0 ? cz - r + 1 : cz + r;
+        this.elevatorDoor(wx, wz, f);
+        return;
+      }
+  }
+
   flush(): void {
+    this.buildExitElevator();
     this.flushProps();
     // 通風管、塌掉的天花板最後才蓋：樓層自己標的傢俱（床等）都已經標好了
     if (!this.ventsBuilt) {

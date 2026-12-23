@@ -171,12 +171,12 @@ export class Floor7 extends Game {
     });
     this.add({
       id: 'stairs_door', x: 22.5, z: 25.5, r: 1.6,
-      label: () => (this.level.lockedDoors.has('toStairs') ? '樓梯間' : null),
+      label: () => (this.level.lockedDoors.has('toStairs') ? '電梯廳' : null),
       act: () => this.ui.subtitle('「帳號仍在使用中，無法通行」', '門禁面板'),
     });
     this.add({
       id: 'stairs', ...this.at('x'), r: 2.4,
-      label: () => (t.has('l3_sig') ? '下樓（4F）' : null),
+      label: () => (t.has('l3_sig') ? '搭電梯（4F）' : null),
       act: () => this.clearFloor(),
     });
   }
@@ -224,7 +224,7 @@ export class Floor7 extends Game {
       t.add('l3_met');
       this.updateObjective();
       await wait(1500);
-      this.ui.subtitle('樓梯間要「帳號停用」才出得去。檔案室最深處有我的門禁卡，拿來給我。', '阿哲', 4.5);
+      this.ui.subtitle('電梯要「帳號停用」才搭得了。檔案室最深處有我的門禁卡，拿來給我。', '阿哲', 4.5);
       await wait(4500);
       this.ui.subtitle('……小心櫃子。它們在裡面。', '阿哲', 3);
     } else if (t.has('l3_card') && !t.has('l3_sig')) {
@@ -244,7 +244,7 @@ export class Floor7 extends Game {
       this.ui.subtitle('我？我留下來。總要有人關掉這些伺服器。……之後。', '阿哲', 4);
       this.saveCheckpoint('l3_sig', true);
     } else if (t.has('l3_sig')) {
-      this.ui.subtitle('快走。樓梯間在檔案室東南邊。', '阿哲', 3);
+      this.ui.subtitle('快走。電梯在檔案室東南邊。', '阿哲', 3);
     } else {
       this.ui.subtitle('門禁卡在檔案室最深處（西南角）。', '阿哲', 3);
     }
@@ -277,7 +277,7 @@ export class Floor7 extends Game {
     else if (!t.has('l3_met')) this.ui.objective('和機房裡的人說話');
     else if (!t.has('l3_card')) this.ui.objective('到檔案室最深處（西南角）拿門禁卡');
     else if (!t.has('l3_sig')) this.ui.objective('把門禁卡拿給阿哲');
-    else this.ui.objective('從檔案室東南邊的樓梯間下樓');
+    else this.ui.objective('到檔案室東南邊搭電梯下樓');
   }
 
   protected objectiveTarget(): { x: number; y: number; z: number } | null {

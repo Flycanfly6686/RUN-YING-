@@ -115,6 +115,8 @@ export interface GameCallbacks {
   onFloorClear?: (info: FloorClearInfo, carry: SaveData) => void;
   /** 結局（1F） */
   onEnding?: (ending: 'A' | 'B' | 'C' | 'D', carry: SaveData) => void;
+  /** 過關電梯到站：dest 是要去的樓層（7＝B1） */
+  onRideEnd?: (dest: number, carry: SaveData) => void;
   /** 搭電梯換樓層（1F ⇄ B1）：carry.checkpoint 'next' 表示從頭開始，否則讀檔 */
   onSwitchFloor?: (level: number, carry: SaveData) => void;
   /** 販賣機：放開滑鼠鎖定讓游標可以點（false＝鎖回去） */
@@ -288,6 +290,8 @@ export abstract class Game {
 
   /** 加入自訂的敵人（頭目、業務、人資長…） */
   protected addCustomEnemy<T extends Enemy>(e: T): T {
+    // 人資長看到你躲進櫃子：打開櫃門把你拖出來
+    if (e instanceof HRChief && !e.onDragOut) e.onDragOut = () => this.dragOutOfLocker(e);
     this.enemies.push(e);
     this.scene.add(e.mesh, e.corpse);
     return e;
@@ -1706,12 +1710,17 @@ export abstract class Game {
 
   protected handleAttack(): void {
     const p = this.player;
+    // 躲在櫃子裡：不能開槍、揮刀、丟東西
+    if (p.hiding) {
+      this.input.consume('attack');
+      return;
+    }
     const spec = WEAPONS[p.current];
     if (!p.weapons.includes(p.current)) return;
     if (spec.kind === 'hitscan') {
       let want = this.input.consume('attack') || (spec.auto && this.input.attackHeld);
-      // 手機：準星對到敵人時自動開火
-      if (!want && isTouch && this.mode === 'dark') {
+      // 手機：準星對到敵人時自動開火（右下角「自動」鈕可以關掉）
+      if (!want && isTouch && settings.autoAttack && this.mode === 'dark') {
         const t = this.traceShot(0.12, undefined, spec.range);
         want = !!t.enemy && t.enemy.hostile && !(t.enemy.state === 'seated' && t.enemy.def.aggro === 0);
       }
@@ -1736,7 +1745,12 @@ export abstract class Game {
       }
       return;
     }
-    const want = this.input.consume('attack') || this.input.attackHeld;
+    let want = this.input.consume('attack') || this.input.attackHeld;
+    // 手機自動攻擊：近戰範圍內、準星前面有醒著的敵人就揮
+    if (!want && isTouch && settings.autoAttack && this.mode === 'dark' && p.attackCd <= 0) {
+      const t = this.traceShot(0.18, undefined, spec.range);
+      want = !!t.enemy && t.enemy.hostile && !(t.enemy.state === 'seated' && t.enemy.def.aggro === 0);
+    }
     if (!want || p.attackCd > 0) return;
     this.startSwing(spec, 0);
   }
@@ -1937,6 +1951,10 @@ export abstract class Game {
   }
 
   protected handleExecute(): void {
+    if (this.player.hiding) {
+      this.input.consume('execute');
+      return;
+    }
     if (this.exec) return;
     const e = this.findExecutable();
     // E（互動）也能處決：身邊有當機的敵人時優先處決
@@ -2072,6 +2090,29 @@ export abstract class Game {
   }
 
   /** 人資長抓到：直接被慰留 */
+  /** 人資長把你從櫃子裡拖出來（然後慰留） */
+  protected dragOutOfLocker(hr: Enemy): void {
+    if (this.dead || !this.player.hiding) return;
+    const p = this.player;
+    // 人資長衝到櫃門前
+    const l = this.hideLocker;
+    if (l) {
+      hr.x = l.x + l.fx * 1.6;
+      hr.z = l.z + l.fz * 1.6;
+    }
+    this.exitHide();
+    sfx.lockerSlam();
+    sfx.scare();
+    p.frozen = true;
+    p.yaw = Math.atan2(-(hr.x - p.x), -(hr.z - p.z));
+    p.pitch = 0.15;
+    this.ui.subtitle('我看到你躲進去了喔，小穎。', '人資長', 2);
+    setTimeout(() => {
+      p.frozen = false;
+      this.caught('被人資長從置物櫃裡拖出來「慰留」');
+    }, 1100);
+  }
+
   caught(cause = '被人資長「慰留」'): void {
     if (this.dead) return;
     this.deathCause = cause;

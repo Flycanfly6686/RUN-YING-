@@ -368,6 +368,11 @@ class Sfx {
     this.clack(0.35, 0.68, 2600); // 拉滑套
     this.clack(0.45, 0.78, 3200); // 回位
   }
+  /** 置物櫃的門被用力拉開 */
+  lockerSlam(): void {
+    this.noise(0.25, 0.5, 900, 1.2, 0, 'bandpass');
+    this.tone(140, 0.3, 'square', 0.18, 60);
+  }
   doorUnlock(): void {
     this.noise(0.05, 0.4, 1500, 3);
     this.tone(180, 0.08, 'square', 0.2, 120, 0.06);
@@ -412,6 +417,16 @@ class Sfx {
     const b = this.phoneBus;
     setTimeout(() => b.disconnect(), 300);
     this.phoneBus = null;
+  }
+  /** 電梯門滑動 */
+  elevatorDoor(): void {
+    this.noise(1.0, 0.12, 600, 0.8, 0, 'bandpass');
+    this.tone(90, 0.9, 'triangle', 0.08, 70);
+  }
+  /** 電梯運轉的低鳴（每兩秒補一次） */
+  elevatorHum(): void {
+    this.tone(48, 2.4, 'sine', 0.16, 46);
+    this.noise(2.3, 0.05, 140, 0.6, 0, 'lowpass');
   }
   elevatorDing(): void {
     this.tone(1046, 0.9, 'sine', 0.2);

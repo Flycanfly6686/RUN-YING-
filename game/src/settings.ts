@@ -10,6 +10,8 @@ export interface Settings {
   officeWording: boolean;
   /** 目標箭頭＋任務欄距離 */
   guideArrow: boolean;
+  /** 手機：準星對到敵人時自動攻擊 */
+  autoAttack: boolean;
 }
 
 const KEY = 'xyk_settings';
@@ -24,6 +26,7 @@ export const DEFAULT_SETTINGS: Settings = {
   reduceFlicker: false,
   officeWording: true,
   guideArrow: true,
+  autoAttack: true,
 };
 
 function load(): Settings {

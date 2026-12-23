@@ -369,7 +369,8 @@ export class UI {
       ? [
           ['移動', '左半邊螢幕：手指按哪裡，搖桿就出現在哪裡'],
           ['轉動視角', '右半螢幕滑動'],
-          ['攻擊／射擊', '攻擊鈕（拿訂書機時，準星對到敵人會自動開火）'],
+          ['攻擊／射擊', '攻擊鈕'],
+          ['自動攻擊', '開著時，準星對到敵人會自動開槍／揮砍；攻擊鈕左上方的「A」鈕開關（亮＝開）'],
           ['跳躍（跳得上桌子、紙箱）', '跳躍鈕'],
           ['蹲下（鑽通風管、塌掉的天花板；比較不容易被看到）', '蹲下鈕'],
           ['閃避', '閃避鈕（短暫無敵）'],
@@ -463,6 +464,7 @@ export class UI {
         <label class="chk"><input type="checkbox" data-k="reduceFlicker"> 減少畫面閃爍與晃動</label>
         <label class="chk"><input type="checkbox" data-k="officeWording"> 辦公室用語</label>
         <label class="chk"><input type="checkbox" data-k="guideArrow"> 目標箭頭</label>
+        ${isTouch ? '<label class="chk"><input type="checkbox" data-k="autoAttack"> 自動攻擊（準星對到敵人時）</label>' : ''}
         <div class="btn-row">
           <button class="sbtn" data-act="reset">還原預設</button>
           ${inGame ? '' : '<button class="sbtn warn" data-act="clear">清除所有資料</button>'}

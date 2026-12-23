@@ -3,8 +3,19 @@
 // 座標：一格＝1 公尺。x 往東，z 往南（北＝-z）。格子 (x,z) 佔 [x,x+1]×[z,z+1]。
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { tex } from './textures';
+import { canvasTexture, tex } from './textures';
 import { muralMaterial, MURAL_SUBJECTS } from './murals';
+
+/** 過關電梯門上的顯示：紅色往下箭頭（每層都一樣） */
+const EXIT_PANEL = canvasTexture(28, 12, (g) => {
+  g.fillStyle = '#101012';
+  g.fillRect(0, 0, 28, 12);
+  g.fillStyle = '#2a0c0c';
+  g.fillRect(1, 1, 26, 10);
+  g.fillStyle = '#ff3b2f';
+  for (let i = 0; i < 5; i++) g.fillRect(9 + i, 3 + i, 10 - i * 2, 1);
+  g.fillRect(12, 2, 4, 2);
+});
 
 export const WALL_H = 3;
 
@@ -1043,6 +1054,33 @@ export class Level {
   }
 
   /** 出口燈 */
+  /** 過關用的電梯門：貼在牆面上（x、z 是牆面上的門中心），朝 facing */
+  protected elevatorDoor(x: number, z: number, facing: 'n' | 's' | 'e' | 'w', w = 1.8): void {
+    const along = facing === 'n' || facing === 's';
+    const off = (d: number): [number, number] => (along ? [x + d, z] : [x, z + d]);
+    const nx = facing === 'e' ? 0.01 : facing === 'w' ? -0.01 : 0;
+    const nz = facing === 's' ? 0.01 : facing === 'n' ? -0.01 : 0;
+    const frame = new THREE.MeshLambertMaterial({ color: 0x7a8088 });
+    const fw = along ? w + 0.24 : 0.04;
+    const fd = along ? 0.04 : w + 0.24;
+    this.box(frame, fw, 0.14, fd, x + nx, z + nz, 2.36);
+    for (const s of [-1, 1]) {
+      const [px, pz] = off(s * (w / 2 + 0.06));
+      this.box(frame, along ? 0.12 : 0.04, 2.36, along ? 0.04 : 0.12, px + nx, pz + nz);
+    }
+    this.wallPlane(tex.elevator, w, 2.3, x + nx * 1.5, 1.15, z + nz * 1.5, facing);
+    this.wallPlane(this.glowMat(EXIT_PANEL, 0.9), 0.62, 0.26, x + nx * 1.5, 2.66, z + nz * 1.5, facing);
+    const [bx, bz] = off(w / 2 + 0.4);
+    this.wallPlane(this.glowMat(tex.callButton, 0.6), 0.2, 0.36, bx + nx * 1.5, 1.25, bz + nz * 1.5, facing);
+    // 門前的地墊
+    const mat = new THREE.Mesh(new THREE.PlaneGeometry(along ? w : 0.8, along ? 0.8 : w), new THREE.MeshLambertMaterial({ color: 0x2a2c34 }));
+    mat.rotation.x = -Math.PI / 2;
+    mat.position.set(x + nx * 40, 0.006, z + nz * 40);
+    this.group.add(mat);
+    for (let k = Math.floor((along ? x : z) - w / 2 - 0.6); k <= Math.floor((along ? x : z) + w / 2 + 0.6); k++)
+      this.wallUsed.add(along ? `${k},${Math.floor(z + nz * 50)}` : `${Math.floor(x + nx * 50)},${k}`);
+  }
+
   protected exitSign(x: number, y: number, z: number, facing: 'n' | 's' | 'e' | 'w'): void {
     this.wallPlane(this.exitSignMat, 0.8, 0.3, x, y, z, facing);
   }

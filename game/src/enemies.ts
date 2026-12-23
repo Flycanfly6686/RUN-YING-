@@ -155,6 +155,10 @@ export class HRChief extends Enemy {
   private searchT = 0;
   private blindT = 0;
   private searchField: Int16Array | null = null;
+  /** 搜查時走了多久（走不到就放棄） */
+  private searchWalk = 0;
+  /** 看到你躲進櫃子，把你拖出來 */
+  onDragOut: (() => void) | null = null;
   /** 第一次看到玩家／追丟／抓到 */
   onSpot: (() => void) | null = null;
   onLose: (() => void) | null = null;
@@ -204,14 +208,15 @@ export class HRChief extends Enemy {
 
   private goSearch(x: number, z: number, t: number): void {
     this.hrMode = 'search';
+    this.searchWalk = 0;
     this.lastSeen = [x, z];
     this.searchT = t;
     this.searchField = null;
   }
 
-  private canSee(host: EnemyHost): boolean {
+  private canSee(host: EnemyHost, ignoreHidden = false): boolean {
     const p = host.playerPos;
-    if (host.playerHidden?.()) return false;
+    if (!ignoreHidden && host.playerHidden?.()) return false;
     const dist = this.distTo(p);
     // 手電筒開著看得更遠；蹲著（沒開燈）只有六成
     const range = host.playerLit ? this.sightRange * 1.6 : host.playerCrouch ? this.sightRange * 0.6 : this.sightRange;
@@ -248,7 +253,21 @@ export class HRChief extends Enemy {
     const p = host.playerPos;
     const dist = this.distTo(p);
     const hidden = !!host.playerHidden?.();
-    if (hidden && !this.prevHidden && this.hrMode === 'chase' && this.lostT === 0 && dist < 7) this.sawHide = true;
+    // 躲進櫃子的那一刻：只有真的看著你（視線、視角、距離都對）才算看到
+    if (hidden && !this.prevHidden) {
+      this.sawHide = (this.hrMode === 'chase' || this.hrMode === 'search' || this.hrMode === 'patrol') && this.canSee(host, true);
+      if (this.sawHide) {
+        this.hrMode = 'chase';
+        this.lostT = 0;
+        this.lastSeen = [p.x, p.z];
+        this.searchField = null;
+      } else if (this.hrMode === 'chase') {
+        // 沒看到：到最後看到你的地方找一下，找不到就走
+        this.goSearch(this.lastSeen?.[0] ?? p.x, this.lastSeen?.[1] ?? p.z, 3);
+        this.onLose?.();
+      }
+    }
+    if (!hidden) this.sawHide = false;
     this.prevHidden = hidden;
     this.nearSaid = Math.max(0, this.nearSaid - dt);
     if (hidden && dist < 3.2 && this.nearSaid <= 0 && (this.hrMode === 'search' || this.hrMode === 'chase')) {
@@ -293,8 +312,10 @@ export class HRChief extends Enemy {
       }
       case 'chase': {
         this.state = 'chase';
-        if ((dist < 0.95 && !hidden) || (dist < 1.3 && hidden && this.sawHide)) {
-          host.catchPlayer?.();
+        const dragOut = hidden && this.sawHide && (dist < 1.75 || (dist < 4 && host.level.lineOfSight(this.x, this.z, p.x, p.z)));
+        if ((dist < 0.95 && !hidden) || dragOut) {
+          if (hidden && this.onDragOut) this.onDragOut();
+          else host.catchPlayer?.();
           this.hrMode = 'idle';
           return;
         }
@@ -303,14 +324,15 @@ export class HRChief extends Enemy {
           this.lastSeen = [p.x, p.z];
         } else {
           this.lostT += dt;
-          if (this.lostT > 2.5 && !this.sawHide) {
+          if ((this.lostT > 2.5 && !this.sawHide) || this.lostT > 9) {
             this.goSearch(this.lastSeen?.[0] ?? p.x, this.lastSeen?.[1] ?? p.z, 4);
             this.onLose?.();
             return;
           }
         }
         // 看不到時追到最後看到的位置
-        if (this.lostT > 0 && this.lastSeen) {
+        // 看到你躲進櫃子：直接走到櫃子前面（玩家的距離場會從櫃子旁邊的空地算起）
+        if (this.lostT > 0 && this.lastSeen && !this.sawHide) {
           if (!this.searchField) this.searchField = host.level.distanceField(this.lastSeen[0], this.lastSeen[1]);
           this.stepToward(dt, this.chaseSpeed, host.level, this.searchField, { x: this.lastSeen[0], z: this.lastSeen[1] });
         } else {
@@ -328,7 +350,8 @@ export class HRChief extends Enemy {
           return;
         }
         const [sx, sz] = this.lastSeen ?? [this.x, this.z];
-        if (Math.hypot(sx - this.x, sz - this.z) > 0.6) {
+        this.searchWalk += dt;
+        if (Math.hypot(sx - this.x, sz - this.z) > 1.1 && this.searchWalk < 7) {
           if (!this.searchField) this.searchField = host.level.distanceField(sx, sz);
           this.stepToward(dt, this.speed * 1.4, host.level, this.searchField, { x: sx, z: sz });
         } else {

@@ -174,12 +174,12 @@ export class Floor2 extends Game {
     });
     this.add({
       id: 'door_lobby', x: 13.5, z: 24.9, r: 1.6,
-      label: () => (this.level.lockedDoors.has('toLobby') ? '樓梯間' : null),
+      label: () => (this.level.lockedDoors.has('toLobby') ? '電梯廳' : null),
       act: () => this.ui.subtitle('「需要執行長簽核」', '門禁面板'),
     });
     this.add({
       id: 'stairs', ...this.at('x'), r: 2.4,
-      label: () => (t.has('l5_boss_down') ? '下樓（1F 大廳）' : null),
+      label: () => (t.has('l5_boss_down') ? '搭電梯（1F 大廳）' : null),
       act: () => this.clearFloor(),
     });
   }
@@ -203,7 +203,7 @@ export class Floor2 extends Game {
         const left = this.wave.filter((e) => e.alive).length;
         this.ui.objective(`打倒 AI 分身，解除護盾（還剩 ${left} 個）`);
       } else this.ui.objective(this.hr ? '打倒執行長（別被人資長碰到！）' : '打倒執行長');
-    } else this.ui.objective('從執行長室西南的樓梯間下樓（1F）');
+    } else this.ui.objective('到執行長室西南的電梯，搭電梯下樓（1F）');
   }
 
   protected objectiveTarget(): { x: number; y: number; z: number } | null {

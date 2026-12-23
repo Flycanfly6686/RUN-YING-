@@ -219,7 +219,7 @@ export class Floor9 extends Game {
     });
     this.add({
       id: 'door_stairs', x: X(9.5), z: 5, r: 1.6,
-      label: () => (this.level.lockedDoors.has('toStairs') ? '樓梯間' : null),
+      label: () => (this.level.lockedDoors.has('toStairs') ? '電梯廳' : null),
       act: () => this.ui.subtitle('「需要部門經理簽核」', '門禁面板'),
     });
     this.add({
@@ -245,7 +245,7 @@ export class Floor9 extends Game {
     });
     this.add({
       id: 'stairs', x: X(4.5), z: 4.5, r: 2.6,
-      label: () => (t.has('l2_boss_down') ? '下樓（7F）' : null),
+      label: () => (t.has('l2_boss_down') ? '搭電梯（7F）' : null),
       act: () => this.clearFloor(),
     });
     void lv;
@@ -311,7 +311,7 @@ export class Floor9 extends Game {
     else if (!t.has('l2_clock_2')) this.ui.objective('回到大會議室門口打卡');
     else if (!t.has('l2_boss_intro')) this.ui.objective('用邀請函進入大會議室');
     else if (!t.has('l2_boss_down')) this.ui.objective('拿到林經理的簽名（躲在會議桌後面！）');
-    else this.ui.objective('從大會議室西側的樓梯間下樓');
+    else this.ui.objective('到大會議室西側搭電梯下樓');
   }
 
   protected objectiveTarget(): { x: number; y: number; z: number } | null {

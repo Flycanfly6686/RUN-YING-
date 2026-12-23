@@ -212,12 +212,12 @@ export class Floor4 extends Game {
     });
     this.add({
       id: 'stairs_door', x: 30.5, z: 22.4, r: 1.6,
-      label: () => (this.level.lockedDoors.has('toStairs') ? '樓梯間' : null),
+      label: () => (this.level.lockedDoors.has('toStairs') ? '電梯廳' : null),
       act: () => this.ui.subtitle('「需要人資部核准」', '門禁面板'),
     });
     this.add({
       id: 'stairs', ...this.at('x'), r: 2.4,
-      label: () => (t.has('l4_stamp') ? '下樓（2F）' : null),
+      label: () => (t.has('l4_stamp') ? '搭電梯（2F）' : null),
       act: () => this.clearFloor(),
     });
   }
@@ -269,7 +269,7 @@ export class Floor4 extends Game {
     if (!t.has('l4_clock_1')) this.ui.objective('到走廊的打卡鐘打卡');
     else if (!t.has('l4_toner')) this.ui.objective('文具室裡有碳粉匣');
     else if (!t.has('l4_stamp')) this.ui.objective('到人資長辦公室拿「核准章」（別被人資長看到）');
-    else this.ui.objective('從人資部東南角的樓梯間下樓');
+    else this.ui.objective('到人資部東南角搭電梯下樓');
   }
 
   protected objectiveTarget(): { x: number; y: number; z: number } | null {

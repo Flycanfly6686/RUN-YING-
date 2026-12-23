@@ -1,5 +1,5 @@
 // 輸入：鍵盤滑鼠（Pointer Lock）＋手機觸控（UI 文件 §8.3、§15、§16）
-import { lookSpeed, lookSpeedY } from './settings';
+import { lookSpeed, lookSpeedY, settings, saveSettings } from './settings';
 
 export type Action =
   | 'attack'
@@ -51,6 +51,8 @@ export class Input {
     this.aimBtn?.classList.toggle('on', on);
   }
   enabled = false;
+  /** 手機切換自動攻擊時（顯示提示用） */
+  onAutoToggle?: (on: boolean) => void;
 
   constructor(private canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', (e) => {
@@ -176,6 +178,7 @@ export class Input {
       crouch: ic('<path d="M12 4v11M6 10l6 6 6-6"/><path d="M5 20h14"/>'),
       dodge: ic('<path d="M4 7l5 5-5 5M11 7l5 5-5 5"/><path d="M18 6v12"/>'),
       aim: ic('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/>'),
+      auto: ic('<circle cx="12" cy="12" r="9"/><path d="M8.5 16.5L12 7l3.5 9.5M9.8 13.2h4.4"/>'),
       reload: ic('<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>'),
       light: ic('<path d="M8 3h8l-1 6H9z"/><path d="M9 9v11h6V9"/><path d="M12 13v3"/>'),
       hand: ic('<path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11"/><path d="M11 10V4.5a1.5 1.5 0 0 1 3 0V11"/><path d="M14 10.5V6a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-7 7 6 6 0 0 1-5.2-3L3 14.6a1.5 1.5 0 0 1 2.5-1.6L8 15"/>'),
@@ -189,7 +192,7 @@ export class Input {
       <button class="tbtn t-jump" data-a="jump">${ICON.jump}</button>
       <button class="tbtn t-dodge" data-a="dodge">${ICON.dodge}</button>
       <button class="tbtn t-crouch" data-a="crouch">${ICON.crouch}</button>
-      <button class="tbtn t-aim" data-a="aim">${ICON.aim}</button>
+      <button class="tbtn t-aim t-auto" data-a="auto">${ICON.auto}</button>
       <button class="tbtn t-reload" data-a="reload">${ICON.reload}</button>
       <button class="tbtn t-light" data-a="flashlight">${ICON.light}</button>
       <button class="tbtn t-bag" data-a="bag">${ICON.bag}</button>
@@ -286,10 +289,14 @@ export class Input {
         }, { passive: false });
         return;
       }
-      if (b.dataset.a === 'aim') {
-        this.aimBtn = b;
+      if (b.dataset.a === 'auto') {
+        // 自動攻擊開關（存在設定裡）
+        b.classList.toggle('on', settings.autoAttack);
         b.addEventListener('touchstart', (e) => {
-          this.setAimToggle(!this.aimToggle);
+          settings.autoAttack = !settings.autoAttack;
+          saveSettings();
+          b.classList.toggle('on', settings.autoAttack);
+          this.onAutoToggle?.(settings.autoAttack);
           e.preventDefault();
         }, { passive: false });
         return;

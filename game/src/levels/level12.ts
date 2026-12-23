@@ -157,8 +157,7 @@ export class Level12 extends Level {
     for (const [x0, z0, x1, z1] of H_DESKS) this.solid(x0, z0, x1, z1);
     for (const [x, z] of H_PILLARS) this.pillar(x, z);
     this.solid(13, -26, 16, -26); // 組長的大桌（北牆）
-    // I 樓梯間：往下的樓梯（不能走，終點在樓梯口）
-    this.solid(1, -26, 3, -24);
+    // I 電梯廳（過關的電梯在北牆）
     // 倒下的書櫃（C 北側，擋住往 G 區的路）
     this.solid(21, 1, 24, 1);
     // A 電梯廳：盆栽
@@ -302,24 +301,9 @@ export class Level12 extends Level {
     this.group.add(lamp);
     this.exitSign(7.99, 2.65, -21, 'e');
 
-    // I 樓梯間：往下的樓梯口（黑洞＋第一階＋欄杆）、樓層標示、歡送卡
-    const pit = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), new THREE.MeshBasicMaterial({ color: 0x020203 }));
-    pit.rotation.x = -Math.PI / 2;
-    pit.position.set(2.5, 0.008, -24.5);
-    this.group.add(pit);
-    // 往下的階梯：越深越暗（地板蓋住真正的高度差，用明暗做出深度）
-    for (let i = 0; i < 4; i++) {
-      const m = new THREE.MeshLambertMaterial({ map: tex.stairStep, color: new THREE.Color().setScalar(1 - i * 0.28) });
-      this.box(m, 3, 0.012, 0.3, 2.5, -23.17 - i * 0.32, 0.01);
-    }
-    const rail = new THREE.MeshLambertMaterial({ color: 0x9aa0a6 });
-    this.box(rail, 0.06, 1.0, 3, 4.03, -24.5); // 東側欄杆
-    this.box(rail, 0.06, 0.06, 3, 4.03, -24.5, 0.97);
-    this.box(rail, 2, 0.06, 0.06, 2, -23.0, 0.97); // 南側扶手（留一格入口）
-    this.box(rail, 0.06, 1.0, 0.06, 1.03, -23.0);
-    this.box(rail, 0.06, 1.0, 0.06, 3.0, -23.0);
-    this.wallPlane(tex.stairSign, 1.2, 0.8, 2.5, 2.1, -25.99, 's');
-    this.wallPlane(tex.card, 0.4, 0.3, 5.5, 1.5, -25.99, 's');
+    // I 電梯廳：北牆的員工電梯（過關）、歡送卡
+    this.elevatorDoor(3.5, -25.99, 's');
+    this.wallPlane(tex.card, 0.4, 0.3, 5.7, 1.5, -25.99, 's');
     this.exitSign(4.5, 2.65, -16.99, 's');
 
     this.buildDoors();
