@@ -1,4 +1,5 @@
 // 1F 大廳：s 起點、k 大廳中央的打卡鐘（真結局）、h 人資長（站在大門前）、r 櫃台、o 門外
+// 大廳挑高 6 公尺；西牆有一條二樓走道（x1–2, z9–20，高 3 公尺），從南牆的樓梯上去。設計圖上沒有這條走道。
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { AsciiLevel } from './ascii';
@@ -7,6 +8,8 @@ import { signageTex, makeElevatorDisplay, streetTex, nightSideTex, skyTex, aspha
 
 /** 門口那堆識別證的位置（互動點） */
 export const BADGES: [number, number] = [12.6, 20.4];
+/** 二樓走道的高度 */
+export const BALCONY_Y = 3;
 
 export const MAP_1F = [
   '##############################',
@@ -49,6 +52,7 @@ export class Level1 extends AsciiLevel {
       floor: tex.lino,
       tint: 0xe8d4a0,
       floorTint: 0xc8b070,
+      tall: [[1, 7, 28, 20]],
     });
     // 擺設：櫃台（只有北側坐人）
     this.dressOffice(101, (s) => s.dir === 1);
@@ -58,6 +62,7 @@ export class Level1 extends AsciiLevel {
     this.pillarSigns();
     this.outside();
     this.badges();
+    this.balcony();
     this.stash(8, 2, 14, 4, 101);
     this.dirt(10, 11);
     this.flush();
@@ -82,6 +87,23 @@ export class Level1 extends AsciiLevel {
     // 樓層介紹
     this.wallPlane(this.glowMat(directoryTex, 0.5), 1.26, 1.43, 7.5, 1.6, 7.02, 's');
     this.reserve(6, 7, 8, 7);
+  }
+
+  /** 西牆的二樓走道：南牆的木樓梯往西爬上去，玻璃欄杆，北端有保全的椅子和巡邏紀錄板 */
+  private balcony(): void {
+    const H = BALCONY_Y;
+    this.addStairs(7, 20, 1, 5, 0, H, new THREE.MeshLambertMaterial({ map: tex.grain, color: 0xa88458 }));
+    this.addDeck(1, 9, 2, 20, H, tex.lino, 0xc8b070);
+    this.railDeck(1, 9, 2, 20, [], 1.1);
+    // 保全的摺疊椅、巡邏紀錄板（夾板）、保溫瓶
+    this.prop(0x3a3d42, 0.42, 0.04, 0.42, 1.55, H + 0.44, 9.65);
+    this.prop(0x3a3d42, 0.42, 0.45, 0.04, 1.55, H + 0.44, 9.42);
+    for (const [dx, dz] of [[-0.18, -0.18], [0.18, -0.18], [-0.18, 0.18], [0.18, 0.18]]) this.prop(0x2a2c30, 0.03, 0.44, 0.03, 1.55 + dx, H, 9.65 + dz);
+    this.prop(0x8a6a3a, 0.24, 0.015, 0.32, 1.55, H + 0.48, 9.7, 0.2);
+    this.prop(0xf2f0e6, 0.2, 0.004, 0.26, 1.55, H + 0.497, 9.71, 0.2);
+    this.prop(0x2f4f6f, 0.08, 0.26, 0.08, 2.1, H, 9.4);
+    // 走道上的腳印（灰塵）：一路走到欄杆邊就停了
+    for (let i = 0; i < 9; i++) this.prop(0x6a5a40, 0.1, 0.004, 0.24, 1.7 + (i % 2) * 0.25 + i * 0.07, H + 0.003, 18.6 - i * 0.55);
   }
 
   /** 兩台電梯（北牆） */

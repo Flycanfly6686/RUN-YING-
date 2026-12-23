@@ -29,6 +29,46 @@ export const VENT = { floor: 1.2, ceil: 2.25 };
 export const LOW_CEIL = 1.05;
 /** 倒塌的碎石堆：跳得上去 */
 export const RUBBLE_TOP = 0.6;
+/** 挑高空間的天花板 */
+export const TALL_H = 6;
+/** 樓中樓的樓板厚度 */
+export const DECK_T = 0.25;
+/** 腳高過這個就算「在樓上」：欄杆、樓上房間的牆才擋得到 */
+export const UPPER_Y = 1.2;
+/** 樓梯格（cells＝4）往上的方向：0 +x、1 −x、2 +z、3 −z */
+export type RampDir = 0 | 1 | 2 | 3;
+const RAMP_VEC: Array<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+/** 鐵格柵（走道）：看得穿 */
+const GRATE = canvasTexture(16, 16, (g, w, h) => {
+  g.clearRect(0, 0, w, h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      if (x % 4 !== 0 && y % 4 !== 0) continue;
+      g.fillStyle = x % 4 === 0 && y % 4 === 0 ? '#7a7f88' : x % 4 === 0 ? '#5a5f68' : '#4a4e56';
+      g.fillRect(x, y, 1, 1);
+    }
+}, true);
+/** 機房的高架地板 */
+const RAISED = canvasTexture(16, 16, (g, w, h) => {
+  g.fillStyle = '#8e9296';
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = '#7c8084';
+  for (let y = 2; y < h; y += 3) for (let x = 2; x < w; x += 3) g.fillRect(x, y, 1, 1);
+  g.fillStyle = '#5a5e62';
+  g.fillRect(0, 0, w, 1);
+  g.fillRect(0, 0, 1, h);
+}, true);
+/** 鋼板樓梯踏面 */
+const TREAD = canvasTexture(16, 16, (g, w, h) => {
+  g.fillStyle = '#5b6068';
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = '#7d838c';
+  for (let y = 1; y < h; y += 4) for (let x = (y >> 2) % 2 ? 1 : 3; x < w; x += 4) g.fillRect(x, y, 2, 1);
+  g.fillStyle = '#c9a227';
+  g.fillRect(0, 0, w, 2);
+}, true);
+export const DECK_TEX = { grate: GRATE, raised: RAISED, tread: TREAD };
 
 export interface Seat {
   x: number;
@@ -71,13 +111,21 @@ export class Level {
   readonly ZMAX: number;
   readonly NZ: number;
   readonly CELLS: number;
-  readonly cells: Uint8Array; // 0 地板 1 牆 2 傢俱 3 通風管（只有玩家鑽得進去、擋視線）
+  readonly cells: Uint8Array; // 0 地板 1 牆 2 傢俱 3 通風管（只有玩家鑽得進去、擋視線）4 樓梯
   /** 傢俱／通風管格子上面能站的高度（傢俱預設 9＝爬不上去） */
   readonly top: Float32Array;
   /** 格子上方的淨高（預設到天花板） */
   readonly ceil: Float32Array;
   /** 還沒拆開蓋子的通風管格子 */
   readonly closedVents = new Set<number>();
+  /** 樓中樓：樓板頂面的高度（0＝沒有） */
+  readonly deck: Float32Array;
+  /** 樓上才擋路的格子：樓中樓邊緣的欄杆、樓上房間的牆 */
+  readonly upperBlock: Uint8Array;
+  /** 樓梯（cells＝4）：往上的方向、低端與高端的高度 */
+  readonly ramps = new Map<number, { dir: RampDir; lo: number; hi: number }>();
+  /** 有樓中樓／樓梯（敵人尋路分上下兩層） */
+  hasDecks = false;
   readonly doors: Record<string, DoorDef>;
   readonly lockedDoors = new Set<string>();
   readonly seats: Seat[] = [];
@@ -96,7 +144,25 @@ export class Level {
     this.cells = new Uint8Array(this.CELLS);
     this.top = new Float32Array(this.CELLS).fill(9);
     this.ceil = new Float32Array(this.CELLS).fill(WALL_H);
+    this.deck = new Float32Array(this.CELLS);
+    this.upperBlock = new Uint8Array(this.CELLS);
     this.doors = spec.doors;
+  }
+
+  /** 敵人距離場的大小（有樓中樓時分上下兩層） */
+  get fieldSize(): number {
+    return this.hasDecks ? this.CELLS * 2 : this.CELLS;
+  }
+
+  /** 樓梯格上某一點的高度 */
+  rampHeight(i: number, x: number, z: number): number {
+    const r = this.ramps.get(i);
+    if (!r) return 0;
+    const cx = i % this.W;
+    const cz = ((i / this.W) | 0) + this.ZMIN;
+    let u = r.dir === 0 ? x - cx : r.dir === 1 ? cx + 1 - x : r.dir === 2 ? z - cz : cz + 1 - z;
+    u = Math.max(0, Math.min(1, u));
+    return r.lo + (r.hi - r.lo) * u;
   }
 
   idx(x: number, z: number): number {
@@ -121,17 +187,25 @@ export class Level {
   }
 
   /** 圓形與格子碰撞 */
-  collides(x: number, z: number, r: number): boolean {
+  collides(x: number, z: number, r: number, y?: number): boolean {
     const x0 = Math.floor(x - r);
     const x1 = Math.floor(x + r);
     const z0 = Math.floor(z - r);
     const z1 = Math.floor(z + r);
+    const layered = y !== undefined && this.hasDecks;
     for (let cz = z0; cz <= z1; cz++)
       for (let cx = x0; cx <= x1; cx++) {
-        if (!this.isBlockedCell(cx, cz)) continue;
         const nx = Math.max(cx, Math.min(x, cx + 1));
         const nz = Math.max(cz, Math.min(z, cz + 1));
-        if ((nx - x) ** 2 + (nz - z) ** 2 < r * r) return true;
+        if ((nx - x) ** 2 + (nz - z) ** 2 >= r * r) continue;
+        if (layered) {
+          // 樓梯：只能從差不多的高度踏上去（從側面撞上去就是牆）
+          if (this.inside(cx, cz) && this.cells[this.idx(cx, cz)] === 4) {
+            if (Math.abs(this.rampHeight(this.idx(cx, cz), nx, nz) - y) > 0.5) return true;
+            continue;
+          }
+          if (this.enemyBlocked(cx, cz, y)) return true;
+        } else if (this.isBlockedCell(cx, cz)) return true;
       }
     return false;
   }
@@ -139,18 +213,30 @@ export class Level {
   // ───────────────────── 玩家的立體碰撞 ─────────────────────
   // 敵人只走平面（cells）；玩家多了高度：能站上桌子、箱子，蹲著能鑽通風管和低矮通道。
 
-  /** 玩家（腳在 feet、身高 h）進不進得了這一格 */
-  playerBlockedCell(x: number, z: number, feet: number, h: number): boolean {
+  /** 玩家（腳在 feet、身高 h）進不進得了這一格；(px,pz)＝身體碰到這格最近的點（樓梯用） */
+  playerBlockedCell(x: number, z: number, feet: number, h: number, px = x + 0.5, pz = z + 0.5): boolean {
     if (!this.inside(x, z)) return true;
     const i = this.idx(x, z);
     const c = this.cells[i];
     if (c === 1) return true;
     for (const id of this.lockedDoors) if (this.doors[id].cells.some(([dx, dz]) => dx === x && dz === z)) return true;
-    if (c === 0) return this.ceil[i] - feet < h;
+    const dk = this.deck[i];
+    // 樓上：欄杆、樓上房間的牆
+    if (this.upperBlock[i] && feet > UPPER_Y && (dk === 0 || feet >= dk - STEP_UP)) return true;
+    // 站在樓中樓上
+    if (dk > 0 && feet >= dk - STEP_UP) return this.ceil[i] - Math.max(dk, feet) < h - 0.01;
+    // 樓板底下：頭頂是樓板
+    const cl = dk > 0 ? Math.min(this.ceil[i], dk - DECK_T) : this.ceil[i];
+    if (c === 0) return cl - feet < h;
+    if (c === 4) {
+      const t = this.rampHeight(i, px, pz);
+      if (t > feet + STEP_UP) return true;
+      return cl - Math.max(t, feet) < h - 0.01;
+    }
     if (this.closedVents.has(i)) return true;
     const t = this.top[i];
     if (t > feet + STEP_UP) return true;
-    return this.ceil[i] - Math.max(t, feet) < h - 0.01;
+    return cl - Math.max(t, feet) < h - 0.01;
   }
 
   /** 圓形與格子的立體碰撞 */
@@ -161,10 +247,10 @@ export class Level {
     const z1 = Math.floor(z + r);
     for (let cz = z0; cz <= z1; cz++)
       for (let cx = x0; cx <= x1; cx++) {
-        if (!this.playerBlockedCell(cx, cz, feet, h)) continue;
         const nx = Math.max(cx, Math.min(x, cx + 1));
         const nz = Math.max(cz, Math.min(z, cz + 1));
-        if ((nx - x) ** 2 + (nz - z) ** 2 < r * r) return true;
+        if ((nx - x) ** 2 + (nz - z) ** 2 >= r * r) continue;
+        if (this.playerBlockedCell(cx, cz, feet, h, nx, nz)) return true;
       }
     return false;
   }
@@ -189,24 +275,31 @@ export class Level {
         if (!this.inside(cx, cz)) continue;
         const i = this.idx(cx, cz);
         const c = this.cells[i];
-        if (c !== 2 && c !== 3) continue;
-        const t = this.top[i];
+        const dk = this.deck[i];
+        if (dk > 0 && dk <= feet + STEP_UP && dk > g) g = dk;
+        let t: number;
+        if (c === 4) t = this.rampHeight(i, Math.max(cx, Math.min(x, cx + 1)), Math.max(cz, Math.min(z, cz + 1)));
+        else if (c === 2 || c === 3) t = this.top[i];
+        else continue;
         if (t <= feet + STEP_UP && t > g) g = t;
       }
     return g;
   }
 
-  /** 頭上的淨高：身體壓到的格子裡最低的 */
-  ceilingAt(x: number, z: number, r: number): number {
-    let m = WALL_H;
+  /** 頭上的淨高：身體壓到的格子裡最低的（在樓中樓底下時是樓板） */
+  ceilingAt(x: number, z: number, r: number, feet = 0): number {
+    let m = 99;
     for (let cz = Math.floor(z - r); cz <= Math.floor(z + r); cz++)
       for (let cx = Math.floor(x - r); cx <= Math.floor(x + r); cx++) {
         if (!this.inside(cx, cz)) continue;
         const i = this.idx(cx, cz);
         if (this.cells[i] === 1) continue;
-        m = Math.min(m, this.ceil[i]);
+        let cl = this.ceil[i];
+        const dk = this.deck[i];
+        if (dk > 0 && feet < dk - STEP_UP - 0.01) cl = Math.min(cl, dk - DECK_T);
+        m = Math.min(m, cl);
       }
-    return m;
+    return m === 99 ? WALL_H : m;
   }
 
   /** 在通風管裡（敵人摸不到、看不到） */
@@ -408,18 +501,104 @@ export class Level {
   }
 
   /** 逐軸移動並滑牆 */
-  move(pos: { x: number; z: number }, dx: number, dz: number, r: number): void {
+  move(pos: { x: number; z: number }, dx: number, dz: number, r: number, y?: number): void {
     const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) / 0.2));
     const sx = dx / steps;
     const sz = dz / steps;
     for (let i = 0; i < steps; i++) {
-      if (!this.collides(pos.x + sx, pos.z, r)) pos.x += sx;
-      if (!this.collides(pos.x, pos.z + sz, r)) pos.z += sz;
+      if (!this.collides(pos.x + sx, pos.z, r, y)) pos.x += sx;
+      if (!this.collides(pos.x, pos.z + sz, r, y)) pos.z += sz;
     }
   }
 
+  // ───────────────────── 樓中樓：敵人的上下兩層 ─────────────────────
+  // 尋路節點：地面、樓梯＝格子編號；樓中樓上＝CELLS＋格子編號。
+  // 地面 ↔ 樓梯低端 ↔ 樓梯 ↔ 樓梯高端 ↔ 樓中樓。
+
+  /** 敵人（腳在 y）能不能站在這一格 */
+  enemyBlocked(x: number, z: number, y: number): boolean {
+    if (!this.inside(x, z)) return true;
+    const i = this.idx(x, z);
+    if (this.cells[i] === 4) return false;
+    if (y > UPPER_Y + 0.3) return !(this.deck[i] > 0 && !this.upperBlock[i]);
+    return this.isBlockedCell(x, z);
+  }
+
+  /** 敵人腳下的高度（樓梯上、樓中樓上） */
+  enemyGround(x: number, z: number, y: number): number {
+    if (!this.hasDecks) return 0;
+    const cx = Math.floor(x);
+    const cz = Math.floor(z);
+    if (!this.inside(cx, cz)) return y;
+    const i = this.idx(cx, cz);
+    if (this.cells[i] === 4) return this.rampHeight(i, x, z);
+    if (this.deck[i] > 0 && y > UPPER_Y + 0.3) return this.deck[i];
+    return 0;
+  }
+
+  /** 站在 (x,y,z) 的尋路節點；站不住的地方回傳 −1 */
+  nodeAt(x: number, z: number, y: number): number {
+    const cx = Math.floor(x);
+    const cz = Math.floor(z);
+    if (!this.inside(cx, cz)) return -1;
+    const i = this.idx(cx, cz);
+    if (this.cells[i] === 4) return i;
+    if (this.deck[i] > 0 && y > UPPER_Y + 0.3) return this.upperBlock[i] ? -1 : this.CELLS + i;
+    return this.isBlockedCell(cx, cz) ? -1 : i;
+  }
+
+  /** 尋路節點的鄰居 */
+  forEachNeighbor(n: number, cb: (m: number, x: number, z: number) => void): void {
+    const N = this.CELLS;
+    const up = n >= N;
+    const i = up ? n - N : n;
+    const x = i % this.W;
+    const z = ((i / this.W) | 0) + this.ZMIN;
+    const ramp = !up && this.cells[i] === 4 ? this.ramps.get(i) : undefined;
+    for (let k = 0; k < 4; k++) {
+      const [dx, dz] = RAMP_VEC[k];
+      const nx = x + dx;
+      const nz = z + dz;
+      if (!this.inside(nx, nz)) continue;
+      const j = this.idx(nx, nz);
+      const rj = this.cells[j] === 4 ? this.ramps.get(j) : undefined;
+      const deckOk = this.deck[j] > 0 && !this.upperBlock[j];
+      if (up) {
+        // 樓中樓 → 樓中樓、樓梯的高端
+        if (deckOk) cb(N + j, nx, nz);
+        else if (rj && RAMP_VEC[rj.dir][0] === -dx && RAMP_VEC[rj.dir][1] === -dz) cb(j, nx, nz);
+      } else if (ramp) {
+        const [ax, az] = RAMP_VEC[ramp.dir];
+        if (dx === ax && dz === az) {
+          // 往上：下一階、樓中樓
+          if (rj && rj.dir === ramp.dir) cb(j, nx, nz);
+          else if (deckOk) cb(N + j, nx, nz);
+        } else if (dx === -ax && dz === -az) {
+          // 往下：上一階、地面
+          if (rj && rj.dir === ramp.dir) cb(j, nx, nz);
+          else if (!this.isBlockedCell(nx, nz)) cb(j, nx, nz);
+        }
+      } else if (!this.isBlockedCell(nx, nz)) cb(j, nx, nz);
+      else if (rj && RAMP_VEC[rj.dir][0] === dx && RAMP_VEC[rj.dir][1] === dz) cb(j, nx, nz);
+    }
+  }
+
+  /** 這一點在不在實心的東西裡（樓板、樓上的牆、樓梯底下）：子彈、丟出去的東西用 */
+  solidAt(x: number, y: number, z: number): boolean {
+    if (!this.hasDecks) return false;
+    const cx = Math.floor(x);
+    const cz = Math.floor(z);
+    if (!this.inside(cx, cz)) return true;
+    const i = this.idx(cx, cz);
+    const dk = this.deck[i];
+    if (dk > 0 && y > dk - DECK_T && y < dk) return true;
+    if (dk > 0 && this.upperBlock[i] && y > dk) return true;
+    return this.cells[i] === 4 && y < this.rampHeight(i, x, z);
+  }
+
   /** 從目標格做 BFS 的距離場，敵人往距離較小的格子走 */
-  distanceField(tx: number, tz: number, out?: Int16Array): Int16Array {
+  distanceField(tx: number, tz: number, out?: Int16Array, ty = 0): Int16Array {
+    if (this.hasDecks && (!out || out.length >= this.CELLS * 2)) return this.layeredField(tx, tz, ty, out);
     const d = out ?? new Int16Array(this.CELLS);
     d.fill(-1);
     const sx = Math.floor(tx);
@@ -458,6 +637,41 @@ export class Level {
     return d;
   }
 
+  /** 有樓中樓時的距離場：上下兩層、樓梯相連 */
+  private layeredField(tx: number, tz: number, ty: number, out?: Int16Array): Int16Array {
+    const N2 = this.CELLS * 2;
+    const d = out ?? new Int16Array(N2);
+    d.fill(-1);
+    const q = new Int32Array(N2);
+    let head = 0;
+    let tail = 0;
+    const s = this.nodeAt(tx, tz, ty);
+    if (s >= 0) {
+      d[s] = 0;
+      q[tail++] = s;
+    } else {
+      // 站在桌上之類：從旁邊能走的地方開始
+      const sx = Math.floor(tx);
+      const sz = Math.floor(tz);
+      for (const [nx, nz] of [[sx + 1, sz], [sx - 1, sz], [sx, sz + 1], [sx, sz - 1]]) {
+        const m = this.nodeAt(nx + 0.5, nz + 0.5, ty);
+        if (m < 0 || d[m] >= 0) continue;
+        d[m] = 1;
+        q[tail++] = m;
+      }
+    }
+    while (head < tail) {
+      const n = q[head++];
+      const nd = d[n] + 1;
+      this.forEachNeighbor(n, (m) => {
+        if (d[m] >= 0) return;
+        d[m] = nd;
+        q[tail++] = m;
+      });
+    }
+    return d;
+  }
+
   /** 視線檢查（格子步進；只有牆擋視線） */
   lineOfSight(ax: number, az: number, bx: number, bz: number): boolean {
     const dist = Math.hypot(bx - ax, bz - az);
@@ -480,13 +694,15 @@ export class Level {
       const x = ox + dx * t;
       const y = oy + dy * t;
       const z = oz + dz * t;
-      if (y <= 0 || y >= WALL_H) return t;
+      if (y <= 0) return t;
       const cx = Math.floor(x);
       const cz = Math.floor(z);
       if (!this.inside(cx, cz)) return t;
       const ci = this.idx(cx, cz);
+      if (y >= Math.max(WALL_H, this.ceil[ci])) return t;
       const c = this.cells[ci];
       if (c === 1) return t;
+      if (this.hasDecks && this.solidAt(x, y, z)) return t;
       if (c === 2 && (y < Math.min(0.8, this.top[ci]) || y > this.ceil[ci])) return t;
       if (c === 3 && (y < this.top[ci] || y > this.ceil[ci] || this.closedVents.has(ci))) return t;
       for (const id of this.lockedDoors)
@@ -596,13 +812,43 @@ export class Level {
     floor.position.set(W / 2, 0, midZ);
     this.group.add(floor);
 
-    const ceil = tex.ceiling.clone();
-    ceil.repeat.set(W / 2, NZ / 2);
-    ceil.needsUpdate = true;
-    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(W, NZ), this.lambert(ceil));
-    ceiling.rotation.x = Math.PI / 2;
-    ceiling.position.set(W / 2, WALL_H, midZ);
-    this.group.add(ceiling);
+    // 挑高的格子（天花板比 WALL_H 高）
+    const tall = (i: number): boolean => this.cells[i] !== 1 && this.ceil[i] > WALL_H + 0.01;
+    let anyTall = false;
+    for (let i = 0; i < this.CELLS && !anyTall; i++) anyTall = tall(i);
+    if (!anyTall) {
+      const ceil = tex.ceiling.clone();
+      ceil.repeat.set(W / 2, NZ / 2);
+      ceil.needsUpdate = true;
+      const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(W, NZ), this.lambert(ceil));
+      ceiling.rotation.x = Math.PI / 2;
+      ceiling.position.set(W / 2, WALL_H, midZ);
+      this.group.add(ceiling);
+    } else {
+      // 天花板一列一列拼：挑高的地方在更高的位置
+      const ceil = tex.ceiling.clone();
+      ceil.repeat.set(0.5, 0.5);
+      ceil.needsUpdate = true;
+      const geos: THREE.BufferGeometry[] = [];
+      for (let z = this.ZMIN; z < this.ZMAX; z++) {
+        let x = 0;
+        while (x < W) {
+          const isT = tall(this.idx(x, z));
+          const h = isT ? this.ceil[this.idx(x, z)] : WALL_H;
+          let x1 = x + 1;
+          while (x1 < W && tall(this.idx(x1, z)) === isT && (!isT || this.ceil[this.idx(x1, z)] === h)) x1++;
+          const g = new THREE.PlaneGeometry(x1 - x, 1);
+          g.rotateX(Math.PI / 2);
+          g.translate((x + x1) / 2, h, z + 0.5);
+          const pos = g.getAttribute('position');
+          const uv = g.getAttribute('uv');
+          for (let k = 0; k < pos.count; k++) uv.setXY(k, pos.getX(k), pos.getZ(k));
+          geos.push(g);
+          x = x1;
+        }
+      }
+      this.group.add(new THREE.Mesh(mergeGeometries(geos), this.lambert(ceil)));
+    }
 
     const [sx, sz] = o.lightStep ?? [5, 4];
     const lightGeos: THREE.BufferGeometry[] = [];
@@ -611,7 +857,7 @@ export class Level {
         if (this.cells[this.idx(x, z)] === 1 || o.skipLight?.(x, z)) continue;
         const g = new THREE.PlaneGeometry(1.2, 0.5);
         g.rotateX(Math.PI / 2);
-        g.translate(x + 0.5, WALL_H - 0.01, z + 0.5);
+        g.translate(x + 0.5, (tall(this.idx(x, z)) ? this.ceil[this.idx(x, z)] : WALL_H) - 0.01, z + 0.5);
         lightGeos.push(g);
       }
     if (lightGeos.length) this.group.add(new THREE.Mesh(mergeGeometries(lightGeos), this.ceilingLightMat));
@@ -637,11 +883,223 @@ export class Level {
       g.translate(x + 0.5, WALL_H - 0.3, z + 0.5);
       wallGeos.push(g);
     }
+    // 挑高空間的四周：牆（還有門、開口的上方）往上補到挑高的天花板
+    if (anyTall)
+      for (let z = this.ZMIN; z < this.ZMAX; z++)
+        for (let x = 0; x < W; x++) {
+          if (tall(this.idx(x, z))) continue;
+          let H = 0;
+          for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const nx = x + dx;
+            const nz = z + dz;
+            if (this.inside(nx, nz) && tall(this.idx(nx, nz))) H = Math.max(H, this.ceil[this.idx(nx, nz)]);
+          }
+          if (H <= WALL_H) continue;
+          const g = new THREE.BoxGeometry(1, H - WALL_H, 1);
+          g.translate(x + 0.5, WALL_H + (H - WALL_H) / 2, z + 0.5);
+          wallGeos.push(g);
+        }
     this.wallMat = this.lambert(o.wall ?? tex.wall);
     this.group.add(new THREE.Mesh(mergeGeometries(wallGeos), this.wallMat));
   }
   /** 牆的材質（之後補的牆，例如通風管上下，跟著用同一個，色調才一致） */
   protected wallMat: THREE.Material | null = null;
+
+  // ───────────────────── 樓中樓、樓梯 ─────────────────────
+  private readonly decks: Array<{ rect: [number, number, number, number]; mesh: THREE.Mesh; rails: THREE.Object3D | null }> = [];
+  protected readonly railMat = new THREE.MeshLambertMaterial({ color: 0xb8921f });
+  protected readonly steelMat = new THREE.MeshLambertMaterial({ color: 0x34373d });
+  protected readonly upperGlassMat = new THREE.MeshLambertMaterial({ color: 0x9fc6d8, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide });
+
+  /** 挑高：這些格子的天花板改成 h（要在 buildShell 之前呼叫） */
+  protected markTall(x0: number, z0: number, x1: number, z1: number, h = TALL_H): void {
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) if (this.cells[this.idx(x, z)] !== 1) this.ceil[this.idx(x, z)] = h;
+  }
+
+  /** 樓中樓的一塊樓板（頂面高 h）；grate＝鐵格柵走道（看得穿），raised＝機房高架地板，或給一張地板材質＋顏色 */
+  addDeck(x0: number, z0: number, x1: number, z1: number, h: number, kind: 'grate' | 'raised' | THREE.Texture = 'raised', color = 0xffffff): THREE.Mesh {
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) this.deck[this.idx(x, z)] = h;
+    this.hasDecks = true;
+    const w = x1 - x0 + 1;
+    const d = z1 - z0 + 1;
+    const t = (typeof kind === 'string' ? DECK_TEX[kind] : kind).clone();
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(typeof kind === 'string' ? w : w / 2, typeof kind === 'string' ? d : d / 2);
+    t.needsUpdate = true;
+    const grate = kind === 'grate';
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(w, DECK_T, d),
+      new THREE.MeshLambertMaterial({ map: t, color, alphaTest: grate ? 0.5 : 0, side: grate ? THREE.DoubleSide : THREE.FrontSide }),
+    );
+    mesh.position.set(x0 + w / 2, h - DECK_T / 2, z0 + d / 2);
+    // 底下的鋼樑
+    const long = w >= d;
+    for (const off of [0.15, 0.85]) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(long ? w : 0.12, 0.18, long ? 0.12 : d), this.steelMat);
+      beam.position.set(long ? 0 : -w / 2 + off * w, -DECK_T / 2 - 0.09, long ? -d / 2 + off * d : 0);
+      mesh.add(beam);
+    }
+    this.group.add(mesh);
+    this.decks.push({ rect: [x0, z0, x1, z1], mesh, rails: null });
+    return mesh;
+  }
+
+  /** 樓梯：從 (x,z) 開始往 dir 方向 n 格，從高度 lo 爬到 hi（實心、一階一階） */
+  addStairs(x: number, z: number, dir: RampDir, n: number, lo: number, hi: number, mat?: THREE.Material): void {
+    this.hasDecks = true;
+    const [ax, az] = RAMP_VEC[dir];
+    for (let k = 0; k < n; k++) {
+      const i = this.idx(x + ax * k, z + az * k);
+      this.cells[i] = 4;
+      this.ramps.set(i, { dir, lo: lo + ((hi - lo) * k) / n, hi: lo + ((hi - lo) * (k + 1)) / n });
+    }
+    const steps = Math.max(1, Math.round((hi - lo) / 0.2));
+    const run = n / steps;
+    const rise = (hi - lo) / steps;
+    const geos: THREE.BufferGeometry[] = [];
+    for (let s = 0; s < steps; s++) {
+      const top = lo + rise * (s + 1);
+      const mid = (s + 0.5) * run;
+      const g = new THREE.BoxGeometry(ax !== 0 ? run : 1, top, az !== 0 ? run : 1);
+      const px = ax > 0 ? x + mid : ax < 0 ? x + 1 - mid : x + 0.5;
+      const pz = az > 0 ? z + mid : az < 0 ? z + 1 - mid : z + 0.5;
+      g.translate(px, top / 2, pz);
+      geos.push(g);
+    }
+    this.group.add(new THREE.Mesh(mergeGeometries(geos), mat ?? new THREE.MeshLambertMaterial({ map: DECK_TEX.tread })));
+    // 沒有靠牆的那一側：斜斜的扶手（樓上的人不會從側面掉下去）
+    const rails: THREE.BufferGeometry[] = [];
+    const len = Math.hypot(n, hi - lo);
+    const ang = Math.atan2(hi - lo, n);
+    for (const side of [1, -1]) {
+      const sx = ax === 0 ? side : 0;
+      const sz = az === 0 ? side : 0;
+      let open = false;
+      for (let k = 0; k < n; k++) {
+        const ox = x + ax * k + sx;
+        const oz = z + az * k + sz;
+        if (!this.inside(ox, oz)) continue;
+        const j = this.idx(ox, oz);
+        if (this.cells[j] === 1 || this.cells[j] === 4 || this.deck[j] > 0) continue;
+        this.upperBlock[j] = 1;
+        open = true;
+      }
+      if (!open) continue;
+      const ex = ax === 0 ? x + 0.5 + side * 0.47 : 0;
+      const ez = az === 0 ? z + 0.5 + side * 0.47 : 0;
+      const cxm = ax !== 0 ? (ax > 0 ? x + n / 2 : x + 1 - n / 2) : ex;
+      const czm = az !== 0 ? (az > 0 ? z + n / 2 : z + 1 - n / 2) : ez;
+      for (const hy of [0.95, 0.5]) {
+        const g = new THREE.BoxGeometry(len, 0.05, 0.05);
+        g.rotateZ(ang);
+        if (az !== 0) g.rotateY(az > 0 ? -Math.PI / 2 : Math.PI / 2);
+        else if (ax < 0) g.rotateY(Math.PI);
+        g.translate(cxm, (lo + hi) / 2 + hy, czm);
+        rails.push(g);
+      }
+      for (let k = 0; k <= n; k++) {
+        const h0 = lo + ((hi - lo) * k) / n;
+        const g = new THREE.BoxGeometry(0.05, 1, 0.05);
+        const px = ax !== 0 ? (ax > 0 ? x + k : x + 1 - k) : ex;
+        const pz = az !== 0 ? (az > 0 ? z + k : z + 1 - k) : ez;
+        g.translate(px, h0 + 0.5, pz);
+        rails.push(g);
+      }
+    }
+    if (rails.length) this.group.add(new THREE.Mesh(mergeGeometries(rails), this.railMat));
+  }
+
+  /** 樓板外緣裝欄杆（open：不裝的外側格子；glass＞0：改成這麼高的玻璃牆） */
+  railDeck(x0: number, z0: number, x1: number, z1: number, open: Array<[number, number]> = [], glassH = 0): THREE.Object3D | null {
+    const glass = glassH > 0;
+    const isOpen = (x: number, z: number): boolean => open.some(([a, b]) => a === x && b === z);
+    const bars: THREE.BufferGeometry[] = [];
+    const panes: THREE.BufferGeometry[] = [];
+    for (let z = z0; z <= z1; z++)
+      for (let x = x0; x <= x1; x++) {
+        const h = this.deck[this.idx(x, z)];
+        if (h <= 0) continue;
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const ox = x + dx;
+          const oz = z + dz;
+          if (!this.inside(ox, oz)) continue;
+          const j = this.idx(ox, oz);
+          if (this.cells[j] === 1 || this.cells[j] === 4 || this.deck[j] > 0 || isOpen(ox, oz)) continue;
+          this.upperBlock[j] = 1;
+          const ex = dx === 0 ? x + 0.5 : dx > 0 ? x + 1 : x;
+          const ez = dz === 0 ? z + 0.5 : dz > 0 ? z + 1 : z;
+          const along = dx === 0;
+          if (glass) {
+            const top = Math.min(this.ceil[this.idx(x, z)], h + glassH);
+            const p = new THREE.PlaneGeometry(1, top - h);
+            if (!along) p.rotateY(Math.PI / 2);
+            p.translate(ex, (h + top) / 2, ez);
+            panes.push(p);
+            const f = new THREE.BoxGeometry(along ? 1 : 0.06, 0.08, along ? 0.06 : 1);
+            f.translate(ex, h + 0.04, ez);
+            bars.push(f);
+            const f2 = f.clone();
+            f2.translate(0, top - h - 0.08, 0);
+            bars.push(f2);
+          } else
+            for (const hy of [1.0, 0.5]) {
+              const g = new THREE.BoxGeometry(along ? 1 : 0.05, 0.05, along ? 0.05 : 1);
+              g.translate(ex, h + hy, ez);
+              bars.push(g);
+            }
+          const top = glass ? Math.min(this.ceil[this.idx(x, z)], h + glassH) : h + 1.0;
+          for (const k of [0, 1]) {
+            const post = new THREE.BoxGeometry(0.06, top - h, 0.06);
+            post.translate(along ? x + k : ex, (h + top) / 2, along ? ez : z + k);
+            bars.push(post);
+          }
+        }
+      }
+    if (!bars.length) return null;
+    const g = new THREE.Group();
+    g.add(new THREE.Mesh(mergeGeometries(bars), glass ? this.steelMat : this.railMat));
+    if (panes.length) g.add(new THREE.Mesh(mergeGeometries(panes), this.upperGlassMat));
+    this.group.add(g);
+    const dk = this.decks.find((d) => d.rect[0] === x0 && d.rect[1] === z0 && d.rect[2] === x1 && d.rect[3] === z1);
+    if (dk) dk.rails = g;
+    return g;
+  }
+
+  /** 樓上的家具：站在樓板上的人過不去（模型自己放） */
+  protected blockUpper(x0: number, z0: number, x1: number, z1: number): void {
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) this.upperBlock[this.idx(x, z)] = 1;
+  }
+
+  /** 樓上房間的牆（站在樓板上的人過不去） */
+  addUpperWall(x0: number, z0: number, x1: number, z1: number): void {
+    let h = 0;
+    for (let z = z0; z <= z1; z++)
+      for (let x = x0; x <= x1; x++) {
+        const i = this.idx(x, z);
+        this.upperBlock[i] = 1;
+        h = Math.max(h, this.deck[i]);
+      }
+    const top = this.ceil[this.idx(x0, z0)];
+    const w = x1 - x0 + 1;
+    const d = z1 - z0 + 1;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, top - h, d), this.wallMat ?? this.lambert(tex.wall));
+    m.position.set(x0 + w / 2, (h + top) / 2, z0 + d / 2);
+    this.group.add(m);
+  }
+
+  /** 拆掉一塊樓板（倒塌）：回傳那塊樓板和欄杆的模型（已經藏起來；呼叫的人讓碎片掉下去） */
+  removeDeck(x0: number, z0: number, x1: number, z1: number): { mesh: THREE.Mesh; rails: THREE.Object3D | null } | null {
+    for (let z = z0; z <= z1; z++)
+      for (let x = x0; x <= x1; x++) {
+        const i = this.idx(x, z);
+        this.deck[i] = 0;
+      }
+    const dk = this.decks.find((d) => d.rect[0] === x0 && d.rect[1] === z0 && d.rect[2] === x1 && d.rect[3] === z1);
+    if (!dk) return null;
+    dk.mesh.visible = false;
+    if (dk.rails) dk.rails.visible = false;
+    return dk;
+  }
 
   /** 隔板座位的模型（桌子、低隔板、螢幕、椅子） */
   protected buildCubicles(blocks: Block[], skipScreen?: (s: Seat) => boolean, screenOf?: (s: Seat) => THREE.Material): void {

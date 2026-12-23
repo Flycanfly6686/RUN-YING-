@@ -24,6 +24,8 @@ export interface Checkpoint {
   x: number;
   z: number;
   yaw: number;
+  /** 腳的高度（存檔時站在樓中樓、樓梯上） */
+  y?: number;
 }
 
 export type PickupKind = 'medkit' | 'health' | 'battery' | 'ammo' | 'paper' | 'nails' | 'toner' | 'armor';
@@ -57,6 +59,8 @@ export interface Pickup {
   kind: PickupKind;
   x: number;
   z: number;
+  /** 地板的高度（樓中樓上＝3） */
+  y: number;
   mesh: THREE.Mesh;
   taken: boolean;
   saved: boolean;
@@ -67,6 +71,8 @@ export interface Interactable {
   x: number;
   z: number;
   r: number;
+  /** 在樓上的東西（樓中樓）：腳的高度要差不多才碰得到 */
+  y?: number;
   label: () => string | null;
   act: () => void;
 }
@@ -227,7 +233,7 @@ export abstract class Game {
     protected cb: GameCallbacks,
     readonly level: Level,
   ) {
-    this.field = new Int16Array(level.CELLS);
+    this.field = new Int16Array(level.fieldSize);
     this.scene.add(level.group);
     this.scene.add(this.camera);
     this.scene.add(this.ambient, this.hemi);
@@ -328,7 +334,7 @@ export abstract class Game {
     return m;
   }
 
-  protected addPickup(id: string, kind: PickupKind, x: number, z: number, saved: boolean): void {
+  protected addPickup(id: string, kind: PickupKind, x: number, z: number, saved: boolean, y = 0): void {
     // 手電筒不耗電了：舊的電池改成血量
     if (kind === 'battery') kind = 'health';
     const t =
@@ -343,9 +349,9 @@ export abstract class Game {
       new THREE.PlaneGeometry(0.4, 0.4),
       new THREE.MeshLambertMaterial({ map: t, alphaTest: 0.5, side: THREE.DoubleSide, emissive: 0x222222 }),
     );
-    mesh.position.set(x, 0.3, z);
+    mesh.position.set(x, y + 0.3, z);
     this.scene.add(mesh);
-    this.pickups.push({ id, kind, x, z, mesh, taken: false, saved });
+    this.pickups.push({ id, kind, x, z, y, mesh, taken: false, saved });
   }
 
   /** 通風管後面的藏身處：筆電上的日記＋留下來的補給 */
@@ -497,8 +503,14 @@ export abstract class Game {
     p.yaw = cp.yaw;
     p.pitch = 0;
     p.resetHeight();
+    // 存檔時站在樓中樓、樓梯上：放回那個高度
+    const lv = this.level;
+    if (cp.y && cp.y > 0.05) {
+      const g = lv.groundAt(p.x, p.z, PLAYER.radius, cp.y + 0.05);
+      if (!lv.playerCollides(p.x, p.z, PLAYER.radius, g, 1.75)) p.y = g;
+    }
     // 存檔時站在桌上／通風管裡：放回上面
-    if (this.level.playerCollides(p.x, p.z, PLAYER.radius, 0, 1.75)) p.y = this.level.groundAt(p.x, p.z, PLAYER.radius, 1.3);
+    if (lv.playerCollides(p.x, p.z, PLAYER.radius, p.y, 1.75)) p.y = lv.groundAt(p.x, p.z, PLAYER.radius, 1.3);
   }
 
   /** 第一次走到塌下來的天花板旁邊：提示可以蹲著鑽過去 */
@@ -799,7 +811,8 @@ export abstract class Game {
       if (disc < 0 || a < 1e-6) continue;
       const t = (-b - Math.sqrt(disc)) / (2 * a);
       if (t <= 0 || t >= bestT) continue;
-      const y = o.y + d.y * t;
+      // 敵人站在樓梯、樓中樓上：高度從他的腳算
+      const y = o.y + d.y * t - e.y;
       if (y < 0 || y > top) continue;
       best = e;
       bestT = t;
@@ -821,7 +834,7 @@ export abstract class Game {
       let bestDot = cos;
       for (const e of this.enemies) {
         if (!e.alive || !e.mesh.visible || !e.hittable || e.state === 'seated') continue;
-        const v = new THREE.Vector3(e.x - o.x, Math.min(1.1, e.height * 0.6) - o.y, e.z - o.z);
+        const v = new THREE.Vector3(e.x - o.x, e.y + Math.min(1.1, e.height * 0.6) - o.y, e.z - o.z);
         const dist = v.length();
         if (dist > Math.min(15, range)) continue;
         const dot = v.normalize().dot(d);
@@ -1092,10 +1105,10 @@ export abstract class Game {
       const nz = pr.z + pr.vz * dt;
       const cx = Math.floor(nx);
       const cz = Math.floor(nz);
-      const blocked = !this.level.inside(cx, cz) || (this.level.isBlockedCell(cx, cz) && (this.level.cells[this.level.idx(cx, cz)] === 1 || ny < 0.8 || this.level.isDoorCell(cx, cz)));
+      const blocked = !this.level.inside(cx, cz) || this.level.solidAt(nx, ny, nz) || (this.level.isBlockedCell(cx, cz) && (this.level.cells[this.level.idx(cx, cz)] === 1 || ny < 0.8 || this.level.isDoorCell(cx, cz)));
       pr.life -= dt;
       if (pr.toner) {
-        const hitEnemy = this.enemies.some((e) => e.alive && e.mesh.visible && e.hittable && Math.hypot(e.x - nx, e.z - nz) < 0.6 && ny < e.height);
+        const hitEnemy = this.enemies.some((e) => e.alive && e.mesh.visible && e.hittable && Math.hypot(e.x - nx, e.z - nz) < 0.6 && ny > e.y - 0.1 && ny < e.y + e.height);
         if (ny <= 0.1 || blocked || hitEnemy || pr.life <= 0) {
           pr.life = -1;
           this.explodeToner(blocked ? pr.x : nx, blocked ? pr.z : nz);
@@ -1528,7 +1541,7 @@ export abstract class Game {
     const d = this.buildSave(this.checkpoint);
     d.slot = slot;
     d.manual = true;
-    d.pos = { x: this.player.x, z: this.player.z, yaw: this.player.yaw };
+    d.pos = { x: this.player.x, z: this.player.z, yaw: this.player.yaw, y: this.player.y };
     return writeSave(d);
   }
 
@@ -1606,7 +1619,7 @@ export abstract class Game {
     this.fieldTimer -= dt;
     if (this.fieldTimer <= 0) {
       this.fieldTimer = 0.25;
-      this.level.distanceField(p.x, p.z, this.field);
+      this.level.distanceField(p.x, p.z, this.field, p.y);
     }
     const host: EnemyHost = {
       level: this.level,
@@ -1753,13 +1766,19 @@ export abstract class Game {
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const d = Math.hypot(dx, dz);
-        if (d > 0.01 && d < 0.6) {
+        // 一個在樓上、一個在樓下：不用互推
+        if (d > 0.01 && d < 0.6 && Math.abs(a.y - b.y) < 1) {
           const push = (0.6 - d) / 2;
           const pa = { x: a.x, z: a.z };
           const pb = { x: b.x, z: b.z };
-          this.level.move(pa, (-dx / d) * push, (-dz / d) * push, 0.3);
-          this.level.move(pb, (dx / d) * push, (dz / d) * push, 0.3);
+          const lv = this.level;
+          lv.move(pa, (-dx / d) * push, (-dz / d) * push, 0.3, lv.hasDecks ? a.y : undefined);
+          lv.move(pb, (dx / d) * push, (dz / d) * push, 0.3, lv.hasDecks ? b.y : undefined);
           a.x = pa.x; a.z = pa.z; b.x = pb.x; b.z = pb.z;
+          if (lv.hasDecks) {
+            a.y = lv.enemyGround(a.x, a.z, a.y);
+            b.y = lv.enemyGround(b.x, b.z, b.y);
+          }
         }
       }
   }
@@ -1840,6 +1859,8 @@ export abstract class Game {
     const found: Array<{ e: Enemy; d: number }> = [];
     for (const e of this.enemies) {
       if (!e.alive || !e.mesh.visible || !e.hittable) continue;
+      // 近戰打不到樓上、樓下的人（頭頂到腳底差太多）
+      if (e.y > p.y + 1.5 || e.y + e.height < p.y + 0.3) continue;
       const dx = e.x - p.x;
       const dz = e.z - p.z;
       const d = Math.hypot(dx, dz) - (e.radius - 0.35);
@@ -1871,9 +1892,11 @@ export abstract class Game {
         const dz = e.z - p.z;
         const len = Math.hypot(dx, dz) || 1;
         const pos = { x: e.x, z: e.z };
-        this.level.move(pos, (dx / len) * knock, (dz / len) * knock, 0.3);
+        const lv = this.level;
+        lv.move(pos, (dx / len) * knock, (dz / len) * knock, 0.3, lv.hasDecks ? e.y : undefined);
         e.x = pos.x;
         e.z = pos.z;
+        if (lv.hasDecks) e.y = lv.enemyGround(e.x, e.z, e.y);
       }
       if (spec.stagger || (spec.chargeMul && charge > 0.7)) e.stagger(spec.stagger ?? 1);
     }
@@ -1995,6 +2018,7 @@ export abstract class Game {
     const f = p.forward();
     for (const e of this.enemies) {
       if (!e.stunned || e.isBoss) continue;
+      if (Math.abs(e.y - p.y) > 1.2) continue;
       const dx = e.x - p.x;
       const dz = e.z - p.z;
       const d = Math.hypot(dx, dz);
@@ -2043,7 +2067,7 @@ export abstract class Game {
     p.pitch += (-0.2 - p.pitch) * Math.min(1, dt * 10);
     if (d > 0.9 && !ex.done) {
       const pos = { x: p.x, z: p.z };
-      this.level.move(pos, (dx / d) * 5 * dt, (dz / d) * 5 * dt, PLAYER.radius);
+      this.level.movePlayer(pos, (dx / d) * 5 * dt, (dz / d) * 5 * dt, PLAYER.radius, p.y, p.bodyH);
       p.x = pos.x;
       p.z = pos.z;
     }
@@ -2079,7 +2103,7 @@ export abstract class Game {
       else if (!ammoW) kind = 'health';
       else kind = r < 0.85 ? AMMO_KIND[ammoW]! : 'armor';
     }
-    this.addPickup(`drop_${this.dropSeq++}`, kind, e.x, e.z, false);
+    this.addPickup(`drop_${this.dropSeq++}`, kind, e.x, e.z, false, e.y);
   }
 
   protected handleInteract(): void {
@@ -2094,6 +2118,7 @@ export abstract class Game {
     let bestScore = Infinity;
     for (const it of this.interactables) {
       if (!it.label()) continue;
+      if (Math.abs((it.y ?? 0) - p.y) > 1.6) continue;
       const dx = it.x - p.x;
       const dz = it.z - p.z;
       const d = Math.hypot(dx, dz);
@@ -2118,8 +2143,8 @@ export abstract class Game {
     const p = this.player;
     for (const pk of this.pickups) {
       if (pk.taken) continue;
-      pk.mesh.position.y = 0.3 + Math.sin(this.playTime * 3 + pk.x) * 0.05;
-      if (Math.hypot(pk.x - p.x, pk.z - p.z) < 0.8) {
+      pk.mesh.position.y = pk.y + 0.3 + Math.sin(this.playTime * 3 + pk.x) * 0.05;
+      if (Math.hypot(pk.x - p.x, pk.z - p.z) < 0.8 && Math.abs(pk.y - p.y) < 1.1) {
         if ((pk.kind === 'health' || pk.kind === 'medkit') && p.hp >= p.maxHp) continue;
         if (pk.kind === 'armor' && p.armor >= PLAYER.maxArmor) continue;
         const w = AMMO_OF[pk.kind];
@@ -2187,24 +2212,25 @@ export abstract class Game {
 
   // ───────────────────── 召喚陣 ─────────────────────
   /** 在 (x, z) 畫召喚陣，delay 秒後開始，SUMMON_TIME 秒後敵人出現並開始追擊 */
-  summon(e: Enemy, x: number, z: number, delay = 0): void {
+  summon(e: Enemy, x: number, z: number, delay = 0, y = 0): void {
     if (!e.alive) return;
     e.x = x;
     e.z = z;
+    e.y = y;
     e.mesh.visible = false;
     const ring = new THREE.Mesh(
       new THREE.PlaneGeometry(2.4, 2.4),
       new THREE.MeshBasicMaterial({ map: tex.summon, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
     );
     ring.rotation.x = -Math.PI / 2;
-    ring.position.set(x, 0.03, z);
+    ring.position.set(x, y + 0.03, z);
     const column = new THREE.Mesh(
       new THREE.CylinderGeometry(0.75, 0.95, 3, 12, 1, true),
       new THREE.MeshBasicMaterial({ color: 0x4dff88, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }),
     );
-    column.position.set(x, 1.5, z);
+    column.position.set(x, y + 1.5, z);
     const light = new THREE.PointLight(0x4dff88, 0, 7, 1.3);
-    light.position.set(x, 0.6, z);
+    light.position.set(x, y + 0.6, z);
     this.scene.add(ring, column, light);
     this.summons.push({ e, delay, t: 0, ring, column, light, done: false });
   }

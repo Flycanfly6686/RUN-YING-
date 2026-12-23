@@ -299,15 +299,19 @@ export class Player {
     if (this.grounded) {
       if (ground > this.y) this.y = ground; // 踩上矮的東西
       else if (ground < this.y - 0.02) {
-        this.grounded = false; // 走出桌子邊緣
-        this.vy = 0;
+        // 下樓梯：小小的落差直接貼著地面走，不要一頓一頓的
+        if (ground >= this.y - 0.14) this.y = ground;
+        else {
+          this.grounded = false; // 走出桌子邊緣
+          this.vy = 0;
+        }
       }
     }
     if (!this.grounded) {
       this.vy -= PLAYER.gravity * dt;
       this.y += this.vy * dt;
       // 撞到頭
-      const ceil = level.ceilingAt(this.x, this.z, PLAYER.radius);
+      const ceil = level.ceilingAt(this.x, this.z, PLAYER.radius, this.y);
       if (this.y + this.bodyH > ceil && this.vy > 0) {
         this.y = Math.max(ground, ceil - this.bodyH);
         this.vy = 0;

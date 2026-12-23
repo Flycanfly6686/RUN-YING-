@@ -1,7 +1,9 @@
 // 7F 檔案室／機房：沒有燈、歸檔者、IT 阿哲（真相＋釘槍）、門禁卡（劇情文件 §3.3）
 import * as THREE from 'three';
 import { Game, type GameCallbacks, type Checkpoint, wait } from '../game';
-import { Level7, type CabinetFace } from '../levels/level7';
+import { Level7, UP_Y, CATWALK_MID, type CabinetFace } from '../levels/level7';
+import { DECK_TEX } from '../level';
+import { jolt } from '../postfx';
 import { settings } from '../settings';
 import type { Enemy } from '../enemy';
 import { Sales, Filer } from '../enemies';
@@ -37,6 +39,18 @@ export class Floor7 extends Game {
   private cardProp: THREE.Mesh;
   private swarmIds: string[] = [];
   private talking = false;
+  /** IT 控制室（樓上）值夜班的人：一直盯著監視器，背對樓梯 */
+  readonly watcher: Enemy;
+  private cctvLight: THREE.PointLight;
+  private screenT = 0;
+  private staticT = 6;
+  private staticOn = -1;
+  /** 鐵格柵走道：到過北邊的平台（回程才會塌）、開始搖晃的時間（−1＝還沒） */
+  private catwalkArmed = false;
+  private catwalkT = -1;
+  /** 一起掉下去：落地時扣血（秒數內沒落地就算了） */
+  private fallHurt = 0;
+  private grates: Array<{ m: THREE.Mesh; vy: number; y0: number; rest: THREE.Euler; t: number; landed: boolean }> = [];
   private emergency: THREE.PointLight[] = [];
   private beacons: Array<{ light: THREE.PointLight; mat: THREE.MeshBasicMaterial; ph: number }> = [];
   private beaconT = 0;
@@ -98,6 +112,12 @@ export class Floor7 extends Game {
     this.azhe = this.addEnemy({ id: 'npc_azhe', seatX: zx, seatZ: zz, dir: 1, outfit: CHAR.azhe, aggro: 0, leash: false });
     this.azhe.hittable = false;
     this.azhe.hostile = false;
+    // 樓上的 IT 控制室：小林三天沒下樓了，一直盯著監視器
+    this.watcher = this.addEnemy({ id: 'l3_watch', seatX: 29.5, seatZ: 19.45, dir: 1, outfit: 5, aggro: 3.4, leash: false });
+    this.watcher.y = this.watcher.homeY = UP_Y;
+    this.cctvLight = new THREE.PointLight(0x7fe0b0, 1.1, 7, 1.5);
+    this.cctvLight.position.set(29.5, UP_Y + 1.4, 19.5);
+    this.scene.add(this.cctvLight);
 
     const [ix, iz] = lv.mark('i');
     this.cardProp = this.addProp(tex.keycard, ix, 0.02, iz, 0.25);
@@ -115,6 +135,10 @@ export class Floor7 extends Game {
     this.addPickup('l3_nails_2', 'nails', 9.5, 11.5, true);
     this.addPickup('l3_armor_1', 'armor', 33.5, 11.6, true);
     this.addPickup('l3_med_2', 'medkit', 24.6, 22.6, true);
+    // 走道盡頭的維修平台（樓上）
+    this.addPickup('l3_up_ammo', 'ammo', 34.45, 11.6, true, UP_Y);
+    this.addPickup('l3_up_nails', 'nails', 33.5, 12.3, true, UP_Y);
+    this.addPickup('l3_up_med', 'medkit', 33.6, 13.25, true, UP_Y);
 
     this.level.setDoorLocked('server', true);
     this.level.setDoorLocked('toStairs', true);
@@ -235,6 +259,8 @@ export class Floor7 extends Game {
       this.ui.subtitle('電梯要「帳號停用」才搭得了。檔案室最深處有我的門禁卡，拿來給我。', '阿哲', 4.5);
       await wait(4500);
       this.ui.subtitle('……小心櫃子。它們在裡面。', '阿哲', 3);
+      await wait(3200);
+      this.ui.subtitle('還有，別上樓。控制室的小林……三天沒下來了。', '阿哲', 4);
     } else if (t.has('l3_card') && !t.has('l3_sig')) {
       this.ui.subtitle('拿到了？好。', '阿哲', 2);
       await wait(1800);
@@ -321,7 +347,130 @@ export class Floor7 extends Game {
       this.signatures = Math.max(this.signatures, 3);
       this.level.setDoorLocked('toStairs', false);
     }
+    if (this.flags.l3_catwalk_fell) this.dropCatwalk(true);
   }
+
+  // ───────────────────── 樓上：控制室、會塌的走道 ─────────────────────
+  /** 監視器：微微閃爍，偶爾有一台變成雜訊 */
+  private updateScreens(dt: number): void {
+    const s = this.lv.screens;
+    const calm = settings.reduceFlicker;
+    this.screenT -= dt;
+    if (this.screenT <= 0) {
+      this.screenT = 0.08;
+      this.lv.staticTex.offset.set(Math.random(), Math.random());
+      let sum = 0;
+      for (const sc of s) {
+        const k = calm ? 0.9 : 0.72 + Math.random() * 0.28;
+        sc.mat.color.setScalar(k);
+        sum += k;
+      }
+      this.cctvLight.intensity = 1.25 * (sum / s.length);
+    }
+    this.staticT -= dt;
+    if (this.staticT > 0) return;
+    if (this.staticOn >= 0) {
+      s[this.staticOn].mat.map = s[this.staticOn].feed;
+      this.staticOn = -1;
+      this.staticT = 5 + Math.random() * 8;
+    } else {
+      this.staticOn = Math.floor(Math.random() * s.length);
+      s[this.staticOn].mat.map = this.lv.staticTex;
+      this.staticT = 0.4 + Math.random() * 0.8;
+    }
+  }
+
+  /** 回程踩上中間那段：先晃一下，0.5 秒後整段掉下去 */
+  private startCatwalk(): void {
+    this.catwalkT = 0;
+    sfx.creak();
+    this.player.shake = Math.max(this.player.shake, 0.35);
+    jolt(0.4);
+    this.ui.subtitle('……！', '小穎', 1.2);
+  }
+
+  private dropCatwalk(restore = false): void {
+    if (this.grates.length) return;
+    this.flags.l3_catwalk_fell = true;
+    const [x0, z0, x1, z1] = CATWALK_MID;
+    const p = this.player;
+    this.level.removeDeck(x0, z0, x1, z1);
+    // 腳下真的空了才算一起掉下去（踩在隔壁那段的邊上就沒事）
+    const on = !restore && p.y > 2.2 && this.level.groundAt(p.x, p.z, 0.3, p.y) < 1;
+    // 站在上面的敵人一起掉下去
+    for (const e of this.enemies)
+      if (e.alive && e.y > 2 && e.x >= x0 && e.x < x1 + 1 && e.z >= z0 && e.z < z1 + 1) e.y = 0;
+    const cx = (x0 + x1 + 1) / 2;
+    const pieces: Array<{ w: number; d: number; z: number; rest: THREE.Euler; rail?: boolean }> = [
+      { w: 2, d: 1, z: z0 + 0.5, rest: new THREE.Euler(0.22, 0.35, -0.1) },
+      { w: 2, d: 1, z: z0 + 1.5, rest: new THREE.Euler(-0.32, -0.25, 0.16) },
+      { w: 0.06, d: 2, z: z0 + 1, rest: new THREE.Euler(0.1, 0.5, 1.3), rail: true },
+    ];
+    for (const pc of pieces) {
+      let mat: THREE.Material;
+      if (pc.rail) mat = new THREE.MeshLambertMaterial({ color: 0xb8921f });
+      else {
+        const t = DECK_TEX.grate.clone();
+        t.repeat.set(pc.w, pc.d);
+        t.needsUpdate = true;
+        mat = new THREE.MeshLambertMaterial({ map: t, alphaTest: 0.5, side: THREE.DoubleSide });
+      }
+      const m = new THREE.Mesh(new THREE.BoxGeometry(pc.w, pc.rail ? 0.06 : 0.1, pc.d), mat);
+      const y0 = pc.rail ? 0.25 : 0.12;
+      m.position.set(pc.rail ? x0 - 0.1 : cx, restore ? y0 : UP_Y - 0.12, pc.z);
+      if (restore) m.rotation.copy(pc.rest);
+      this.scene.add(m);
+      this.grates.push({ m, vy: 0, y0, rest: pc.rest, t: restore ? 9 : -Math.random() * 0.12, landed: restore });
+    }
+    if (restore) return;
+    sfx.cableSnap();
+    p.shake = Math.max(p.shake, 0.6);
+    jolt(1);
+    this.makeNoise(cx, (z0 + z1 + 1) / 2, 14);
+    if (on) this.fallHurt = 2.5;
+  }
+
+  private updateCatwalk(dt: number): void {
+    const p = this.player;
+    if (this.catwalkT >= 0 && !this.flags.l3_catwalk_fell) {
+      this.catwalkT += dt;
+      // 格柵往下沉、抖
+      const m = this.lv.catwalkMesh;
+      if (m) m.position.y = UP_Y - 0.125 - this.catwalkT * 0.06 + Math.sin(this.catwalkT * 60) * 0.01;
+      if (this.catwalkT > 0.5) this.dropCatwalk();
+    }
+    for (const g of this.grates) {
+      if (g.landed) continue;
+      g.t += dt;
+      if (g.t < 0) continue;
+      g.vy -= 15 * dt;
+      g.m.position.y += g.vy * dt;
+      const k = Math.min(1, g.t / 0.55);
+      g.m.rotation.set(g.rest.x * k, g.rest.y * k, g.rest.z * k);
+      if (g.m.position.y <= g.y0) {
+        g.m.position.y = g.y0;
+        if (g.vy < -3) {
+          g.vy = -g.vy * 0.22;
+          if (g === this.grates[0]) {
+            sfx.collapse(0.8);
+            p.shake = Math.max(p.shake, 0.5);
+            jolt(0.6);
+          }
+        } else {
+          g.landed = true;
+          g.m.rotation.copy(g.rest);
+        }
+      }
+    }
+    if (this.fallHurt > 0) this.fallHurt -= dt;
+    if (this.fallHurt > 0 && !p.airborne && p.y < 0.3) {
+      this.fallHurt = 0;
+      this.hurtPlayer(10, '從機房的鐵格柵走道摔下去');
+      p.shake = Math.max(p.shake, 0.7);
+      setTimeout(() => this.ui.subtitle('……整段走道都塌了。', '小穎', 3), 900);
+    }
+  }
+
 
   private setBlackout(): void {
     this.blackout = true;
@@ -404,6 +553,8 @@ export class Floor7 extends Game {
   }
 
   protected override updateFloorEffects(dt: number): void {
+    this.updateScreens(dt);
+    this.updateCatwalk(dt);
     this.updateBeacons(dt);
     this.updateServerHum();
     this.updateDrawers(dt);
@@ -412,6 +563,18 @@ export class Floor7 extends Game {
   protected override updateFloor(): void {
     const p = this.player;
     const t = this.triggers;
+    // 樓上：第一次走進控制室；走道盡頭的平台拿完東西，回程踩到中間那段就塌
+    if (p.y > 2.4) {
+      if (!t.has('l3_upstairs') && p.z > 17.6 && p.x < 32.5) {
+        t.add('l3_upstairs');
+        this.ui.subtitle('……他一直盯著螢幕。那幾台拍的是……機房？', '小穎', 4);
+      }
+      if (!this.flags.l3_catwalk_fell) {
+        const [x0, z0, , z1] = CATWALK_MID;
+        if (p.x > x0 - 0.3 && p.z < z0 - 0.4) this.catwalkArmed = true;
+        if (this.catwalkArmed && this.catwalkT < 0 && p.x > x0 - 0.3 && p.z > z0 + 0.15 && p.z < z1 + 1) this.startCatwalk();
+      }
+    }
     if (!t.has('l3_archive') && p.z > 10.5 && p.x < 23) {
       t.add('l3_archive');
       this.ui.subtitle('……櫃子裡有聲音。', '小穎', 3);

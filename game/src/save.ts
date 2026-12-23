@@ -39,7 +39,7 @@ export interface SaveData {
   /** v0.5 起：每層拿到的星數（樓層編號 → 0–3） */
   stars?: Record<string, number>;
   /** v1.14 起：手動存檔時的位置（讀檔時直接站在這裡） */
-  pos?: { x: number; z: number; yaw: number };
+  pos?: { x: number; z: number; yaw: number; y?: number };
   /** 手動存檔＝true（列表上顯示「手動」） */
   manual?: boolean;
 }

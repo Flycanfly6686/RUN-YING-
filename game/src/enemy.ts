@@ -109,6 +109,10 @@ export class Enemy {
   introHidden = false;
   /** 登場時從上面掉下來：模型往上偏移的高度 */
   liftY = 0;
+  /** 腳的高度（樓梯、樓中樓上） */
+  y = 0;
+  /** 座位的高度（坐在樓中樓上的人） */
+  homeY = 0;
   /** 坐著時會發出打字聲 */
   types = true;
   /** 待機時站著（業務、人資長）：用站姿 */
@@ -175,8 +179,10 @@ export class Enemy {
     return this.state === 'stunned';
   }
 
-  distTo(p: { x: number; z: number }): number {
-    return Math.hypot(p.x - this.x, p.z - this.z);
+  /** 距離（上下層差太多就算很遠：樓上的人摸不到樓下） */
+  distTo(p: { x: number; z: number; y?: number }): number {
+    const dy = (p.y ?? 0) - this.y;
+    return dy > -0.6 && dy < 0.6 ? Math.hypot(p.x - this.x, p.z - this.z) : Math.hypot(p.x - this.x, p.z - this.z, Math.abs(dy) * 1.2);
   }
 
   rise(): void {
@@ -361,7 +367,7 @@ export class Enemy {
     this.hp = 0;
     this.mesh.visible = false;
     this.corpse.visible = true;
-    this.corpse.position.set(this.x, 0.02, this.z);
+    this.corpse.position.set(this.x, this.y + 0.02, this.z);
   }
 
   /** 讀檔或劇情：直接移除 */
@@ -377,6 +383,7 @@ export class Enemy {
     this.hp = this.maxHp;
     this.x = this.def.seatX;
     this.z = this.def.seatZ;
+    this.y = this.homeY;
     this.faceX = 0;
     this.faceZ = this.def.dir;
     this.mesh.visible = true;
@@ -437,11 +444,12 @@ export class Enemy {
         if (this.timer <= 0) this.state = 'chase';
         break;
       case 'returning': {
-        if (!this.seatField) this.seatField = host.level.distanceField(this.def.seatX, this.def.seatZ);
-        const seat = { x: this.def.seatX, z: this.def.seatZ };
+        if (!this.seatField) this.seatField = host.level.distanceField(this.def.seatX, this.def.seatZ, undefined, this.homeY);
+        const seat = { x: this.def.seatX, z: this.def.seatZ, y: this.homeY };
         if (this.distTo(seat) < 0.3) {
           this.x = seat.x;
           this.z = seat.z;
+          this.y = this.homeY;
           this.faceX = 0;
           this.faceZ = this.def.dir;
           this.state = 'seated';
@@ -462,13 +470,27 @@ export class Enemy {
     this.faceZ = dz / len;
   }
 
-  protected stepToward(dt: number, speed: number, level: Level, field: Int16Array, target: { x: number; z: number }): void {
+  protected stepToward(dt: number, speed: number, level: Level, field: Int16Array, target: { x: number; z: number; y?: number }): void {
     let tx = target.x;
     let tz = target.z;
     const cx = Math.floor(this.x);
     const cz = Math.floor(this.z);
-    const direct = Math.hypot(tx - this.x, tz - this.z) < 2 && level.lineOfSight(this.x, this.z, tx, tz);
-    if (!direct) {
+    // 有樓中樓：距離場分上下兩層，沿著樓梯上下樓
+    const layered = level.hasDecks && field.length >= level.CELLS * 2;
+    const direct = Math.hypot(tx - this.x, tz - this.z) < 2 && Math.abs((target.y ?? 0) - this.y) < 0.8 && level.lineOfSight(this.x, this.z, tx, tz);
+    if (!direct && layered) {
+      const cur = level.nodeAt(this.x, this.z, this.y);
+      let best = cur >= 0 ? field[cur] : -1;
+      if (best < 0) best = 9999;
+      level.forEachNeighbor(cur >= 0 ? cur : level.idx(cx, cz), (m, nx, nz) => {
+        const v = field[m];
+        if (v >= 0 && v < best) {
+          best = v;
+          tx = nx + 0.5;
+          tz = nz + 0.5;
+        }
+      });
+    } else if (!direct) {
       // 往距離場數值較小的鄰格走
       let best = field[level.idx(cx, cz)];
       if (best < 0) best = 9999;
@@ -489,9 +511,10 @@ export class Enemy {
     this.faceX = dx / len;
     this.faceZ = dz / len;
     const pos = { x: this.x, z: this.z };
-    level.move(pos, (dx / len) * speed * dt, (dz / len) * speed * dt, 0.3);
+    level.move(pos, (dx / len) * speed * dt, (dz / len) * speed * dt, 0.3, level.hasDecks ? this.y : undefined);
     this.x = pos.x;
     this.z = pos.z;
+    if (level.hasDecks) this.y = level.enemyGround(this.x, this.z, this.y);
   }
 
   /** 每幀更新圖片與朝向（Y 軸看板） */
@@ -509,7 +532,7 @@ export class Enemy {
     const shown = this.gaitShown();
     const geo = shown ? this.gaitGeo! : this.baseGeo;
     if (this.mesh.geometry !== geo) this.mesh.geometry = geo;
-    this.mesh.position.set(this.x, (shown ? (this.gf!.h * PXM * this.size) / 2 : this.planeH / 2) + this.liftY, this.z);
+    this.mesh.position.set(this.x, (shown ? (this.gf!.h * PXM * this.size) / 2 : this.planeH / 2) + this.liftY + this.y, this.z);
     if (shown) {
       const gf = this.gf!;
       if (this.state === 'windup') {

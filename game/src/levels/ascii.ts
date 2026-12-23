@@ -21,6 +21,8 @@ export interface AsciiSpec {
   lightStep?: [number, number];
   /** 這些格子不放預設的天花板燈（樓層自己放） */
   skipLight?: (x: number, z: number) => boolean;
+  /** 挑高的區域（x0, z0, x1, z1）：天花板 6 公尺，可以蓋樓中樓 */
+  tall?: Array<[number, number, number, number]>;
 }
 
 const SOLID = 'TBCGSLV';
@@ -48,6 +50,7 @@ export class AsciiLevel extends Level {
         if (c === '_') this.markLow(x, z);
         if (c >= 'a' && c <= 'z') (this.marks[c] ??= []).push([x + 0.5, z + 0.5]);
       }
+    for (const [x0, z0, x1, z1] of spec.tall ?? []) this.markTall(x0, z0, x1, z1);
     this.buildShell({ floor: spec.floor, wall: spec.wall, lightStep: spec.lightStep, skipLight: spec.skipLight });
     if (spec.tint !== undefined || spec.floorTint !== undefined) {
       this.group.traverse((o) => {

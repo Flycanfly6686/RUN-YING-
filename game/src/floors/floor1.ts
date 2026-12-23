@@ -1,7 +1,9 @@
 // 1F 大廳：人資長開條件 → 結局 A 下班／B 被慰留／C 最後一次打卡（15 張筆記）（劇情文件 §5）
 import * as THREE from 'three';
 import { Game, type GameCallbacks, type Checkpoint, wait } from '../game';
-import { Level1, BADGES } from '../levels/level1';
+import { Level1, BADGES, BALCONY_Y } from '../levels/level1';
+import type { Enemy } from '../enemy';
+import { jolt } from '../postfx';
 import { animateSignage, signageOff } from '../lobby';
 import type { SaveData } from '../save';
 import { HRChief } from '../enemies';
@@ -43,6 +45,11 @@ export class Floor1 extends Game {
   private lamps: THREE.PointLight[] = [];
   /** B1 的主機被關掉了：大廳全黑、人資長不見了（結局 D） */
   private lobbyOff = false;
+  /** 二樓走道上的人：一直看著你；你不看的時候會多一個；走上去就全部不見了 */
+  private watchers: Enemy[] = [];
+  private watchAway = 0;
+  private watchFlicker = -1;
+  private lampBase: number[] = [];
 
   constructor(ui: UI, input: Input, cb: GameCallbacks) {
     super(ui, input, cb, new Level1());
@@ -74,6 +81,17 @@ export class Floor1 extends Game {
     this.hr = this.addCustomEnemy(new HRChief('l6_hr', hx, hz));
     this.hr.hrMode = 'watch';
     this.hr.hostile = false;
+    // 二樓走道：一排人站在欄杆邊往下看（一開始 4 個，最多 7 個）
+    [9.8, 11.2, 12.6, 14.0, 15.4, 16.8, 18.2].forEach((z, i) => {
+      const e = this.addEnemy({ id: `l6_watch${i}`, seatX: 2.5, seatZ: z, dir: 1, outfit: 3 + i, aggro: 0, leash: false });
+      e.y = e.homeY = BALCONY_Y;
+      e.standIdle = true;
+      e.hostile = false;
+      e.hittable = false;
+      e.glowEyes = true;
+      e.mesh.visible = i === 1 || i === 3 || i === 4 || i === 6;
+      this.watchers.push(e);
+    });
     this.addProp(tex.card, 14.5, 0.78, 9.6, 0.25);
     // 門外的路燈＋雨
     const street = new THREE.PointLight(0x9fb4ff, 0.9, 8, 1.3);
@@ -116,6 +134,13 @@ export class Floor1 extends Game {
         if (t.has('l6_refused') && this.allNotes()) return void this.ending('C');
         this.clockIn('l6_clock');
       },
+    });
+    this.add({
+      id: 'patrol_log', x: 1.6, z: 9.9, y: BALCONY_Y, r: 1.5,
+      label: () => '閱讀 保全的巡邏紀錄',
+      act: () => this.openNote('巡邏紀錄（夜班）', '1F 保全',
+        '02:10　大廳無異狀。<br>02:40　二樓走道有人站著，往下看。<br>03:10　二樓走道有人站著，往下看。人數：4。<br>' +
+        '03:40　人數：6。<br>04:10　<b>大廳的設計圖上，沒有二樓走道。</b><br>04:40　人數：7。其中一個是我。'),
     });
     this.add({
       id: 'reception', x: 14.5, z: 8.5, r: 1.8,
@@ -251,6 +276,57 @@ export class Floor1 extends Game {
     if (this.triggers.has('l6_elev')) this.lv.elevator.set('B1', -1);
     if (this.triggers.has('l6_b1')) this.lv.elevator.set('1', 0);
     if (this.flags.b1_unplugged) this.lobbyDead();
+    if (this.triggers.has('l6_watchers')) for (const e of this.watchers) e.mesh.visible = false;
+  }
+
+  /** 二樓走道上的人：臉一直朝著你；你看別的地方一陣子，再看回來就多一個 */
+  private updateWatchers(dt: number): void {
+    const p = this.player;
+    if (this.watchFlicker >= 0) {
+      this.watchFlicker += dt;
+      const on = this.watchFlicker > 0.45 || (this.watchFlicker > 0.12 && this.watchFlicker < 0.2);
+      this.lamps.forEach((l, i) => (l.intensity = on ? this.lampBase[i] : 0.02));
+      if (this.watchFlicker > 0.12) for (const e of this.watchers) e.mesh.visible = false;
+      if (this.watchFlicker > 0.45) this.watchFlicker = -1;
+      return;
+    }
+    if (this.triggers.has('l6_watchers') || this.lobbyOff) return;
+    for (const e of this.watchers) {
+      const dx = p.x - e.x;
+      const dz = p.z - e.z;
+      const d = Math.hypot(dx, dz) || 1;
+      e.faceX = dx / d;
+      e.faceZ = dz / d;
+    }
+    // 走上樓梯：燈一閃，全部不見
+    if (p.y > 2.1) {
+      this.triggers.add('l6_watchers');
+      this.lampBase = this.lamps.map((l) => l.intensity);
+      this.watchFlicker = 0;
+      sfx.blackout();
+      jolt(1);
+      setTimeout(() => this.ui.subtitle('……剛剛站在那裡的人呢？', '小穎', 3.5), 900);
+      return;
+    }
+    // 沒在看走道（走道中點不在視線前方）
+    const f = p.forward();
+    const bx = 2 - p.x;
+    const bz = 14.5 - p.z;
+    const bd = Math.hypot(bx, bz) || 1;
+    const looking = (bx * f.x + bz * f.z) / bd > 0.55;
+    if (looking) {
+      this.watchAway = 0;
+      return;
+    }
+    // 背對走道 4 秒：趁你沒看的時候多站一個人（轉回去就看得到）
+    this.watchAway += dt;
+    if (this.watchAway > 4 && this.watchAway - dt <= 4) {
+      const next = [0, 5, 2].map((i) => this.watchers[i]).find((e) => !e.mesh.visible);
+      if (next) {
+        next.mesh.visible = true;
+        sfx.glitch();
+      }
+    }
   }
 
   protected override clockMinutes(): number {
@@ -260,6 +336,7 @@ export class Floor1 extends Game {
   // ───────────────────── 大廳的演出 ─────────────────────
   protected override updateFloorEffects(dt: number): void {
     if (!this.lobbyOff) animateSignage(dt);
+    this.updateWatchers(dt);
     this.updateRain(dt);
     this.updateMusic(dt);
   }
@@ -320,6 +397,7 @@ export class Floor1 extends Game {
   private lobbyDead(): void {
     this.lobbyOff = true;
     if (this.hr.alive) this.hr.remove();
+    for (const e of this.watchers) e.mesh.visible = false;
     this.darkAmbient = 0x16140f;
     this.setMode('dark');
     for (const l of this.lamps) l.intensity = 0.06;

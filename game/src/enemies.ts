@@ -35,7 +35,7 @@ export class Sales extends Enemy {
       this.turnToward(p.x, p.z);
       this.timer -= dt;
       if (this.timer <= 0) {
-        host.shoot?.(this.x, 1.35, this.z, 8, 9.5, this.deathCause, 'card');
+        host.shoot?.(this.x, this.y + 1.35, this.z, 8, 9.5, this.deathCause, 'card');
         sfx.swing();
         this.state = 'chase';
         this.throwCd = 1.5 + Math.random() * 0.6;
@@ -67,9 +67,11 @@ export class Sales extends Enemy {
       mz = dx * this.strafe * 0.6;
     }
     const pos = { x: this.x, z: this.z };
-    host.level.move(pos, mx * this.speed * dt, mz * this.speed * dt, 0.3);
+    const lv = host.level;
+    lv.move(pos, mx * this.speed * dt, mz * this.speed * dt, 0.3, lv.hasDecks ? this.y : undefined);
     this.x = pos.x;
     this.z = pos.z;
+    if (lv.hasDecks) this.y = lv.enemyGround(this.x, this.z, this.y);
     if (this.throwCd <= 0) {
       this.state = 'windup';
       this.timer = 0.35;
