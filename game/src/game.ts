@@ -780,6 +780,7 @@ export abstract class Game {
 
   // ───────────────────── 躲藏（置物櫃） ─────────────────────
   protected hideSpot: { x: number; z: number } | null = null;
+  private hideLocker: { x: number; z: number; fx: number; fz: number } | null = null;
 
   protected addLockers(list: Array<{ x: number; z: number; fx: number; fz: number }>): void {
     list.forEach((l, i) =>
@@ -798,6 +799,7 @@ export abstract class Game {
     const p = this.player;
     p.hiding = true;
     this.hideSpot = { x: p.x, z: p.z };
+    this.hideLocker = l;
     p.x = l.x + l.fx * 0.55;
     p.z = l.z + l.fz * 0.55;
     p.yaw = Math.atan2(-l.fx, -l.fz) + Math.PI;
@@ -810,6 +812,26 @@ export abstract class Game {
   protected exitHide(): void {
     const p = this.player;
     p.hiding = false;
+    // 躲的時候人在櫃子邊上（會跟櫃子重疊）：出來時回到躲進去前站的地方，
+    // 那裡被擋住的話就站到櫃門正前方
+    const r = PLAYER.radius;
+    const spot = this.hideSpot;
+    const l = this.hideLocker;
+    if (spot && !this.level.collides(spot.x, spot.z, r)) {
+      p.x = spot.x;
+      p.z = spot.z;
+    } else if (l) {
+      for (const k of [0.9, 1.1, 1.4]) {
+        const x = l.x + l.fx * k;
+        const z = l.z + l.fz * k;
+        if (!this.level.collides(x, z, r)) {
+          p.x = x;
+          p.z = z;
+          break;
+        }
+      }
+    }
+    this.hideLocker = null;
     sfx.doorUnlock();
     this.ui.setHiding(false);
   }
