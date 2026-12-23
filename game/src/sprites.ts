@@ -40,6 +40,7 @@ export const CHAR = {
   azhe: 105, // IT 阿哲
   filer: 106, // 歸檔者
   clone: 107, // AI 分身
+  matron: 108, // 宿舍管理員
 } as const;
 const SPECIAL: Record<number, Outfit> = {
   100: { shirt: '#d8d0b8', shirtShade: '#b8b098', pants: '#2c2f3a', hair: '#4a4a4a', tie: '#d2352c', glasses: true, chair: true },
@@ -50,6 +51,7 @@ const SPECIAL: Record<number, Outfit> = {
   105: { shirt: '#4a6a4a', shirtShade: '#3a553a', pants: '#2a2f3a', hair: '#1a1410', glasses: true },
   106: { shirt: '#7a8a8a', shirtShade: '#5f6d6d', pants: '#3a4242', hair: '#2a3030', longHair: true, skin: '#a9b4ae' },
   107: { shirt: '#2a6a8a', shirtShade: '#1d4f69', pants: '#173040', hair: '#7fd8ff', skin: '#9fd8ff' },
+  108: { shirt: '#6a2a3a', shirtShade: '#4f1e2b', pants: '#2a2228', hair: '#a8a8a0', longHair: true, glasses: true, smile: true, skin: '#cfc6b4' },
 };
 function outfitOf(i: number): Outfit {
   return SPECIAL[i] ?? OUTFITS[i % OUTFITS.length];

@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import { Game, type GameCallbacks, type Checkpoint, wait } from '../game';
 import { Level1, BADGES } from '../levels/level1';
-import { animateSignage } from '../lobby';
+import { animateSignage, signageOff } from '../lobby';
+import type { SaveData } from '../save';
 import { HRChief } from '../enemies';
 import type { Input } from '../input';
 import type { UI } from '../ui';
@@ -13,6 +14,8 @@ import { profile, saveProfile } from '../save';
 const CHECKPOINTS: Record<string, Checkpoint> = {
   l6_start: { x: 3.5, z: 3.5, yaw: Math.PI },
   l6_clock: { x: 14.5, z: 16.3, yaw: 0 },
+  /** 從 B1 搭貨梯回來 */
+  l6_elevator: { x: 23.25, z: 9.3, yaw: Math.PI },
 };
 
 export class Floor1 extends Game {
@@ -37,6 +40,9 @@ export class Floor1 extends Game {
   private musicI = 0;
   private musicT = 1.5;
   private elevBusy = false;
+  private lamps: THREE.PointLight[] = [];
+  /** B1 的主機被關掉了：大廳全黑、人資長不見了（結局 D） */
+  private lobbyOff = false;
 
   constructor(ui: UI, input: Input, cb: GameCallbacks) {
     super(ui, input, cb, new Level1());
@@ -52,6 +58,7 @@ export class Floor1 extends Game {
       const l = new THREE.PointLight(c, i, 11, 1.3);
       l.position.set(x, 2.5, z);
       this.scene.add(l);
+      this.lamps.push(l);
     }
     this.clockGlow.position.set(14.5, 1.6, 15.6);
     this.scene.add(this.clockGlow);
@@ -98,7 +105,7 @@ export class Floor1 extends Game {
     const t = this.triggers;
     this.add({
       id: 'clock', x: 14.5, z: 15.5, r: 1.6,
-      label: () => (t.has('l6_refused') && this.allNotes() ? '最後一次打卡' : '打卡'),
+      label: () => (this.lobbyOff ? null : t.has('l6_refused') && this.allNotes() ? '最後一次打卡' : '打卡'),
       act: () => {
         if (t.has('l6_refused') && this.allNotes()) return void this.ending('C');
         this.clockIn('l6_clock');
@@ -114,6 +121,11 @@ export class Floor1 extends Game {
       id: 'hr', x: 14.5, z: 18.6, r: 2.2,
       label: () => (t.has('l6_offer') ? null : '人資長'),
       act: () => void this.offer(),
+    });
+    this.add({
+      id: 'elevator_b1', x: 23.25, z: 8.2, r: 1.6,
+      label: () => (t.has('l6_elev') && !this.elevBusy && !t.has('l6_b1') && !this.cutscene ? '搭電梯到 B1' : null),
+      act: () => void this.goB1(),
     });
     this.add({
       id: 'badges', x: BADGES[0], z: BADGES[1], r: 1.4,
@@ -193,7 +205,7 @@ export class Floor1 extends Game {
     this.updateObjective();
   }
 
-  private async ending(e: 'A' | 'B' | 'C'): Promise<void> {
+  private async ending(e: 'A' | 'B' | 'C' | 'D'): Promise<void> {
     if (this.ended) return;
     this.ended = true;
     this.cutscene = true;
@@ -214,6 +226,7 @@ export class Floor1 extends Game {
 
   protected updateObjective(): void {
     const t = this.triggers;
+    if (this.lobbyOff) return this.ui.objective('離開大樓');
     if (!t.has('l6_offer')) this.ui.objective('走向大門');
     else if (!t.has('l6_refused')) this.ui.objective('……');
     else if (this.allNotes()) this.ui.objective('離開大樓（或者，最後一次打卡）');
@@ -222,13 +235,16 @@ export class Floor1 extends Game {
 
   protected objectiveTarget(): { x: number; y: number; z: number } | null {
     const t = this.triggers;
+    if (this.lobbyOff) return { x: 14.5, y: 1.6, z: 23 };
     if (!t.has('l6_offer')) return { x: 14.5, y: 2.4, z: 19.5 };
     if (t.has('l6_refused')) return { x: 14.5, y: 1.6, z: 23 };
     return null;
   }
 
-  protected override onLoaded(): void {
+  protected override onLoaded(_d: SaveData): void {
     if (this.triggers.has('l6_elev')) this.lv.elevator.set('B1', -1);
+    if (this.triggers.has('l6_b1')) this.lv.elevator.set('1', 0);
+    if (this.flags.b1_unplugged) this.lobbyDead();
   }
 
   protected override clockMinutes(): number {
@@ -237,7 +253,7 @@ export class Floor1 extends Game {
 
   // ───────────────────── 大廳的演出 ─────────────────────
   protected override updateFloorEffects(dt: number): void {
-    animateSignage(dt);
+    if (!this.lobbyOff) animateSignage(dt);
     this.updateRain(dt);
     this.updateMusic(dt);
   }
@@ -262,7 +278,7 @@ export class Floor1 extends Game {
   private static readonly MELODY = [4, 7, 9, 7, 4, 2, 0, 2, 4, 4, 7, 4, 2, 0, -3, 0, 4, 7, 12, 11, 9, 7, 4, 2, 0, 2, 4, 2, 0, -3, -5, -3];
   private static readonly BASS = [0, -3, -7, -5, 0, -3, -5, -8];
   private updateMusic(dt: number): void {
-    if (this.triggers.has('l6_offer') || this.ended) return;
+    if (this.triggers.has('l6_offer') || this.ended || this.lobbyOff) return;
     this.musicT -= dt;
     if (this.musicT > 0) return;
     const p = this.player;
@@ -279,6 +295,37 @@ export class Floor1 extends Game {
   }
 
   /** 電梯自己從 12 樓降下來，「叮」，門沒有開，裡面有人在敲 */
+  /** 搭電梯下 B1：帶著 1F 現在的存檔（回來時還原） */
+  private async goB1(): Promise<void> {
+    if (this.cutscene) return;
+    this.cutscene = true;
+    this.player.frozen = true;
+    sfx.elevatorDing();
+    this.ui.subtitle('門開了。裡面沒有人。', '小穎', 2.2);
+    await wait(1600);
+    const back = this.buildSave('l6_elevator');
+    const carry = this.buildSave('next');
+    carry.returnTo = back;
+    carry.level = 7;
+    this.cb.onSwitchFloor?.(7, carry);
+  }
+
+  /** B1 的主機關掉之後：燈全熄、人資長不見、大門開著 */
+  private lobbyDead(): void {
+    this.lobbyOff = true;
+    if (this.hr.alive) this.hr.remove();
+    this.darkAmbient = 0x16140f;
+    this.setMode('dark');
+    for (const l of this.lamps) l.intensity = 0.06;
+    this.clockGlow.intensity = 0;
+    this.outside.intensity = 2;
+    signageOff();
+    this.level.setDoorLocked('exit', false);
+    setTimeout(() => this.ui.subtitle('……大廳的燈，全部熄了。', '小穎', 3.5), 1200);
+    setTimeout(() => this.ui.subtitle('人資長不見了。大門開著。', '小穎', 3.5), 5000);
+    this.updateObjective();
+  }
+
   private async elevatorEvent(): Promise<void> {
     this.elevBusy = true;
     this.triggers.add('l6_elev');
@@ -306,6 +353,10 @@ export class Floor1 extends Game {
   protected override updateFloor(): void {
     const p = this.player;
     const t = this.triggers;
+    if (this.lobbyOff) {
+      if (p.z > 21.6) void this.ending('D');
+      return;
+    }
     if (!this.elevBusy && !t.has('l6_elev') && !this.cutscene && Math.hypot(p.x - 23.25, p.z - 8.5) < 5.5) void this.elevatorEvent();
     if (!t.has('l6_offer') && p.z > 16.5 && Math.abs(p.x - 14.5) < 6) void this.offer();
     if (t.has('l6_refused') && p.z > 21.6) void this.ending('A');

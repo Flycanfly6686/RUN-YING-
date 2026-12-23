@@ -2,6 +2,8 @@
 
 export interface SaveData {
   version: number;
+  /** v1.17：在 B1 時，帶著 1F 的存檔（回 1F 時還原） */
+  returnTo?: SaveData;
   slot: number;
   savedAt: string;
   playTimeSec: number;

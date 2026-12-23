@@ -302,7 +302,7 @@ export class UI {
   }
 
   showCredits(onBack: () => void, endings: string[] = []): void {
-    const names: [string, string][] = [['A', '下班'], ['B', '被慰留'], ['C', '最後一次打卡']];
+    const names: [string, string][] = [['A', '下班'], ['B', '被慰留'], ['C', '最後一次打卡'], ['D', '全員下班']];
     const seen = names.map(([k, n]) => (endings.includes(k) ? `<b>${k}　${n}</b>` : `${k}　？？？`)).join('　／　');
     const s = this.open('dialog', `
       <div class="win wide"><div class="win-title">${w('員工名冊', '製作資訊')}</div><div class="win-body credits">

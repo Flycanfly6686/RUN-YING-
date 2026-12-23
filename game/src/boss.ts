@@ -615,3 +615,139 @@ export class CeoBoss extends Boss {
     this.shieldMesh.visible = false;
   }
 }
+
+type MatronMode = 'walk' | 'swing' | 'throw' | 'bell' | 'vanish' | 'recover';
+
+/**
+ * 宿舍管理員（B1）：揮鑰匙圈、丟鑰匙、搖鈴叫醒床上的人（'call'）；
+ * 第 2 階段熄燈後會消失，從玩家背後出現
+ */
+export class MatronBoss extends Boss {
+  readonly title = '宿舍管理員';
+  mode: MatronMode = 'walk';
+  private t = 2;
+  private throwCd = 3;
+  private bellCd = 9;
+  private vanishCd = 7;
+
+  constructor(x: number, z: number) {
+    super('l7_boss', x, z, CHAR.matron, 1000, 1.3);
+    this.speed = 1.9;
+    this.attackDamage = 18;
+    this.deathCause = '被宿舍管理員「安排入住」';
+  }
+
+  override update(dt: number, host: EnemyHost): void {
+    if (!this.alive) return;
+    this.anim += dt;
+    this.flash = Math.max(0, this.flash - dt);
+    const p = host.playerPos;
+    if (!this.active) {
+      this.turnToward(p.x, p.z);
+      return;
+    }
+    const dist = this.distTo(p);
+    const fast = this.phase === 3 ? 0.7 : 1;
+    this.t -= dt;
+    switch (this.mode) {
+      case 'walk': {
+        this.state = 'chase';
+        this.mesh.visible = true;
+        this.throwCd -= dt;
+        this.bellCd -= dt;
+        this.vanishCd -= dt;
+        if (dist < 1.7) {
+          this.mode = 'swing';
+          this.state = 'windup';
+          this.t = 0.5;
+          break;
+        }
+        const los = host.level.lineOfSight(this.x, this.z, p.x, p.z);
+        if (this.bellCd <= 0) {
+          this.mode = 'bell';
+          this.state = 'windup';
+          this.t = 1.1;
+          sfx.handbell();
+          break;
+        }
+        if (this.phase >= 2 && this.vanishCd <= 0 && dist > 3) {
+          this.mode = 'vanish';
+          this.t = 0.9;
+          this.mesh.visible = false;
+          sfx.glitch();
+          break;
+        }
+        if (this.throwCd <= 0 && los && dist > 2.5) {
+          this.mode = 'throw';
+          this.state = 'windup';
+          this.t = 0.45;
+          break;
+        }
+        this.stepToward(dt, this.speed * (this.phase === 3 ? 1.25 : 1), host.level, host.playerField, p);
+        break;
+      }
+      case 'swing':
+        this.turnToward(p.x, p.z);
+        if (this.t <= 0) {
+          if (dist < 2.1) {
+            host.damagePlayer(this.attackDamage, this);
+            this.emit('hitPlayer');
+          }
+          this.mode = 'recover';
+          this.state = 'recover';
+          this.t = 0.75;
+        }
+        break;
+      case 'throw':
+        this.turnToward(p.x, p.z);
+        if (this.t <= 0) {
+          const a = Math.atan2(p.x - this.x, p.z - this.z);
+          for (let i = 0; i < 3; i++) host.shootDir?.(this.x, 1.5, this.z, a + (i - 1) * 0.16, 9, 10, this.deathCause, 'card');
+          sfx.key(0.8);
+          this.mode = 'walk';
+          this.throwCd = 3.2 * fast;
+        }
+        break;
+      case 'bell':
+        this.turnToward(p.x, p.z);
+        if (this.t <= 0) {
+          this.emit('call');
+          this.mode = 'recover';
+          this.state = 'recover';
+          this.t = 0.6;
+          this.bellCd = (this.phase === 3 ? 9 : 13) + Math.random() * 3;
+        }
+        break;
+      case 'vanish':
+        if (this.t <= 0) {
+          // 從玩家背後（離開原本位置的另一邊）出現
+          const dx = p.x - this.x;
+          const dz = p.z - this.z;
+          const l = Math.hypot(dx, dz) || 1;
+          let placed = false;
+          for (const k of [2.2, 1.8, 1.4]) {
+            const nx = p.x + (dx / l) * k;
+            const nz = p.z + (dz / l) * k;
+            if (!host.level.collides(nx, nz, 0.45)) {
+              this.x = nx;
+              this.z = nz;
+              placed = true;
+              break;
+            }
+          }
+          if (!placed) this.turnToward(p.x, p.z);
+          this.mesh.visible = true;
+          this.turnToward(p.x, p.z);
+          sfx.scare();
+          this.mode = 'swing';
+          this.state = 'windup';
+          this.t = 0.6;
+          this.vanishCd = (8 + Math.random() * 3) * fast;
+        }
+        break;
+      case 'recover':
+        if (this.t <= 0) this.mode = 'walk';
+        break;
+    }
+  }
+}

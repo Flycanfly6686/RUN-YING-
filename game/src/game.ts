@@ -114,7 +114,9 @@ export interface GameCallbacks {
   /** 走到樓梯間：結算本層並前往下一層 */
   onFloorClear?: (info: FloorClearInfo, carry: SaveData) => void;
   /** 結局（1F） */
-  onEnding?: (ending: 'A' | 'B' | 'C', carry: SaveData) => void;
+  onEnding?: (ending: 'A' | 'B' | 'C' | 'D', carry: SaveData) => void;
+  /** 搭電梯換樓層（1F ⇄ B1）：carry.checkpoint 'next' 表示從頭開始，否則讀檔 */
+  onSwitchFloor?: (level: number, carry: SaveData) => void;
   /** 販賣機：放開滑鼠鎖定讓游標可以點（false＝鎖回去） */
   setCursor?: (free: boolean) => void;
 }
@@ -246,6 +248,8 @@ export abstract class Game {
     return false;
   }
   protected updateFloorEffects(_dt: number): void {}
+  /** 開槍（槍聲會吵醒 B1 睡著的人） */
+  protected onGunFired(): void {}
   /** 敵人倒下（擊倒或處決） */
   protected onEnemyDown(_e: Enemy): void {}
   /** 處決必掉的東西（教學用）；null＝照機率 */
@@ -393,7 +397,11 @@ export abstract class Game {
   }
 
   /** 從上一層帶著狀態下來（carry 是上一層結算時的存檔） */
+  /** 在 B1 時：1F 的存檔（回 1F 時還原） */
+  returnTo: SaveData | null = null;
+
   startFloor(carry: SaveData): void {
+    this.returnTo = carry.returnTo ?? null;
     this.applyPlayer(carry.player);
     this.flags = { ...carry.flags };
     this.stats = { ...carry.stats };
@@ -412,6 +420,7 @@ export abstract class Game {
   }
 
   loadFrom(d: SaveData): void {
+    this.returnTo = d.returnTo ?? null;
     this.setMode('dark');
     d.world.triggersFired.forEach((t) => this.triggers.add(t));
     this.flags = { ...d.flags };
@@ -642,6 +651,7 @@ export abstract class Game {
       return;
     }
     p.clip--;
+    this.onGunFired();
     const gs = gunStats(spec.id, p.upgrades);
     p.attackCd = gs.cooldown;
     // 後座力：手機版減半（沒有滑鼠可以壓槍）
@@ -1212,6 +1222,7 @@ export abstract class Game {
       stats: { ...this.stats },
       floorBase: { ...this.floorBase },
       stars: { ...this.stars },
+      ...(this.returnTo ? { returnTo: this.returnTo } : {}),
     };
   }
 
@@ -1287,7 +1298,7 @@ export abstract class Game {
   // ───────────────────── 主迴圈 ─────────────────────
   /** 各樓層壁畫的恐怖程度（起點 → 最深處），12F 還很正常，1F 已經完全不對勁 */
   protected muralDread(): [number, number] {
-    return ([[0, 1.4], [0.8, 2.2], [1.6, 3], [2.2, 3.4], [3, 4], [3.6, 4]] as Array<[number, number]>)[this.floor - 1] ?? [0, 1];
+    return ([[0, 1.4], [0.8, 2.2], [1.6, 3], [2.2, 3.4], [3, 4], [3.6, 4], [3.8, 4]] as Array<[number, number]>)[this.floor - 1] ?? [0, 1];
   }
   murals: Array<{ x: number; z: number; dread: number; subject: number }> | null = null;
 

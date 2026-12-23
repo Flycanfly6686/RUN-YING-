@@ -94,6 +94,12 @@ export function animateSignage(dt: number): void {
   slide = slide < 0 ? 0 : slide === 3 ? (Math.random() < 0.5 ? 4 : 0) : (slide + 1) % SIGNAGE_SLIDES;
   drawSlide(slide);
 }
+/** 停電：看板全黑 */
+export function signageOff(): void {
+  sign.g.fillStyle = '#050506';
+  sign.g.fillRect(0, 0, SW, SH);
+  sign.tex.needsUpdate = true;
+}
 export function currentSlide(): number {
   return slide;
 }

@@ -469,6 +469,20 @@ class Sfx {
     src.stop(this.ctx.currentTime + 0.5);
     this.rainNode = null;
   }
+  /** 宿舍管理員的手搖鈴 */
+  handbell(): void {
+    for (let i = 0; i < 6; i++) {
+      const d = i * 0.16;
+      this.tone(1760, 0.5, 'sine', 0.16, undefined, d);
+      this.tone(2637, 0.35, 'sine', 0.08, undefined, d);
+      this.tone(1174, 0.6, 'triangle', 0.05, undefined, d);
+    }
+  }
+  /** 睡著的人翻身、呻吟 */
+  groan(vol = 1): void {
+    this.tone(120, 0.6, 'sawtooth', 0.05 * vol, 90);
+    this.noise(0.5, 0.05 * vol, 400, 2, 0.05, 'bandpass');
+  }
   /** 大廳音樂的一個音（電鋼琴的感覺） */
   musicNote(freq: number, dur: number, vol: number): void {
     this.tone(freq, dur, 'triangle', vol);

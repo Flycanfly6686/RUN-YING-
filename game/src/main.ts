@@ -86,7 +86,7 @@ function goMenu(): void {
   });
 }
 
-const LEVEL_NAMES = ['12F 開放辦公區', '9F 會議室層', '7F 檔案室', '4F 人資部', '2F 執行長室', '1F 大廳'];
+const LEVEL_NAMES = ['12F 開放辦公區', '9F 會議室層', '7F 檔案室', '4F 人資部', '2F 執行長室', '1F 大廳', 'B1 永久員工宿舍'];
 
 function slotInfos(): SlotInfo[] {
   const out: SlotInfo[] = [];
@@ -198,7 +198,7 @@ function continueGame(): void {
 
 function createGame(floor: number): void {
   disposeGame();
-  const cb: GameCallbacks = { onDeath, onEnd, setCursor, onFloorClear, onEnding };
+  const cb: GameCallbacks = { onDeath, onEnd, setCursor, onFloorClear, onEnding, onSwitchFloor };
   game = makeFloor(floor, ui, input, cb);
   resize();
 }
@@ -212,7 +212,7 @@ function testCarry(floor: number): SaveData {
   return {
     version: SAVE_VERSION, slot: 1, savedAt: new Date().toISOString(), playTimeSec: 0, difficulty: 'normal', level: floor, checkpoint: 'next',
     player: {
-      hp: 100, armor: 25, weapons, signatures: floor - 1, flashlightBattery: 1, items: [],
+      hp: 100, armor: 25, weapons, signatures: Math.min(5, floor - 1), flashlightBattery: 1, items: [],
       ammo: { stapler: 96, shredder: 24, nailgun: 150, toner: 3 }, clip: { stapler: 12, shredder: 4, nailgun: 30 },
       current: weapons[weapons.length - 1], overtimePay: 1000, upgrades: [],
     },
@@ -242,7 +242,25 @@ function onFloorClear(info: FloorClearInfo, carry: SaveData): void {
   });
 }
 
-function onEnding(ending: 'A' | 'B' | 'C', _carry: SaveData): void {
+/** 搭電梯換樓層（1F ⇄ B1）：不經過結算畫面 */
+function onSwitchFloor(level: number, carry: SaveData): void {
+  setState('modal');
+  input.enabled = false;
+  input.clear();
+  ui.setHudVisible(false);
+  sfx.stopHum();
+  carry.level = level;
+  writeSave(carry);
+  void ui.fade(true, 900).then(() => {
+    createGame(level);
+    if (carry.checkpoint === 'next') game!.startFloor(carry);
+    else game!.loadFrom(carry);
+    enterPlay();
+    void ui.fade(false, 900);
+  });
+}
+
+function onEnding(ending: 'A' | 'B' | 'C' | 'D', _carry: SaveData): void {
   setState('modal');
   input.enabled = false;
   input.clear();
@@ -265,7 +283,7 @@ function fmtTimeLocal(sec: number): string {
 }
 
 type EndStats = { time: string; kills: number; executions: number; deaths: number; notes: number };
-const ENDINGS: Record<'A' | 'B' | 'C', (s: EndStats) => { title: string; lines: string[]; tag: string; stats: EndStats }> = {
+const ENDINGS: Record<'A' | 'B' | 'C' | 'D', (s: EndStats) => { title: string; lines: string[]; tag: string; stats: EndStats }> = {
   A: (stats) => ({
     tag: '結局 A',
     title: '下班',
@@ -300,6 +318,19 @@ const ENDINGS: Record<'A' | 'B' | 'C', (s: EndStats) => { title: string; lines: 
       '整棟大樓的燈，一層一層亮了起來。',
       '每一層樓的座位上，都有人站起來，走向電梯。',
       '這一次，電梯直達 1 樓。',
+    ],
+    stats,
+  }),
+  D: (stats) => ({
+    tag: '隱藏結局',
+    title: '全員下班',
+    lines: [
+      '地下室的主機停了。整棟大樓安靜得像第一次一樣。',
+      '小穎推開大門。雨停了。',
+      '身後，樓梯間傳來腳步聲。',
+      '十四個人走了出來，揉著眼睛，像是睡了很久很久。',
+      '有人小聲地問：「……現在幾點？」',
+      '小穎回頭笑了一下：「下班時間。」',
     ],
     stats,
   }),
