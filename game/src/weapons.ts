@@ -61,8 +61,8 @@ const MELEE_BASE = { pellets: 1, spread: 0, auto: true, clip: 0, maxReserve: 0, 
 
 export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   cutter: {
-    ...MELEE_BASE, id: 'cutter', name: '美工刀', damage: 25, cooldown: 0.4, range: 1.9,
-    hitDelay: 0.06, arc: 0.55, targets: 1, desc: '最快，傷害低',
+    ...MELEE_BASE, id: 'cutter', name: '美工刀', damage: 25, cooldown: 0.4, range: 2.1,
+    hitDelay: 0.06, arc: 0.6, targets: 1, desc: '最快，傷害低',
   },
   keyboard: {
     ...MELEE_BASE, id: 'keyboard', name: '鍵盤', damage: 20, cooldown: 0.62, range: 2.2,

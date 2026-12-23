@@ -1088,6 +1088,8 @@ body.touch-mode .tracker {
 .t-switch { right: calc(max(5vw, env(safe-area-inset-right)) + 104px); bottom: calc(8vh + 170px); }
 .t-aim { right: calc(max(5vw, env(safe-area-inset-right)) + 14px); bottom: calc(8vh + 180px); }
 .tbtn.t-aim.on { background: rgba(95, 224, 255, 0.45); border-color: #5fe0ff; }
+.t-crouch { right: calc(max(5vw, env(safe-area-inset-right)) + 262px); bottom: max(4px, calc(8vh - 30px)); width: 58px; height: 58px; }
+.tbtn.t-crouch.on { background: rgba(95, 224, 255, 0.45); border-color: #5fe0ff; }
 .t-pause {
   top: max(10px, env(safe-area-inset-top));
   right: max(10px, env(safe-area-inset-right));

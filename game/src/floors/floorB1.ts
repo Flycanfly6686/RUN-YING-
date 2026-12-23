@@ -196,7 +196,8 @@ export class FloorB1 extends Game {
       }
       if (!s.asleep || s.boss) continue;
       const d = Math.hypot(p.x - s.bed.x, p.z - s.bed.z);
-      if (d < WAKE_NEAR && !p.hiding) {
+      // 蹲著走比較安靜：要更靠近才會吵醒
+      if (d < (p.crouching ? WAKE_NEAR * 0.6 : WAKE_NEAR) && !p.hiding) {
         this.wake(s, 0.35);
         continue;
       }

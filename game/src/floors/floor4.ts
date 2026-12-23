@@ -111,6 +111,10 @@ export class Floor4 extends Game {
     this.addPickup('l4_battery_1', 'battery', 15.5, 3.5, true);
     this.addPickup('l4_nails_1', 'nails', 11.5, 3.5, true);
     this.addPickup('l4_armor_1', 'armor', 33.5, 10.5, true);
+    // 藏身處留下來的補給
+    this.addPickup('l4_vent_armor', 'armor', 15.6, 24.4, true);
+    this.addPickup('l4_vent_med', 'medkit', 18.4, 26.8, true);
+    this.addPickup('l4_vent_nails', 'nails', 16.8, 27.5, true);
     this.addLockers(lv.lockers);
     this.buildDiffusers();
     this.level.setDoorLocked('toStairs', true);
@@ -167,6 +171,17 @@ export class Floor4 extends Game {
     this.add({ id: 'clock1', ...this.at('k'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l4_clock_1') });
     this.add({ id: 'clock2', ...this.at('l'), r: 1.5, label: () => '打卡', act: () => this.clockIn('l4_clock_2') });
     this.add({ id: 'vending', ...this.at('m'), r: 1.6, label: () => '員工福利販賣機', act: () => this.openShop() });
+    // 通風管後面的藏身處：筆電上留著的日記
+    this.add({
+      id: 'hideout_log', x: 18.85, z: 24.9, r: 1.4,
+      label: () => '看 筆電上的文字檔',
+      act: () => this.openNote('躲在這裡的人', '前人資專員（署名被刪掉了）',
+        '第 1 天：面談的時候我說我想離職。他笑了。我從通風管爬進來。<br>' +
+        '第 30 天：他們不會彎腰。他們不會蹲。所以他們進不來這裡。<br>' +
+        '第 112 天：泡麵吃完了。晚上爬出去，販賣機還會掉東西給我。<br>' +
+        '第 207 天：今天聽到他在外面叫我的名字，用我媽的聲音。<br><br>' +
+        '<b>給下一個爬進來的人：櫃子裡的東西拿去用。蹲低一點，他就比較看不到你。</b>'),
+    });
     this.add({
       id: 'toner', ...this.at('t'), r: 1.5,
       label: () => (t.has('l4_toner') ? null : '拿起 碳粉匣'),

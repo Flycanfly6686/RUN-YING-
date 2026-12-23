@@ -224,6 +224,22 @@ class Sfx {
     this.noise(0.06, 0.2, 500, 0.8);
   }
 
+  /** 拆下通風口的鐵網蓋：金屬刮一下、哐啷掉地 */
+  ventOpen(): void {
+    this.noise(0.12, 0.25, 3200, 0.5);
+    this.tone(620, 0.25, 'square', 0.12, 380);
+    setTimeout(() => {
+      this.tone(410, 0.3, 'square', 0.14, 300);
+      this.tone(870, 0.2, 'triangle', 0.1, 700);
+      this.noise(0.1, 0.3, 2500, 0.8);
+    }, 260);
+  }
+  /** 美工刀劃過空氣：細而尖的咻 */
+  cutterSwing(): void {
+    this.noise(0.1, 0.32, 4200, 0.45);
+    this.tone(1900, 0.09, 'sine', 0.05, 900);
+  }
+
   // ── 戰鬥 ──
   swing(): void {
     this.noise(0.12, 0.3, 1800, 0.8);

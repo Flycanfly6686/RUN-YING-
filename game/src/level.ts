@@ -8,6 +8,15 @@ import { muralMaterial, MURAL_SUBJECTS } from './murals';
 
 export const WALL_H = 3;
 
+/** 玩家的身高（站著／蹲著），用來算能不能鑽過去 */
+export const BODY_H = { stand: 1.75, crouch: 0.95 };
+/** 不用跳就能踩上去的高度差 */
+export const STEP_UP = 0.3;
+/** 通風管：管底、管頂的高度（一定要蹲著才進得去） */
+export const VENT = { floor: 1.2, ceil: 2.25 };
+/** 低矮通道（塌下來的天花板底下）：要蹲著鑽 */
+export const LOW_CEIL = 1.05;
+
 export interface Seat {
   x: number;
   z: number;
@@ -49,7 +58,13 @@ export class Level {
   readonly ZMAX: number;
   readonly NZ: number;
   readonly CELLS: number;
-  readonly cells: Uint8Array; // 0 地板 1 牆 2 傢俱
+  readonly cells: Uint8Array; // 0 地板 1 牆 2 傢俱 3 通風管（只有玩家鑽得進去、擋視線）
+  /** 傢俱／通風管格子上面能站的高度（傢俱預設 9＝爬不上去） */
+  readonly top: Float32Array;
+  /** 格子上方的淨高（預設到天花板） */
+  readonly ceil: Float32Array;
+  /** 還沒拆開蓋子的通風管格子 */
+  readonly closedVents = new Set<number>();
   readonly doors: Record<string, DoorDef>;
   readonly lockedDoors = new Set<string>();
   readonly seats: Seat[] = [];
@@ -66,6 +81,8 @@ export class Level {
     this.NZ = spec.zMax - spec.zMin;
     this.CELLS = this.W * this.NZ;
     this.cells = new Uint8Array(this.CELLS);
+    this.top = new Float32Array(this.CELLS).fill(9);
+    this.ceil = new Float32Array(this.CELLS).fill(WALL_H);
     this.doors = spec.doors;
   }
 
@@ -106,6 +123,256 @@ export class Level {
     return false;
   }
 
+  // ───────────────────── 玩家的立體碰撞 ─────────────────────
+  // 敵人只走平面（cells）；玩家多了高度：能站上桌子、箱子，蹲著能鑽通風管和低矮通道。
+
+  /** 玩家（腳在 feet、身高 h）進不進得了這一格 */
+  playerBlockedCell(x: number, z: number, feet: number, h: number): boolean {
+    if (!this.inside(x, z)) return true;
+    const i = this.idx(x, z);
+    const c = this.cells[i];
+    if (c === 1) return true;
+    for (const id of this.lockedDoors) if (this.doors[id].cells.some(([dx, dz]) => dx === x && dz === z)) return true;
+    if (c === 0) return this.ceil[i] - feet < h;
+    if (this.closedVents.has(i)) return true;
+    const t = this.top[i];
+    if (t > feet + STEP_UP) return true;
+    return this.ceil[i] - Math.max(t, feet) < h - 0.01;
+  }
+
+  /** 圓形與格子的立體碰撞 */
+  playerCollides(x: number, z: number, r: number, feet: number, h: number): boolean {
+    const x0 = Math.floor(x - r);
+    const x1 = Math.floor(x + r);
+    const z0 = Math.floor(z - r);
+    const z1 = Math.floor(z + r);
+    for (let cz = z0; cz <= z1; cz++)
+      for (let cx = x0; cx <= x1; cx++) {
+        if (!this.playerBlockedCell(cx, cz, feet, h)) continue;
+        const nx = Math.max(cx, Math.min(x, cx + 1));
+        const nz = Math.max(cz, Math.min(z, cz + 1));
+        if ((nx - x) ** 2 + (nz - z) ** 2 < r * r) return true;
+      }
+    return false;
+  }
+
+  /** 玩家逐軸移動並滑牆 */
+  movePlayer(pos: { x: number; z: number }, dx: number, dz: number, r: number, feet: number, h: number): void {
+    const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) / 0.2));
+    const sx = dx / steps;
+    const sz = dz / steps;
+    for (let i = 0; i < steps; i++) {
+      if (!this.playerCollides(pos.x + sx, pos.z, r, feet, h)) pos.x += sx;
+      if (!this.playerCollides(pos.x, pos.z + sz, r, feet, h)) pos.z += sz;
+    }
+  }
+
+  /** 腳下的高度：身體壓到的格子裡最高、又踩得上去的那一格 */
+  groundAt(x: number, z: number, r: number, feet: number): number {
+    let g = 0;
+    const r2 = r * 0.8;
+    for (let cz = Math.floor(z - r2); cz <= Math.floor(z + r2); cz++)
+      for (let cx = Math.floor(x - r2); cx <= Math.floor(x + r2); cx++) {
+        if (!this.inside(cx, cz)) continue;
+        const i = this.idx(cx, cz);
+        const c = this.cells[i];
+        if (c !== 2 && c !== 3) continue;
+        const t = this.top[i];
+        if (t <= feet + STEP_UP && t > g) g = t;
+      }
+    return g;
+  }
+
+  /** 頭上的淨高：身體壓到的格子裡最低的 */
+  ceilingAt(x: number, z: number, r: number): number {
+    let m = WALL_H;
+    for (let cz = Math.floor(z - r); cz <= Math.floor(z + r); cz++)
+      for (let cx = Math.floor(x - r); cx <= Math.floor(x + r); cx++) {
+        if (!this.inside(cx, cz)) continue;
+        const i = this.idx(cx, cz);
+        if (this.cells[i] === 1) continue;
+        m = Math.min(m, this.ceil[i]);
+      }
+    return m;
+  }
+
+  /** 在通風管裡（敵人摸不到、看不到） */
+  inVent(x: number, z: number): boolean {
+    const cx = Math.floor(x);
+    const cz = Math.floor(z);
+    return this.inside(cx, cz) && this.cells[this.idx(cx, cz)] === 3;
+  }
+
+  /** 傢俱上面能站的高度（桌子、箱子） */
+  protected setTop(x: number, z: number, h: number): void {
+    this.top[this.idx(x, z)] = h;
+  }
+
+  /** 通風管格子（牆裡的一段管子，管口的蓋子要先拆） */
+  protected markVent(x: number, z: number): void {
+    const i = this.idx(x, z);
+    this.cells[i] = 3;
+    this.top[i] = VENT.floor;
+    this.ceil[i] = VENT.ceil;
+    this.closedVents.add(i);
+  }
+
+  /** 低矮通道：敵人過不去，玩家要蹲著鑽 */
+  protected markLow(x: number, z: number): void {
+    const i = this.idx(x, z);
+    this.cells[i] = 2;
+    this.top[i] = 0;
+    this.ceil[i] = LOW_CEIL;
+  }
+
+  /** 通風管的管口（管子格子旁邊就是地板）：拆蓋子用 */
+  readonly ventMouths: Array<{ x: number; z: number; nx: number; nz: number; grille: THREE.Mesh }> = [];
+
+  /** 通風管：上下補牆、管壁、管口的鐵網蓋 */
+  protected buildVents(): void {
+    const wallGeos: THREE.BufferGeometry[] = [];
+    const metalGeos: THREE.BufferGeometry[] = [];
+    const H = VENT.ceil - VENT.floor;
+    for (let z = this.ZMIN; z < this.ZMAX; z++)
+      for (let x = 0; x < this.W; x++) {
+        if (this.cells[this.idx(x, z)] !== 3) continue;
+        const lo = new THREE.BoxGeometry(1, VENT.floor, 1);
+        lo.translate(x + 0.5, VENT.floor / 2, z + 0.5);
+        const hi = new THREE.BoxGeometry(1, WALL_H - VENT.ceil, 1);
+        hi.translate(x + 0.5, (WALL_H + VENT.ceil) / 2, z + 0.5);
+        wallGeos.push(lo, hi);
+        // 管底、管頂
+        const fl = new THREE.PlaneGeometry(1, 1);
+        fl.rotateX(-Math.PI / 2);
+        fl.translate(x + 0.5, VENT.floor + 0.005, z + 0.5);
+        const cl = new THREE.PlaneGeometry(1, 1);
+        cl.rotateX(Math.PI / 2);
+        cl.translate(x + 0.5, VENT.ceil - 0.005, z + 0.5);
+        metalGeos.push(fl, cl);
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx;
+          const nz = z + dz;
+          const nc = this.inside(nx, nz) ? this.cells[this.idx(nx, nz)] : 1;
+          if (nc === 3) continue;
+          if (nc === 1) {
+            // 管壁（蓋住旁邊那格牆的內側）
+            const w = new THREE.PlaneGeometry(1, H);
+            w.rotateY(dx === 1 ? -Math.PI / 2 : dx === -1 ? Math.PI / 2 : dz === 1 ? Math.PI : 0);
+            w.translate(x + 0.5 + dx * 0.495, VENT.floor + H / 2, z + 0.5 + dz * 0.495);
+            metalGeos.push(w);
+            continue;
+          }
+          // 管口：外框＋鐵網蓋
+          const ox = x + 0.5 + dx * 0.5;
+          const oz = z + 0.5 + dz * 0.5;
+          const along = dz !== 0; // 管口平面沿著 x
+          const frame = (w: number, h: number, y: number, off: number) => {
+            const g = new THREE.BoxGeometry(along ? w : 0.06, h, along ? 0.06 : w);
+            g.translate(ox + (along ? off : 0), y, oz + (along ? 0 : off));
+            metalGeos.push(g);
+          };
+          frame(1, 0.06, VENT.floor, 0);
+          frame(1, 0.06, VENT.ceil, 0);
+          frame(0.06, H, VENT.floor + H / 2, -0.47);
+          frame(0.06, H, VENT.floor + H / 2, 0.47);
+          const grille = new THREE.Mesh(new THREE.PlaneGeometry(0.9, H - 0.06), this.lambert(tex.ventGrille));
+          grille.position.set(ox + dx * 0.02, VENT.floor + H / 2, oz + dz * 0.02);
+          grille.rotation.y = dx === 1 ? Math.PI / 2 : dx === -1 ? -Math.PI / 2 : dz === 1 ? 0 : Math.PI;
+          (grille.material as THREE.MeshLambertMaterial).side = THREE.DoubleSide;
+          (grille.material as THREE.MeshLambertMaterial).transparent = true;
+          (grille.material as THREE.MeshLambertMaterial).alphaTest = 0.4;
+          this.group.add(grille);
+          this.ventMouths.push({ x: ox + dx * 0.5, z: oz + dz * 0.5, nx: dx, nz: dz, grille });
+        }
+      }
+    if (wallGeos.length) this.group.add(new THREE.Mesh(mergeGeometries(wallGeos), this.wallMat ?? this.lambert(tex.wall)));
+    if (metalGeos.length) {
+      const mat = this.lambert(tex.ventMetal);
+      mat.side = THREE.DoubleSide;
+      this.group.add(new THREE.Mesh(mergeGeometries(metalGeos.map((g) => g.toNonIndexed())), mat));
+    }
+  }
+
+  /** 拆掉管口的蓋子（整段管子都打開） */
+  openVent(mouth: { x: number; z: number; grille: THREE.Mesh; nx: number; nz: number }): void {
+    // 蓋子掉在地上
+    const g = mouth.grille;
+    g.rotation.set(-Math.PI / 2, 0, Math.random() * 0.6 - 0.3);
+    g.position.set(g.position.x + mouth.nx * 0.6, 0.02, g.position.z + mouth.nz * 0.6);
+    // 從這個管口往裡面，整段相連的管子都打開
+    const stack: Array<[number, number]> = [[Math.floor(mouth.x - mouth.nx), Math.floor(mouth.z - mouth.nz)]];
+    while (stack.length) {
+      const [x, z] = stack.pop()!;
+      if (!this.inside(x, z)) continue;
+      const i = this.idx(x, z);
+      if (this.cells[i] !== 3 || !this.closedVents.has(i)) continue;
+      this.closedVents.delete(i);
+      stack.push([x + 1, z], [x - 1, z], [x, z + 1], [x, z - 1]);
+    }
+    // 同一段管子的其他管口：蓋子也一起拿掉
+    for (const m of this.ventMouths) {
+      if (m === mouth || m.grille.position.y < 0.1) continue;
+      const i = this.idx(Math.floor(m.x - m.nx), Math.floor(m.z - m.nz));
+      if (!this.closedVents.has(i)) m.grille.visible = false;
+    }
+  }
+
+  /** 低矮通道：塌下來的天花板（一片片斜掛的板子、斷掉的骨架、上面黑漆漆的洞、垂下來的電線） */
+  protected buildLowPassages(): void {
+    const slab: THREE.BufferGeometry[] = [];
+    const beam: THREE.BufferGeometry[] = [];
+    const wire: THREE.BufferGeometry[] = [];
+    const hole: THREE.BufferGeometry[] = [];
+    let k = 0;
+    for (let z = this.ZMIN; z < this.ZMAX; z++)
+      for (let x = 0; x < this.W; x++) {
+        const i = this.idx(x, z);
+        if (this.cells[i] !== 2 || this.top[i] !== 0 || this.ceil[i] >= WALL_H) continue;
+        k++;
+        const sgn = k % 2 ? 1 : -1;
+        // 最底下壓著的兩片：鑽過去時頭上看到的
+        for (let j = 0; j < 2; j++) {
+          const g = new THREE.BoxGeometry(1.0, 0.04, 0.6);
+          g.rotateX((j ? 0.12 : -0.08) * sgn);
+          g.rotateZ(((k + j) % 3) * 0.04 - 0.04);
+          g.translate(x + 0.5, LOW_CEIL + 0.04 + j * 0.04, z + 0.2 + j * 0.6);
+          slab.push(g);
+        }
+        // 往上斜靠、交錯的板子（一端掉下來、一端還掛在天花板上）
+        for (let j = 0; j < 4; j++) {
+          const g = new THREE.BoxGeometry(0.62, 0.035, 0.95);
+          g.rotateX((0.55 + j * 0.18) * (j % 2 ? -1 : 1) * sgn);
+          g.rotateZ((j - 1.5) * 0.22);
+          g.translate(x + 0.22 + (j % 2) * 0.56, LOW_CEIL + 0.45 + j * 0.28, z + 0.5 + (j - 1.5) * 0.1);
+          slab.push(g);
+        }
+        // 斷掉的 T 型骨架
+        for (let j = 0; j < 2; j++) {
+          const b = new THREE.BoxGeometry(0.05, 0.05, 1.5);
+          b.rotateX((0.7 + j * 0.3) * (j ? -sgn : sgn));
+          b.rotateY(j ? 0.5 : -0.3);
+          b.translate(x + 0.3 + j * 0.4, LOW_CEIL + 0.8 + j * 0.25, z + 0.5);
+          beam.push(b);
+        }
+        // 天花板破掉的洞：上面是黑的
+        const h = new THREE.BoxGeometry(1, WALL_H - 2.35, 1);
+        h.translate(x + 0.5, (WALL_H + 2.35) / 2, z + 0.5);
+        hole.push(h);
+        for (let j = 0; j < 3; j++) {
+          const len = 0.5 + ((k + j) % 3) * 0.25;
+          const w = new THREE.BoxGeometry(0.02, len, 0.02);
+          w.rotateZ(((k + j) % 3 - 1) * 0.25);
+          w.translate(x + 0.2 + j * 0.3, LOW_CEIL + 0.1 + len / 2 - 0.35, z + 0.25 + j * 0.25);
+          wire.push(w);
+        }
+      }
+    if (!slab.length) return;
+    this.group.add(new THREE.Mesh(mergeGeometries(slab), this.lambert(tex.ceiling)));
+    this.group.add(new THREE.Mesh(mergeGeometries(beam), new THREE.MeshLambertMaterial({ color: 0x9aa0a8 })));
+    this.group.add(new THREE.Mesh(mergeGeometries(wire), new THREE.MeshLambertMaterial({ color: 0x151515 })));
+    this.group.add(new THREE.Mesh(mergeGeometries(hole), new THREE.MeshBasicMaterial({ color: 0x0b0a09 })));
+  }
+
   /** 逐軸移動並滑牆 */
   move(pos: { x: number; z: number }, dx: number, dz: number, r: number): void {
     const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) / 0.2));
@@ -123,12 +390,23 @@ export class Level {
     d.fill(-1);
     const sx = Math.floor(tx);
     const sz = Math.floor(tz);
-    if (this.isBlockedCell(sx, sz)) return d;
     const q = new Int32Array(this.CELLS);
     let head = 0;
     let tail = 0;
-    d[this.idx(sx, sz)] = 0;
-    q[tail++] = this.idx(sx, sz);
+    if (this.isBlockedCell(sx, sz)) {
+      // 玩家站在桌上：從桌子旁邊的走道開始算（通風管裡就找不到路）
+      if (!this.inside(sx, sz) || this.cells[this.idx(sx, sz)] !== 2) return d;
+      for (const [nx, nz] of [[sx + 1, sz], [sx - 1, sz], [sx, sz + 1], [sx, sz - 1]]) {
+        if (this.isBlockedCell(nx, nz)) continue;
+        const ni = this.idx(nx, nz);
+        d[ni] = 1;
+        q[tail++] = ni;
+      }
+      if (!tail) return d;
+    } else {
+      d[this.idx(sx, sz)] = 0;
+      q[tail++] = this.idx(sx, sz);
+    }
     while (head < tail) {
       const i = q[head++];
       const x = i % this.W;
@@ -155,7 +433,8 @@ export class Level {
       const x = Math.floor(ax + (bx - ax) * t);
       const z = Math.floor(az + (bz - az) * t);
       if (!this.inside(x, z)) return false;
-      if (this.cells[this.idx(x, z)] === 1) return false;
+      const c = this.cells[this.idx(x, z)];
+      if (c === 1 || c === 3) return false;
     }
     return true;
   }
@@ -171,9 +450,11 @@ export class Level {
       const cx = Math.floor(x);
       const cz = Math.floor(z);
       if (!this.inside(cx, cz)) return t;
-      const c = this.cells[this.idx(cx, cz)];
+      const ci = this.idx(cx, cz);
+      const c = this.cells[ci];
       if (c === 1) return t;
-      if (c === 2 && y < 0.8) return t;
+      if (c === 2 && (y < Math.min(0.8, this.top[ci]) || y > this.ceil[ci])) return t;
+      if (c === 3 && (y < this.top[ci] || y > this.ceil[ci] || this.closedVents.has(ci))) return t;
       for (const id of this.lockedDoors)
         if (this.doors[id].cells.some(([ex, ez]) => ex === cx && ez === cz)) return t;
     }
@@ -318,8 +599,11 @@ export class Level {
       g.translate(x + 0.5, WALL_H - 0.3, z + 0.5);
       wallGeos.push(g);
     }
-    this.group.add(new THREE.Mesh(mergeGeometries(wallGeos), this.lambert(o.wall ?? tex.wall)));
+    this.wallMat = this.lambert(o.wall ?? tex.wall);
+    this.group.add(new THREE.Mesh(mergeGeometries(wallGeos), this.wallMat));
   }
+  /** 牆的材質（之後補的牆，例如通風管上下，跟著用同一個，色調才一致） */
+  protected wallMat: THREE.Material | null = null;
 
   /** 隔板座位的模型（桌子、低隔板、螢幕、椅子） */
   protected buildCubicles(blocks: Block[], skipScreen?: (s: Seat) => boolean, screenOf?: (s: Seat) => THREE.Material): void {

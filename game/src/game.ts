@@ -270,7 +270,7 @@ export abstract class Game {
   }
   /** 人資長看不到玩家（例如在煙裡或躲起來） */
   hiddenFromHR(): boolean {
-    return this.player.hiding || this.inSmoke(this.player.x, this.player.z);
+    return this.player.hiding || this.inSmoke(this.player.x, this.player.z) || this.level.inVent(this.player.x, this.player.z);
   }
 
   // ───────────────────── 建立物件 ─────────────────────
@@ -404,6 +404,7 @@ export abstract class Game {
     this.returnTo = carry.returnTo ?? null;
     this.applyPlayer(carry.player);
     this.flags = { ...carry.flags };
+    this.setupVents();
     this.stats = { ...carry.stats };
     this.stars = { ...(carry.stars ?? {}) };
     this.playTime = carry.playTimeSec;
@@ -424,6 +425,7 @@ export abstract class Game {
     this.setMode('dark');
     d.world.triggersFired.forEach((t) => this.triggers.add(t));
     this.flags = { ...d.flags };
+    this.setupVents();
     this.stats = { ...d.stats };
     this.stars = { ...(d.stars ?? {}) };
     this.floorBase = d.floorBase ?? { ...this.stats, time: d.playTimeSec };
@@ -451,6 +453,58 @@ export abstract class Game {
     p.z = cp.z;
     p.yaw = cp.yaw;
     p.pitch = 0;
+    p.resetHeight();
+    // 存檔時站在桌上／通風管裡：放回上面
+    if (this.level.playerCollides(p.x, p.z, PLAYER.radius, 0, 1.75)) p.y = this.level.groundAt(p.x, p.z, PLAYER.radius, 1.3);
+  }
+
+  /** 第一次走到塌下來的天花板旁邊：提示可以蹲著鑽過去 */
+  private crawlHintT = 0;
+  private crawlHint(dt: number): void {
+    if (this.flags.crawl_hint || this.mode !== 'dark') return;
+    this.crawlHintT -= dt;
+    if (this.crawlHintT > 0) return;
+    this.crawlHintT = 0.4;
+    const p = this.player;
+    const lv = this.level;
+    for (let z = Math.floor(p.z) - 2; z <= Math.floor(p.z) + 2; z++)
+      for (let x = Math.floor(p.x) - 2; x <= Math.floor(p.x) + 2; x++) {
+        if (!lv.inside(x, z)) continue;
+        const i = lv.idx(x, z);
+        if (lv.cells[i] === 2 && lv.top[i] === 0 && lv.ceil[i] < WALL_H) {
+          this.flags.crawl_hint = true;
+          this.ui.subtitle(`……天花板塌下來了。${isTouch ? '按「蹲下」' : '蹲著（C）'}鑽得過去，他們應該跟不進來。`, '小穎', 4);
+          return;
+        }
+      }
+  }
+
+  // ───────────────────── 通風管 ─────────────────────
+  private ventsReady = false;
+  /** 每個通風口都能拆蓋子；拆過的記在 flags（讀檔後還是開的） */
+  private setupVents(): void {
+    if (this.ventsReady) return;
+    this.ventsReady = true;
+    this.level.ventMouths.forEach((m, i) => {
+      const key = `vent_${this.floor}_${i}`;
+      if (this.flags[key]) this.level.openVent(m);
+      this.interactables.push({
+        id: key,
+        x: m.x,
+        z: m.z,
+        r: 1.6,
+        label: () => (m.grille.visible && m.grille.position.y > 0.1 ? '拆下通風口蓋' : null),
+        act: () => {
+          this.level.openVent(m);
+          this.flags[key] = true;
+          sfx.ventOpen();
+          if (!this.flags.vent_hint) {
+            this.flags.vent_hint = true;
+            this.ui.subtitle(`……跳上去，${isTouch ? '按「蹲下」' : '蹲著（C）'}應該爬得進去。`, '小穎', 3.5);
+          }
+        },
+      });
+    });
   }
 
   // ───────────────────── 照明 ─────────────────────
@@ -859,13 +913,13 @@ export abstract class Game {
   /** 敵人丟東西（業務的名片、林經理的光束） */
   shootAt(fromX: number, fromY: number, fromZ: number, dmg: number, speed: number, cause: string, kind: ProjKind = 'card'): void {
     const p = this.player;
-    this.shootVec(fromX, fromY, fromZ, p.x - fromX, PLAYER.eye - 0.3 - fromY, p.z - fromZ, dmg, speed, cause, kind);
+    this.shootVec(fromX, fromY, fromZ, p.x - fromX, p.eyeY - 0.3 - fromY, p.z - fromZ, dmg, speed, cause, kind);
   }
 
   shootDir(fromX: number, fromY: number, fromZ: number, angle: number, dmg: number, speed: number, cause: string, kind: ProjKind = 'card'): void {
     const p = this.player;
     const dist = Math.max(1, Math.hypot(p.x - fromX, p.z - fromZ));
-    this.shootVec(fromX, fromY, fromZ, Math.sin(angle) * dist, PLAYER.eye - 0.3 - fromY, Math.cos(angle) * dist, dmg, speed, cause, kind);
+    this.shootVec(fromX, fromY, fromZ, Math.sin(angle) * dist, p.eyeY - 0.3 - fromY, Math.cos(angle) * dist, dmg, speed, cause, kind);
   }
 
   protected shootVec(fromX: number, fromY: number, fromZ: number, dx: number, dy: number, dz: number, dmg: number, speed: number, cause: string, kind: ProjKind): void {
@@ -914,7 +968,7 @@ export abstract class Game {
             continue;
           }
         }
-        if (Math.hypot(p.x - nx, p.z - nz) < 0.45 && Math.abs(ny - (PLAYER.eye - 0.4)) < 0.9) {
+        if (Math.hypot(p.x - nx, p.z - nz) < 0.45 && ny > p.y - 0.1 && ny < p.y + p.bodyH + 0.1) {
           pr.life = -1;
           this.hurtPlayer(pr.dmg, pr.cause);
           continue;
@@ -1064,6 +1118,7 @@ export abstract class Game {
     }
     this.impacts = this.impacts.filter((im) => im.t > 0);
     this.updateFloorEffects(dt);
+    this.crawlHint(dt);
     animateServerGlow(dt);
   }
 
@@ -1366,7 +1421,11 @@ export abstract class Game {
       playerField: this.field,
       hostile: this.mode === 'dark',
       flashlightHits: (x, z) => p.lightHits(x, z, this.level),
-      damagePlayer: (n, from) => this.hurtPlayer(n, from.deathCause),
+      // 躲進通風管：敵人摸不到
+      damagePlayer: (n, from) => {
+        if (!this.level.inVent(p.x, p.z)) this.hurtPlayer(n, from.deathCause);
+      },
+      playerCrouch: p.crouching,
       flashlightOn: p.flashlightOn,
       shoot: (x, y, z, dmg, speed, cause, kind) => this.shootAt(x, y, z, dmg, speed, cause, kind),
       shootDir: (x, y, z, a, dmg, speed, cause, kind) => this.shootDir(x, y, z, a, dmg, speed, cause, kind),
@@ -1526,7 +1585,8 @@ export abstract class Game {
     const p = this.player;
     p.attackCd = spec.cooldown;
     this.ui.swing();
-    sfx.swing();
+    if (spec.id === 'cutter') sfx.cutterSwing();
+    else sfx.swing();
     this.pendingHit = { t: spec.hitDelay ?? 0, spec, charge };
   }
 

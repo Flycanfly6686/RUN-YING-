@@ -1,6 +1,8 @@
 // 用文字畫地圖：每一列是一個 z（從 0 開始往南），每個字元是一格（x 從 0 開始往東）。
 //   #  牆        T  會議桌     B  紙箱／矮櫃   C  高檔案櫃   G  玻璃牆
 //   S  機櫃      L  置物櫃（躲藏點）         V  販賣機     P  柱子
+//   =  通風管（牆裡，離地 1.2 公尺，要蹲著爬）   _  低矮通道（塌下來的天花板底下，要蹲著鑽）
+//   T、B 可以跳上去站（桌面 0.75、紙箱 1.0 公尺）
 //   1–9 門（由 doors 對應到門的 id）   小寫字母：地板上的標記（位置由樓層程式取用）
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -40,6 +42,10 @@ export class AsciiLevel extends Level {
       for (let x = 0; x < this.W; x++) {
         const c = ch(x, z);
         if (SOLID.includes(c)) this.solid(x, z);
+        if (c === 'T') this.setTop(x, z, 0.75);
+        if (c === 'B') this.setTop(x, z, 1.0);
+        if (c === '=') this.markVent(x, z);
+        if (c === '_') this.markLow(x, z);
         if (c >= 'a' && c <= 'z') (this.marks[c] ??= []).push([x + 0.5, z + 0.5]);
       }
     this.buildShell({ floor: spec.floor, wall: spec.wall, lightStep: spec.lightStep, skipLight: spec.skipLight });
@@ -55,6 +61,8 @@ export class AsciiLevel extends Level {
     }
     this.buildFurniture();
     this.buildDoors();
+    this.buildVents();
+    this.buildLowPassages();
   }
 
   private static parseDoors(spec: AsciiSpec): Record<string, DoorDef> {

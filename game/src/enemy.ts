@@ -69,6 +69,8 @@ export interface EnemyHost {
   catchPlayer?(): void;
   /** 定身玩家（歸檔者） */
   rootPlayer?(sec: number): void;
+  /** 玩家蹲著（看得比較不清楚） */
+  playerCrouch?: boolean;
   /** 玩家在發光（手電筒開著） */
   playerLit?: boolean;
   /** 頭目叫人等額外能力 */

@@ -213,7 +213,8 @@ export class HRChief extends Enemy {
     const p = host.playerPos;
     if (host.playerHidden?.()) return false;
     const dist = this.distTo(p);
-    const range = host.playerLit ? this.sightRange * 1.6 : this.sightRange;
+    // 手電筒開著看得更遠；蹲著（沒開燈）只有六成
+    const range = host.playerLit ? this.sightRange * 1.6 : host.playerCrouch ? this.sightRange * 0.6 : this.sightRange;
     if (dist > range) return false;
     if (!host.level.lineOfSight(this.x, this.z, p.x, p.z)) return false;
     if (dist < 2.5) return true;

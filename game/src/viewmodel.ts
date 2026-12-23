@@ -325,15 +325,26 @@ export function buildWeaponModel(id: WeaponId, hands = true): WeaponModel {
       break;
     }
     case 'cutter': {
-      // 美工刀
-      box(g, 0.036, 0.03, 0.17, 0xf5b820, 0, 0.0, -0.04);
-      for (let i = 0; i < 4; i++) box(g, 0.038, 0.032, 0.012, 0x202020, 0, 0, 0.02 - i * 0.03);
-      box(g, 0.012, 0.014, 0.02, 0x404040, 0, 0.02, -0.06); // 推鈕
-      box(g, 0.006, 0.026, 0.1, 0xe2e7ee, 0, 0.004, -0.17, 0, 0, 0, true); // 刀片
-      box(g, 0.006, 0.014, 0.02, 0xe2e7ee, 0, 0.014, -0.225, 0, 0, 0, true);
-      if (hands) rightHand(g, 0, -0.01, 0.0, 0);
-      m.pos.set(0.24, -0.2, -0.5);
-      m.rot.set(0.35, 0.15, -0.1);
+      // 重型美工刀（18mm 大刀片）：黃色刀身、黑色防滑膠條、金屬刀頭、整片推出來的長刀片
+      box(g, 0.056, 0.05, 0.27, 0xf5b820, 0, 0.0, -0.02); // 刀身
+      box(g, 0.058, 0.02, 0.2, 0x1c1c1f, 0, -0.022, 0.0); // 下緣膠條
+      for (let i = 0; i < 6; i++) box(g, 0.06, 0.03, 0.012, 0x1c1c1f, 0, -0.008, 0.08 - i * 0.03); // 防滑紋
+      box(g, 0.05, 0.044, 0.06, 0xb9bfc7, 0, 0.004, -0.17); // 金屬刀頭
+      box(g, 0.052, 0.008, 0.06, 0x8a9098, 0, 0.026, -0.17);
+      box(g, 0.022, 0.02, 0.05, 0x2a2a2e, 0, 0.034, -0.07); // 推鈕
+      for (let i = 0; i < 3; i++) box(g, 0.024, 0.004, 0.006, 0x55555a, 0, 0.046, -0.085 + i * 0.012);
+      box(g, 0.03, 0.03, 0.02, 0x1c1c1f, 0, 0.0, 0.12); // 尾蓋
+      // 刀片：推出來一大截，斜的刀尖、一節一節的折線
+      const blade = new THREE.Group();
+      box(blade, 0.008, 0.04, 0.22, 0xe8edf3, 0, 0.0, -0.3, 0, 0, 0, true);
+      box(blade, 0.009, 0.01, 0.22, 0xffffff, 0, -0.016, -0.3, 0, 0, 0, true); // 刀鋒（亮）
+      for (let i = 0; i < 5; i++) box(blade, 0.0095, 0.04, 0.003, 0x9aa3ad, 0, 0.0, -0.21 - i * 0.04, 0, 0.0, 0.0);
+      box(blade, 0.008, 0.028, 0.03, 0xe8edf3, 0, 0.006, -0.42, 0, 0, 0, true);
+      box(blade, 0.008, 0.014, 0.02, 0xe8edf3, 0, 0.012, -0.44, 0, 0, 0, true); // 刀尖
+      g.add(blade);
+      if (hands) rightHand(g, 0, -0.012, 0.03, 0);
+      m.pos.set(0.24, -0.21, -0.5);
+      m.rot.set(0.4, 0.18, -0.12);
       m.swing = 'slash';
       break;
     }
@@ -449,6 +460,11 @@ export class ViewModel {
   private sun = new THREE.DirectionalLight(0xffffff, 1);
   private flash: THREE.Mesh;
   private flashLight = new THREE.PointLight(0xffd890, 0, 1.6, 1.5);
+  /** 美工刀的弧光：從右上往左下劃開的一道光 */
+  private arc: THREE.Mesh;
+  /** 弧光外圍的淡淡光暈 */
+  private arcGlow: THREE.Mesh;
+  private arcSeg = 32;
   private t = { equip: 1, fire: 9, kick: 1, reload: -1, reloadDur: 1, swing: -1, swingDur: 0.3, block: 0, charge: 0 };
   private bob = 0;
   private sway = { x: 0, y: 0 };
@@ -464,6 +480,54 @@ export class ViewModel {
     );
     this.flash.visible = false;
     this.holder.add(this.flash);
+    // 弧光：圓環的一段（75°→200°），中心在畫面右下；頂點顏色控制亮度（加法混色＝越暗越透明）
+    const ring = new THREE.RingGeometry(0.3, 0.335, this.arcSeg, 1, (55 * Math.PI) / 180, (135 * Math.PI) / 180);
+    ring.setAttribute('color', new THREE.BufferAttribute(new Float32Array(ring.attributes.position.count * 3), 3));
+    this.arc = new THREE.Mesh(
+      ring,
+      new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthTest: false, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    this.arc.position.set(0.1, -0.17, -0.55);
+    this.arc.rotation.x = -0.25;
+    this.arc.renderOrder = 10;
+    this.arc.visible = false;
+    this.scene.add(this.arc);
+    const ring2 = new THREE.RingGeometry(0.285, 0.36, this.arcSeg, 1, (55 * Math.PI) / 180, (135 * Math.PI) / 180);
+    ring2.setAttribute('color', new THREE.BufferAttribute(new Float32Array(ring2.attributes.position.count * 3), 3));
+    this.arcGlow = new THREE.Mesh(ring2, (this.arc.material as THREE.Material).clone());
+    this.arcGlow.position.copy(this.arc.position);
+    this.arcGlow.rotation.copy(this.arc.rotation);
+    this.arcGlow.renderOrder = 9;
+    this.arcGlow.visible = false;
+    this.scene.add(this.arcGlow);
+  }
+
+  /** u：揮刀進度 0..1。刀光頭跟著刀走，尾巴拖在後面慢慢淡掉 */
+  private updateArc(u: number): void {
+    const head = smooth(0.22, 0.62, u);
+    const tail = Math.max(0, head - 0.55) + smooth(0.55, 1, u) * 0.6;
+    const fade = 1 - smooth(0.7, 1, u);
+    const show = u >= 0 && head > tail + 0.01 && fade > 0.01;
+    this.arc.visible = show;
+    this.arcGlow.visible = show;
+    if (!show) return;
+    const glow = this.arcGlow.geometry.attributes.color as THREE.BufferAttribute;
+    const col = this.arc.geometry.attributes.color as THREE.BufferAttribute;
+    const n = this.arcSeg + 1;
+    // 頂點：第 0 列是內圈、第 1 列是外圈；每列 n 個（角度遞增＝從右上往左下）
+    for (let j = 0; j < 2; j++)
+      for (let i = 0; i < n; i++) {
+        const t = i / this.arcSeg;
+        let k = t > head || t < tail ? 0 : (t - tail) / Math.max(0.001, head - tail);
+        k = k * k * fade * (j ? 0.9 : 0.25);
+        // 刀頭附近白熱，往後變成冷藍
+        const hot = Math.max(0, 1 - (head - t) * 8);
+        col.setXYZ(j * n + i, (0.25 + 0.65 * hot) * k, (0.6 + 0.35 * hot) * k, 1.0 * k);
+        const gk = (j ? k / 0.9 : k / 0.25) * 0.22;
+        glow.setXYZ(j * n + i, 0.15 * gk, 0.45 * gk, 0.9 * gk);
+      }
+    col.needsUpdate = true;
+    glow.needsUpdate = true;
   }
 
   resize(aspect: number): void {
@@ -642,6 +706,7 @@ export class ViewModel {
     }
 
     // 近戰揮擊
+    this.updateArc(t.swing >= 0 && this.curId === 'cutter' ? t.swing : -1);
     if (t.swing >= 0) this.applySwing(m.swing, t.swing, p, r, m);
     else if (this.curId === 'toner' && m.mag) m.mag.visible = true;
 

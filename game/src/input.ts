@@ -30,6 +30,17 @@ export class Input {
   attackHeld = false;
   /** 右鍵按住：武器副功能（撐傘／瞄準） */
   altHeld = false;
+  /** 觸控的「蹲下」切換鈕 */
+  crouchToggle = false;
+  private crouchBtn: HTMLButtonElement | null = null;
+  /** 蹲下：按住 C，或觸控切換 */
+  get crouchHeld(): boolean {
+    return this.enabled && (this.keys.has('KeyC') || this.crouchToggle);
+  }
+  setCrouchToggle(on: boolean): void {
+    this.crouchToggle = on;
+    this.crouchBtn?.classList.toggle('on', on);
+  }
   /** 觸控的「瞄準」切換鈕 */
   aimToggle = false;
   private aimBtn: HTMLButtonElement | null = null;
@@ -145,6 +156,7 @@ export class Input {
     this.attackHeld = false;
     this.altHeld = false;
     this.setAimToggle(false);
+    this.setCrouchToggle(false);
     this.stickX = 0;
     this.stickY = 0;
   }
@@ -159,6 +171,7 @@ export class Input {
       <button class="tbtn t-attack" data-a="attack">攻擊</button>
       <button class="tbtn t-dodge" data-a="dodge">閃避</button>
       <button class="tbtn t-jump" data-a="jump">跳躍</button>
+      <button class="tbtn t-crouch" data-a="crouch">蹲下</button>
       <button class="tbtn t-light" data-a="flashlight">手電筒</button>
       <button class="tbtn t-interact" data-a="interact">互動</button>
       <button class="tbtn t-execute" data-a="execute">處決</button>
@@ -236,6 +249,14 @@ export class Input {
     look.addEventListener('touchend', () => (lookId = null));
 
     wrap.querySelectorAll<HTMLButtonElement>('.tbtn').forEach((b) => {
+      if (b.dataset.a === 'crouch') {
+        this.crouchBtn = b;
+        b.addEventListener('touchstart', (e) => {
+          this.setCrouchToggle(!this.crouchToggle);
+          e.preventDefault();
+        }, { passive: false });
+        return;
+      }
       if (b.dataset.a === 'aim') {
         this.aimBtn = b;
         b.addEventListener('touchstart', (e) => {

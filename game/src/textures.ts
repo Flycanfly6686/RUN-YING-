@@ -499,6 +499,73 @@ export const tex = {
     g.fillRect(5, 16, 1, 3);
     g.fillRect(10, 16, 1, 3);
   }),
+  // 藏身處牆上的正字記號（用原子筆一筆一筆畫的）
+  tally: canvasTexture(96, 64, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    let st = 7;
+    const r = () => ((st = (st * 16807) % 2147483647) - 1) / 2147483646;
+    g.fillStyle = '#26324a';
+    for (let row = 0; row < 6; row++)
+      for (let col = 0; col < 7; col++) {
+        if (row === 5 && col > 3) break;
+        const x0 = 3 + col * 13 + Math.floor(r() * 2);
+        const y0 = 3 + row * 10;
+        // 正：上橫、中豎、右短橫、左豎、下橫
+        g.fillRect(x0, y0, 8, 1);
+        g.fillRect(x0 + 4, y0, 1, 8);
+        g.fillRect(x0 + 4, y0 + 4, 3, 1);
+        g.fillRect(x0 + 1, y0 + 4, 1, 4);
+        g.fillRect(x0, y0 + 8, 9, 1);
+      }
+    // 後面越寫越亂、紅筆
+    g.fillStyle = '#8a1c1c';
+    for (let i = 0; i < 18; i++) g.fillRect(55 + r() * 38, 52 + r() * 10, 1 + r() * 5, 1);
+  }),
+  tallyDays: canvasTexture(64, 40, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = '#26324a';
+    g.font = '10px sans-serif';
+    g.textBaseline = 'top';
+    g.fillText('第 207 天', 4, 3);
+    g.fillText('他們還在找', 4, 15);
+    g.fillStyle = '#8a1c1c';
+    g.fillText('不要出去', 4, 27);
+  }),
+  // 通風管的鍍鋅鐵皮（內壁）
+  ventMetal: canvasTexture(16, 16, (g, w, h) => {
+    g.fillStyle = '#7d858c';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#8f979e';
+    for (let y = 1; y < h; y += 4) g.fillRect(0, y, w, 1);
+    g.fillStyle = '#5c6369';
+    g.fillRect(0, 0, w, 1);
+    g.fillRect(0, 0, 1, h);
+    g.fillStyle = '#4a4f54';
+    g.fillRect(2, 2, 1, 1);
+    g.fillRect(13, 2, 1, 1);
+    g.fillRect(2, 13, 1, 1);
+    g.fillRect(13, 13, 1, 1);
+    // 灰塵
+    g.fillStyle = 'rgba(40,36,30,0.35)';
+    g.fillRect(4, 9, 5, 2);
+    g.fillRect(10, 5, 3, 1);
+  }),
+  // 通風口的鐵網蓋（透空的格柵）
+  ventGrille: canvasTexture(16, 16, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = '#b8bec4';
+    g.fillRect(0, 0, w, 1);
+    g.fillRect(0, h - 1, w, 1);
+    g.fillRect(0, 0, 1, h);
+    g.fillRect(w - 1, 0, 1, h);
+    g.fillStyle = '#9aa1a8';
+    for (let y = 2; y < h - 1; y += 2) g.fillRect(1, y, w - 2, 1);
+    g.fillStyle = '#6a7076';
+    g.fillRect(1, 1, 1, 1);
+    g.fillRect(w - 2, 1, 1, 1);
+    g.fillRect(1, h - 2, 1, 1);
+    g.fillRect(w - 2, h - 2, 1, 1);
+  }),
   // 置物櫃的側面、背面、頂面：素面鋼板
   lockerSide: canvasTexture(16, 32, (g, w, h) => {
     g.fillStyle = '#62737f';

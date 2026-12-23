@@ -1,6 +1,6 @@
 // 玩家：移動、閃避、手電筒、美工刀（GDD §4、§5、§5.1）
 import * as THREE from 'three';
-import type { Level } from './level';
+import { BODY_H, type Level } from './level';
 import type { Input } from './input';
 import { settings } from './settings';
 import { sfx } from './audio';
@@ -12,6 +12,9 @@ export type { WeaponId } from './weapons';
 export const PLAYER = {
   radius: 0.3,
   eye: 1.6,
+  /** 蹲下時的眼睛高度、移動速度倍率 */
+  crouchEye: 0.8,
+  crouchSpeed: 0.5,
   speed: 4.2,
   maxHp: 100,
   maxArmor: 50,
@@ -19,8 +22,8 @@ export const PLAYER = {
   dodgeTime: 0.18,
   dodgeCooldown: 1.5,
   dodgeInvuln: 0.2,
-  // 跳躍：最高約 0.6 公尺、滯空約 0.6 秒
-  jumpSpeed: 4.4,
+  // 跳躍：最高約 1.05 公尺（跳得上桌子、紙箱）、滯空約 0.75 秒
+  jumpSpeed: 5.6,
   gravity: 15,
   // 手電筒：滿電 90 秒；關燈每秒回充 1%
   batteryDrain: 1 / 90,
@@ -121,13 +124,31 @@ export class Player {
   private dodgeDZ = 0;
   attackCd = 0;
   private bob = 0;
-  /** 離地高度與垂直速度 */
-  jumpY = 0;
+  /** 腳的高度（站在地板＝0、桌上＝0.75）與垂直速度 */
+  y = 0;
   private vy = 0;
+  private grounded = true;
   /** 落地時鏡頭往下沉一下 */
   private landDip = 0;
   get airborne(): boolean {
-    return this.jumpY > 0 || this.vy > 0;
+    return !this.grounded;
+  }
+  /** 蹲著（按住 C／觸控的蹲下鈕；頭頂太低時站不起來） */
+  crouching = false;
+  /** 0..1：蹲下的過渡（鏡頭高度跟著它） */
+  private crouchT = 0;
+  get bodyH(): number {
+    return this.crouching ? BODY_H.crouch : BODY_H.stand;
+  }
+  /** 眼睛的高度（世界座標） */
+  get eyeY(): number {
+    return this.y + PLAYER.eye + (PLAYER.crouchEye - PLAYER.eye) * this.crouchT;
+  }
+  /** 傳送後回到地面（重生、讀檔） */
+  resetHeight(): void {
+    this.y = 0;
+    this.vy = 0;
+    this.grounded = true;
   }
   shake = 0;
   readonly camera: THREE.PerspectiveCamera;
@@ -173,7 +194,11 @@ export class Player {
       const rx = -f.z;
       const rz = f.x;
       const stuck = this.rootT > 0 || this.hiding;
-      const spd = stuck ? 0 : PLAYER.speed * (1 - 0.4 * this.aimT);
+      // 蹲下／站起來：頭頂太低就站不起來
+      const wantCrouch = input.crouchHeld && !this.hiding;
+      if (wantCrouch) this.crouching = true;
+      else if (this.crouching && !level.playerCollides(this.x, this.z, PLAYER.radius, this.y, BODY_H.stand)) this.crouching = false;
+      const spd = stuck ? 0 : PLAYER.speed * (1 - 0.4 * this.aimT) * (this.crouching ? PLAYER.crouchSpeed : 1);
       let mx = (f.x * m.z + rx * m.x) * spd * dt;
       let mz = (f.z * m.z + rz * m.x) * spd * dt;
 
@@ -203,13 +228,14 @@ export class Player {
         this.dodgeT -= dt;
       }
       const pos = { x: this.x, z: this.z };
-      level.move(pos, mx, mz, PLAYER.radius);
+      level.movePlayer(pos, mx, mz, PLAYER.radius, this.y, this.bodyH);
       this.lastMove = Math.hypot(pos.x - this.x, pos.z - this.z) / Math.max(dt, 1e-4);
       this.x = pos.x;
       this.z = pos.z;
 
-      if (input.consume('jump') && !this.airborne && !stuck) {
+      if (input.consume('jump') && this.grounded && !stuck) {
         this.vy = PLAYER.jumpSpeed;
+        this.grounded = false;
         sfx.jump();
       }
 
@@ -235,20 +261,37 @@ export class Player {
     }
     this.updateLight(dt);
 
-    // 跳躍（凍結時也讓人落地）
-    if (this.airborne) {
+    // 跳躍、站上傢俱、走下桌子（凍結時也讓人落地）
+    const ground = level.groundAt(this.x, this.z, PLAYER.radius, this.y);
+    if (this.grounded) {
+      if (ground > this.y) this.y = ground; // 踩上矮的東西
+      else if (ground < this.y - 0.02) {
+        this.grounded = false; // 走出桌子邊緣
+        this.vy = 0;
+      }
+    }
+    if (!this.grounded) {
       this.vy -= PLAYER.gravity * dt;
-      this.jumpY += this.vy * dt;
-      if (this.jumpY <= 0) {
-        this.jumpY = 0;
+      this.y += this.vy * dt;
+      // 撞到頭
+      const ceil = level.ceilingAt(this.x, this.z, PLAYER.radius);
+      if (this.y + this.bodyH > ceil && this.vy > 0) {
+        this.y = Math.max(ground, ceil - this.bodyH);
+        this.vy = 0;
+      }
+      const g2 = level.groundAt(this.x, this.z, PLAYER.radius, this.y);
+      if (this.y <= g2) {
+        this.y = g2;
         if (this.vy < -2) {
           this.landDip = 0.08;
           sfx.land();
         }
         this.vy = 0;
+        this.grounded = true;
       }
     }
     this.landDip = Math.max(0, this.landDip - dt * 0.5);
+    this.crouchT += ((this.crouching ? 1 : 0) - this.crouchT) * Math.min(1, dt * 12);
 
     // 鏡頭（空中不晃）
     const grounded = !this.airborne;
@@ -257,7 +300,7 @@ export class Player {
     const sh = settings.reduceFlicker ? 0 : this.shake;
     this.camera.position.set(
       this.x + (Math.random() - 0.5) * sh * 0.15,
-      PLAYER.eye + this.jumpY - this.landDip + bobY + (Math.random() - 0.5) * sh * 0.15,
+      this.eyeY - this.landDip + bobY * (1 - 0.5 * this.crouchT) + (Math.random() - 0.5) * sh * 0.15,
       this.z,
     );
     this.sinceShot += dt;
