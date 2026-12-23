@@ -165,19 +165,29 @@ export class Input {
   buildTouchControls(root: HTMLElement): HTMLElement {
     const wrap = document.createElement('div');
     wrap.className = 'touch';
+    // 圖示按鈕（參考手遊：攻擊最大，其他小顆圍著它；互動、處決只在能用時出現；點武器面板換武器）
+    const ic = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+    const ICON = {
+      attack: ic('<circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>'),
+      jump: ic('<path d="M12 19V6M6 11l6-6 6 6"/><path d="M5 21h14"/>'),
+      crouch: ic('<path d="M12 4v11M6 10l6 6 6-6"/><path d="M5 20h14"/>'),
+      dodge: ic('<path d="M4 7l5 5-5 5M11 7l5 5-5 5"/><path d="M18 6v12"/>'),
+      aim: ic('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/>'),
+      reload: ic('<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>'),
+      light: ic('<path d="M8 3h8l-1 6H9z"/><path d="M9 9v11h6V9"/><path d="M12 13v3"/>'),
+    };
     wrap.innerHTML = `
       <div class="stick"><div class="knob"></div></div>
       <div class="look"></div>
-      <button class="tbtn t-attack" data-a="attack">攻擊</button>
-      <button class="tbtn t-dodge" data-a="dodge">閃避</button>
-      <button class="tbtn t-jump" data-a="jump">跳躍</button>
-      <button class="tbtn t-crouch" data-a="crouch">蹲下</button>
-      <button class="tbtn t-light" data-a="flashlight">手電筒</button>
-      <button class="tbtn t-interact" data-a="interact">互動</button>
-      <button class="tbtn t-execute" data-a="execute">處決</button>
-      <button class="tbtn t-reload" data-a="reload">換彈</button>
-      <button class="tbtn t-switch" data-a="switch">換武器</button>
-      <button class="tbtn t-aim" data-a="aim">瞄準</button>
+      <button class="tbtn t-attack" data-a="attack">${ICON.attack}</button>
+      <button class="tbtn t-jump" data-a="jump">${ICON.jump}</button>
+      <button class="tbtn t-dodge" data-a="dodge">${ICON.dodge}</button>
+      <button class="tbtn t-crouch" data-a="crouch">${ICON.crouch}</button>
+      <button class="tbtn t-aim" data-a="aim">${ICON.aim}</button>
+      <button class="tbtn t-reload" data-a="reload">${ICON.reload}</button>
+      <button class="tbtn t-light" data-a="flashlight">${ICON.light}</button>
+      <button class="tbtn pill t-interact" data-a="interact">互動</button>
+      <button class="tbtn pill t-execute" data-a="execute">處決</button>
       <button class="tbtn t-pause" data-a="pause">❚❚</button>`;
     root.appendChild(wrap);
 
@@ -277,6 +287,13 @@ export class Input {
         b.classList.remove('down');
       });
     });
+    // 點右上角的武器面板＝換武器
+    document.addEventListener('touchstart', (e) => {
+      if ((e.target as HTMLElement | null)?.closest?.('.ammo')) {
+        this.press('switch');
+        e.preventDefault();
+      }
+    }, { passive: false });
     return wrap;
   }
 }

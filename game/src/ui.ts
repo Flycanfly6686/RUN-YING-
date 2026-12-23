@@ -937,6 +937,9 @@ export class UI {
     const p = q('.prompt');
     p.textContent = st.prompt ? `${isTouch ? '［互動］' : '［E］'}${st.prompt}` : '';
     p.classList.toggle('on', !!st.prompt);
+    // 手機：互動、處決鈕只在能用的時候出現
+    this.touchRoot.classList.toggle('can-interact', !!st.prompt);
+    this.touchRoot.classList.toggle('can-exec', st.executeHint);
     const ex = q('.exec');
     ex.textContent = isTouch ? '［處決］' : '［E］處決';
     ex.classList.toggle('on', st.executeHint);
