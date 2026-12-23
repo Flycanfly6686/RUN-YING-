@@ -2024,7 +2024,8 @@ export abstract class Game {
       const dz = it.z - p.z;
       const d = Math.hypot(dx, dz);
       if (d > it.r) continue;
-      const facing = d < 0.3 ? 1 : (dx * f.x + dz * f.z) / d;
+      // 貼得很近（例如整個人靠在販賣機前）時，互動點可能在身旁或背後：不看朝向
+      const facing = d < 0.75 ? 1 : (dx * f.x + dz * f.z) / d;
       if (facing < 0.25) continue;
       // 範圍比較大的（販賣機）要看得到，不然隔壁房間也會跳提示
       if (it.r > 2 && !this.level.lineOfSight(p.x, p.z, it.x, it.z)) continue;

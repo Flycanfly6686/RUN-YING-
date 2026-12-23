@@ -518,3 +518,20 @@ function frame(now: number): void {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// 手機瀏覽器有時會一直用舊的 index.html：開啟時偷偷問一下線上最新版，不一樣就重新載入一次
+if (import.meta.env.PROD) {
+  void (async () => {
+    try {
+      const html = await (await fetch(`./?nocache=${Date.now()}`, { cache: 'no-store' })).text();
+      const latest = html.match(/assets\/index-[\w-]+\.js/)?.[0];
+      const mine = Array.from(document.scripts).map((s) => s.src).find((u) => /assets\/index-/.test(u));
+      if (latest && mine && !mine.includes(latest) && sessionStorage.getItem('xyk_reloaded') !== latest) {
+        sessionStorage.setItem('xyk_reloaded', latest);
+        location.reload();
+      }
+    } catch {
+      // 離線就算了
+    }
+  })();
+}

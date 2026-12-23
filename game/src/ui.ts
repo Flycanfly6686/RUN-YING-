@@ -150,7 +150,27 @@ export class UI {
     this.screen = fresh;
     // 手機：開著選單、手冊、筆記、販賣機時，操控按鈕整組藏起來（不然會擋住）
     this.touchRoot?.classList.toggle('menu', cls !== 'hidden');
+    document.body.classList.toggle('menu-open', cls !== 'hidden');
     return fresh;
+  }
+
+  /** 視窗右上角的 ✕，點視窗外面也一樣是返回／關閉 */
+  private addClose(screen: HTMLElement, fn: () => void): void {
+    if (screen.dataset.x) return;
+    screen.dataset.x = '1';
+    const win = screen.querySelector<HTMLElement>('.win, .paper');
+    if (win) {
+      const x = el('button', 'win-x', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>');
+      x.setAttribute('aria-label', '關閉');
+      x.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (this.screen === screen) fn();
+      });
+      win.appendChild(x);
+    }
+    screen.addEventListener('click', (e) => {
+      if (e.target === screen && this.screen === screen) fn();
+    });
   }
 
   hideScreen(): void {
@@ -174,6 +194,11 @@ export class UI {
 
   /** 選單：方向鍵移動、Enter 確認，選中項目有 ▶ 游標 */
   private menu(container: HTMLElement, items: MenuItem[], start = 0, onBack?: () => void): void {
+    const scr = container.closest<HTMLElement>('.screen');
+    if (onBack && scr) this.addClose(scr, () => {
+      sfx.back();
+      onBack();
+    });
     const list = el('div', 'menu');
     let sel = start;
     const rows: HTMLElement[] = items.map((it, i) => {
@@ -416,6 +441,7 @@ export class UI {
       onBack();
     };
     s.querySelector('.guide-ok')!.addEventListener('click', close);
+    this.addClose(s, close);
     this.bindKeys((e) => {
       if (['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(e.code)) show(cur + (e.code === 'ArrowLeft' || e.code === 'KeyA' ? -1 : 1));
       else if (e.code === 'ArrowUp' || e.code === 'KeyW') pages[cur].scrollBy(0, -60);
@@ -490,7 +516,7 @@ export class UI {
   onClearData?: () => void;
 
   showPause(o: { onResume: () => void; onSave: () => void; onGuide: () => void; onSettings: () => void; onMenu: () => void }): void {
-    const s = this.open('pause', `<div class="win"><div class="win-title">${w('茶水間休息', '暫停')}</div><div class="win-body"></div></div>`);
+    const s = this.open('pause', `<div class="win"><div class="win-title">${w('茶水間休息', '暫停')}<small class="ver">v${VERSION}</small></div><div class="win-body"></div></div>`);
     this.menu(s.querySelector('.win-body')!, [
       { label: '繼續', action: o.onResume },
       { label: w('歸檔進度', '儲存遊戲'), action: o.onSave },
@@ -906,9 +932,7 @@ export class UI {
       onClose();
     };
     s.querySelector('.vend-close')!.addEventListener('click', close);
-    s.addEventListener('click', (e) => {
-      if (e.target === s) close();
-    });
+    this.addClose(s, close);
     setTimeout(() => {
       if (this.screen !== s) return;
       this.bindKeys((e) => {
@@ -995,10 +1019,8 @@ export class UI {
       onClose();
     };
     s.querySelector('.vend-close')!.addEventListener('click', close);
-    // 點視窗外面也是離開
-    s.addEventListener('click', (e) => {
-      if (e.target === s) close();
-    });
+    // 點視窗外面、右上角 ✕ 也是離開
+    this.addClose(s, close);
     setTimeout(() => {
       if (this.screen !== s) return;
       this.bindKeys((e) => {
