@@ -5,6 +5,7 @@ import { Level2, PHONE } from '../levels/level2';
 import type { Enemy } from '../enemy';
 import { Sales, Filer, HRChief } from '../enemies';
 import { CeoBoss } from '../boss';
+import { Printer, ChairSpider, Mannequin } from '../horrors';
 import { CHAR } from '../sprites';
 import type { Input } from '../input';
 import type { UI } from '../ui';
@@ -103,6 +104,15 @@ export class Floor2 extends Game {
     });
     lv.marks.e.forEach(([x, z], i) => this.addCustomEnemy(new Sales({ id: `l5_s${i}`, seatX: x, seatZ: z, dir: 1, aggro: 7, leash: false })));
     lv.marks.f.forEach(([x, z], i) => this.addCustomEnemy(new Filer({ id: `l5_f${i}`, seatX: x, seatZ: z, aggro: 2.8 })));
+    this.addCustomEnemy(new Printer({ id: 'l5_prn0', seatX: 24.5, seatZ: 1.5, aggro: 9, dir: 1 }));
+    const prn = this.addCustomEnemy(new Printer({ id: 'l5_prn1', seatX: 1.5, seatZ: 8.5, aggro: 10 }));
+    prn.faceX = 1;
+    prn.faceZ = 0;
+    for (const [i, [x, z]] of ([[28.5, 4.5], [31.5, 2.5], [29.5, 1.5]] as Array<[number, number]>).entries())
+      this.addCustomEnemy(new ChairSpider({ id: `l5_chair${i}`, seatX: x, seatZ: z, aggro: 5, dir: i % 2 ? -1 : 1 }));
+    const star = this.addCustomEnemy(new Mannequin({ id: 'l5_star0', seatX: 1.5, seatZ: 12.5, aggro: 9 }));
+    star.faceX = 1;
+    star.faceZ = 0;
 
     const [bx, bz] = lv.mark('b');
     this.boss = this.addCustomEnemy(new CeoBoss(bx, bz));

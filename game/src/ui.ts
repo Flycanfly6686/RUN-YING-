@@ -127,6 +127,7 @@ export class UI {
       <div class="tracker"><canvas width="128" height="128"></canvas><span class="trk-range">25m</span></div>
       <div class="paypop"></div>
       <div class="dmg"></div>
+      <div class="toner"></div>
       <div class="alertbar"><span></span></div>
       <div class="bossbar hidden"><div class="boss-name"></div><div class="boss-track"><div class="boss-fill"></div></div></div>
       <div class="floorcard"><div class="fc-floor"></div><div class="fc-name"></div></div>`;
@@ -410,6 +411,10 @@ export class UI {
       ['武器', '近戰武器不用彈藥，各樓層撿得到更多把（鍵盤、雨傘、滅火器、球桿）；訂書手槍、碎紙霰彈槍、釘槍、碳粉匣要撿補給。'],
       ['人資長', '打不死，被碰到就是被慰留。躲進置物櫃、關掉手電筒、丟碳粉匣擋住他的視線。'],
       ['閃避', '閃避有短暫無敵，冷卻 1.5 秒；被包圍時先閃開再反擊。'],
+      ['今日之星', '人資部的真人立牌。盯著它就不會動；一轉頭，它就換個姿勢靠過來。邊看邊退，或邊看邊打。'],
+      ['接線生', '聽到「吸氣」就打她，可以打斷尖叫。被叫到會變慢、還會吵醒附近坐著的人；在 4F，人資長也聽得到。'],
+      ['天花板', '聽到頭上傳來尖叫就馬上走開，它會撲到你剛剛站的位置。在天花板上被打到也會掉下來。'],
+      ['印表機頭', '遠的時候噴一排紙，靠太近會噴碳粉糊住你的眼睛。從側面繞過去，或在它「進紙」的時候打斷它。'],
       ['加班費', '處決 +200、擊倒 +50。可以到每層的「員工福利販賣機」買升級，還有「IT 部設備改裝」：每把槍 3 種改裝（後座力、射速、準度），裝上去模型也會變。'],
       ['前離職者筆記', '散落在各樓層，共 15 張。全部收集才看得到真結局。'],
       ['小提醒', '坐著打字的同事，不一定都在專心工作。'],
@@ -1189,6 +1194,14 @@ export class UI {
   stampFx(text = '✓ 已打卡'): void {
     const e = this.hud.querySelector<HTMLElement>('.stampfx')!;
     e.textContent = text;
+    e.classList.remove('on');
+    void e.offsetWidth;
+    e.classList.add('on');
+  }
+
+  /** 印表機頭的碳粉噴到臉上：幾秒內看不太到 */
+  tonerSplat(): void {
+    const e = this.hud.querySelector<HTMLElement>('.toner')!;
     e.classList.remove('on');
     void e.offsetWidth;
     e.classList.add('on');

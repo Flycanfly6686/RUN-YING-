@@ -19,6 +19,10 @@ export interface Outfit {
   projector?: boolean;
   /** 一直在笑（人資長） */
   smile?: boolean;
+  /** 印表機頭（出紙口吐著一張紙） */
+  printer?: boolean;
+  /** 接線生：長髮、頭戴式耳機；尖叫時下巴脫臼、嘴巴張到胸口 */
+  operator?: boolean;
   skin?: string;
 }
 
@@ -41,6 +45,8 @@ export const CHAR = {
   filer: 106, // 歸檔者
   clone: 107, // AI 分身
   matron: 108, // 宿舍管理員
+  printer: 109, // 印表機頭
+  operator: 110, // 接線生
 } as const;
 const SPECIAL: Record<number, Outfit> = {
   100: { shirt: '#d8d0b8', shirtShade: '#b8b098', pants: '#2c2f3a', hair: '#4a4a4a', tie: '#d2352c', glasses: true, chair: true },
@@ -52,13 +58,15 @@ const SPECIAL: Record<number, Outfit> = {
   106: { shirt: '#7a8a8a', shirtShade: '#5f6d6d', pants: '#3a4242', hair: '#2a3030', longHair: true, skin: '#a9b4ae' },
   107: { shirt: '#2a6a8a', shirtShade: '#1d4f69', pants: '#173040', hair: '#7fd8ff', skin: '#9fd8ff' },
   108: { shirt: '#6a2a3a', shirtShade: '#4f1e2b', pants: '#2a2228', hair: '#a8a8a0', longHair: true, glasses: true, smile: true, skin: '#cfc6b4' },
+  109: { shirt: '#3a3f4a', shirtShade: '#2c3038', pants: '#23252c', hair: '#111111', tie: '#8a2a2a', printer: true },
+  110: { shirt: '#c9c4d6', shirtShade: '#a7a2b4', pants: '#2b2a33', hair: '#0d0d10', operator: true, skin: '#e3d6c6' },
 };
-function outfitOf(i: number): Outfit {
+export function outfitOf(i: number): Outfit {
   return SPECIAL[i] ?? OUTFITS[i % OUTFITS.length];
 }
 
-const SKIN = '#d8c4a8';
-const SKIN_SHADE = '#b8a288';
+export const SKIN = '#d8c4a8';
+export const SKIN_SHADE = '#b8a288';
 
 type Pose = 'stand0' | 'stand1' | 'attack' | 'sit0' | 'sit1';
 
@@ -70,7 +78,7 @@ interface FrameSet {
   corpse: THREE.CanvasTexture;
 }
 
-function px(g: CanvasRenderingContext2D, c: string, x: number, y: number, w = 1, h = 1): void {
+export function px(g: CanvasRenderingContext2D, c: string, x: number, y: number, w = 1, h = 1): void {
   g.fillStyle = c;
   g.fillRect(x, y, w, h);
 }
@@ -99,7 +107,14 @@ function drawPerson(g: CanvasRenderingContext2D, o: Outfit, pose: Pose, facing: 
     g.fillRect(0, 0, SPR_W, SPR_H);
     if (facing === 'front') {
       if (o.projector) px(g, '#fff6c8', cx - 2, top + 3, 4, 4);
-      else {
+      else if (o.printer) {
+        const c = pose === 'attack' ? '#ff6a50' : '#9dffb0';
+        px(g, c, cx - 4, top + 2, 2, 1);
+        px(g, c, cx + 2, top + 2, 2, 1);
+      } else if (o.operator && pose === 'attack') {
+        px(g, '#f4fff8', cx - 3, top + 4, 2, 2);
+        px(g, '#f4fff8', cx + 1, top + 4, 2, 2);
+      } else {
         px(g, '#f4fff8', cx - 3, top + 5, 2, 1);
         px(g, '#f4fff8', cx + 1, top + 5, 2, 1);
       }
@@ -122,6 +137,42 @@ function drawPerson(g: CanvasRenderingContext2D, o: Outfit, pose: Pose, facing: 
       px(g, '#2a2f3a', cx - 3, top + 2, 6, 6);
       px(g, '#fff6c8', cx - 2, top + 3, 4, 4);
     } else px(g, '#5a5f68', cx - 3, top + 2, 6, 2);
+    px(g, SKIN_SHADE, cx - 1, top + 9, 2, 1);
+  } else if (o.printer) {
+    // 印表機頭：米白色機身、兩顆指示燈像眼睛、出紙口吐出一張印到一半的紙
+    const atk = pose === 'attack';
+    px(g, '#d9d4c3', cx - 6, top, 12, 9);
+    px(g, '#ece8da', cx - 6, top, 12, 2);
+    px(g, '#b9b4a3', cx - 6, top + 7, 12, 2);
+    if (facing === 'front') {
+      px(g, '#1a1a1a', cx - 4, top + (atk ? 4 : 5), 8, atk ? 3 : 2);
+      px(g, atk ? '#ff4030' : '#3a8a4a', cx - 4, top + 2, 2, 1);
+      px(g, atk ? '#ff4030' : '#3a8a4a', cx + 2, top + 2, 2, 1);
+    } else {
+      for (let i = 0; i < 4; i++) px(g, '#8f8a7a', cx - 4 + i * 2, top + 3, 1, 3);
+    }
+    px(g, '#2a2a2a', cx - 1, top + 9, 2, 1);
+  } else if (o.operator) {
+    // 接線生：黑長髮蓋住兩側、頭戴式耳機
+    px(g, o.hair, cx - 5, top, 10, 3);
+    px(g, facing === 'front' ? skin : o.hair, cx - 4, top + 3, 8, 6);
+    px(g, o.hair, cx - 5, top + 2, 1, 15);
+    px(g, o.hair, cx + 4, top + 2, 1, 15);
+    if (facing === 'back') px(g, o.hair, cx - 4, top + 3, 8, 14);
+    px(g, '#2a2a2a', cx - 5, top, 10, 1);
+    px(g, '#2a2a2a', cx - 6, top + 4, 2, 3);
+    px(g, '#2a2a2a', cx + 4, top + 4, 2, 3);
+    if (facing === 'front') {
+      px(g, '#3a3a3a', cx - 5, top + 7, 3, 1);
+      if (pose !== 'attack') {
+        px(g, '#1a1a1a', cx - 3, top + 5, 2, 1);
+        px(g, '#1a1a1a', cx + 1, top + 5, 2, 1);
+        px(g, '#5a2a2a', cx - 1, top + 7, 2, 1);
+      } else {
+        px(g, '#f4f4f4', cx - 3, top + 4, 2, 2);
+        px(g, '#f4f4f4', cx + 1, top + 4, 2, 2);
+      }
+    }
     px(g, SKIN_SHADE, cx - 1, top + 9, 2, 1);
   } else {
   px(g, o.hair, cx - 4, top, 8, 3);
@@ -189,6 +240,33 @@ function drawPerson(g: CanvasRenderingContext2D, o: Outfit, pose: Pose, facing: 
     px(g, o.pants, cx + 1, legTop, 3, 12 + step);
     px(g, '#111', cx - 4, legTop + 13 - step, 3, 2);
     px(g, '#111', cx + 1, legTop + 12 + step, 3, 2);
+  }
+  const ht = top0 + hy;
+  const hc = cx0 + hx;
+  if (o.printer && facing === 'front') {
+    // 吐出來的紙（蓋在胸口上）；攻擊時紙往兩邊噴
+    const atk = pose === 'attack';
+    px(g, '#f2f0e6', hc - 2, ht + 7, 4, atk ? 7 : 5);
+    px(g, '#3a3a3a', hc - 1, ht + 9, 2, 1);
+    px(g, '#3a3a3a', hc - 1, ht + 11, 3, 1);
+    if (atk) {
+      px(g, '#f2f0e6', hc - 10, ht + 1, 3, 2);
+      px(g, '#f2f0e6', hc + 7, ht + 3, 3, 2);
+      px(g, '#f2f0e6', hc - 9, ht + 6, 2, 2);
+      px(g, '#f2f0e6', hc + 8, ht - 1, 2, 2);
+    }
+  }
+  if (o.operator) {
+    // 耳機線一路垂到地上
+    if (facing === 'front') line(g, '#1a1a1a', hc - 6, ht + 7, cx0 - 8 + (pose === 'stand1' ? 1 : 0), SPR_H - 1, 1);
+    if (pose === 'attack' && facing === 'front') {
+      // 下巴脫臼：嘴巴一路張到胸口
+      px(g, '#1a0606', hc - 2, ht + 6, 4, 10);
+      px(g, '#6a0e0e', hc - 1, ht + 8, 2, 7);
+      px(g, skin, hc - 2, ht + 16, 4, 1);
+      px(g, SKIN_SHADE, hc - 3, ht + 6, 1, 10);
+      px(g, SKIN_SHADE, hc + 2, ht + 6, 1, 10);
+    }
   }
 }
 
@@ -391,7 +469,7 @@ export interface GaitFrames {
 }
 
 /** 粗線（像素） */
-function line(g: CanvasRenderingContext2D, c: string, x0: number, y0: number, x1: number, y1: number, t = 2): void {
+export function line(g: CanvasRenderingContext2D, c: string, x0: number, y0: number, x1: number, y1: number, t = 2): void {
   const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
   g.fillStyle = c;
   for (let i = 0; i <= n; i++) {

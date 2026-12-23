@@ -322,6 +322,95 @@ class Sfx {
     this.noise(0.05, 0.3 * v, 1200, 4, 0.025);
     this.tone(95, 0.09, 'triangle', 0.25 * v, 60);
   }
+  // ───────────────────── 新怪物（v1.25） ─────────────────────
+  /** 印表機頭開機：馬達往上爬的嗡聲＋喀喀兩下 */
+  printerWake(): void {
+    this.tone(180, 0.7, 'square', 0.05, 720);
+    this.tone(90, 0.8, 'sawtooth', 0.06, 130);
+    this.noise(0.04, 0.3, 2400, 5, 0.3);
+    this.noise(0.04, 0.3, 2000, 5, 0.55);
+  }
+  /** 進紙：滾輪＋紙張摩擦（一小段） */
+  printerFeed(v = 1): void {
+    const k = Math.max(0.05, Math.min(1, v));
+    this.noise(0.1, 0.14 * k, 2600, 2);
+    this.tone(170, 0.1, 'square', 0.035 * k, 190);
+  }
+  /** 一疊紙噴出來 */
+  paperBurst(v = 1): void {
+    const k = Math.max(0.05, Math.min(1, v));
+    this.noise(0.35, 0.32 * k, 3200, 0.7, 0, 'highpass');
+    this.noise(0.2, 0.18 * k, 1500, 1, 0.05);
+    for (let i = 0; i < 5; i++) this.noise(0.03, 0.12 * k, 4000 + i * 300, 4, 0.04 + i * 0.03);
+  }
+  /** 卡紙：齒輪磨擦、喀喀喀 */
+  printerJam(): void {
+    this.tone(90, 0.45, 'sawtooth', 0.12, 70);
+    for (let i = 0; i < 5; i++) this.noise(0.04, 0.3, 900 + Math.random() * 400, 3, i * 0.08);
+  }
+  /** 碳粉噴出來：悶悶的「噗」＋嘶 */
+  tonerPuff(): void {
+    this.noise(0.5, 0.55, 380, 0.7, 0, 'lowpass');
+    this.noise(0.8, 0.18, 2400, 0.5, 0.05, 'highpass');
+    this.tone(70, 0.3, 'sine', 0.4, 40);
+  }
+  /** 椅子醒來：吱——的一聲＋手指一根一根折響 */
+  chairWake(): void {
+    this.tone(320, 0.45, 'sawtooth', 0.07, 170);
+    for (let i = 0; i < 5; i++) this.noise(0.025, 0.35, 2600 + Math.random() * 900, 6, 0.15 + i * 0.07);
+  }
+  /** 椅子撲過來 */
+  chairLunge(): void {
+    this.tone(260, 0.18, 'sawtooth', 0.08, 420);
+    for (let i = 0; i < 6; i++) this.noise(0.014, 0.22, 3400 + Math.random() * 1500, 6, i * 0.03);
+  }
+  /** 椅子的吱嘎聲 */
+  chairCreak(v = 1): void {
+    const k = Math.max(0.05, Math.min(1, v));
+    this.tone(240 + Math.random() * 80, 0.22, 'sawtooth', 0.05 * k, 180);
+  }
+  /** 吸氣（尖叫前）：越吸越高 */
+  screamInhale(): void {
+    for (let i = 0; i < 8; i++) this.noise(0.14, 0.05 + i * 0.012, 500 + i * 260, 2, i * 0.11);
+    this.tone(220, 0.9, 'sine', 0.05, 440);
+  }
+  /** 尖叫：好幾個走音的鋸齒波疊在一起，刺耳 */
+  scream(k = 1): void {
+    for (const [f, to, v] of [[980, 760, 0.16], [1240, 900, 0.12], [1610, 1180, 0.1], [520, 380, 0.12]] as Array<[number, number, number]>)
+      this.tone(f, 1.2, 'sawtooth', v * k, to);
+    this.noise(1.1, 0.45 * k, 2200, 0.6);
+    this.noise(0.9, 0.3 * k, 5200, 0.8, 0.1);
+  }
+  /** 低語（接線生背對著你：「您好，請稍候……」） */
+  whisper(v = 1): void {
+    const k = Math.max(0.03, Math.min(1, v));
+    for (let i = 0; i < 4; i++) this.noise(0.12 + Math.random() * 0.1, 0.07 * k, 1800 + Math.random() * 1600, 3, i * 0.16 + Math.random() * 0.05);
+  }
+  /** 紙板在地上拖（立牌移動，你沒看到的時候） */
+  scrape(v = 1): void {
+    const k = Math.max(0.03, Math.min(1, v));
+    this.noise(0.2, 0.22 * k, 700, 0.9);
+    this.noise(0.12, 0.12 * k, 1800, 1.5, 0.04);
+  }
+  /** 立牌撲上來：紙板「啪」一聲壓扁 */
+  mannequinHit(): void {
+    this.noise(0.12, 0.6, 900, 0.8);
+    this.tone(110, 0.25, 'sine', 0.5, 60);
+    this.noise(0.4, 0.25, 500, 1, 0.05);
+  }
+  /** 天花板上的東西要掉下來了：尖叫 */
+  ceilingShriek(): void {
+    this.tone(1700, 0.35, 'sawtooth', 0.2, 820);
+    this.tone(1230, 0.3, 'sawtooth', 0.14, 700, 0.03);
+    this.noise(0.3, 0.3, 2800, 0.8);
+  }
+  /** 一個人從天花板摔下來 */
+  bodyDrop(v = 1): void {
+    const k = Math.max(0.1, Math.min(1, v));
+    this.tone(75, 0.35, 'sine', 0.6 * k, 38);
+    this.noise(0.25, 0.4 * k, 300, 0.8);
+    this.noise(0.06, 0.3 * k, 2400, 4, 0.02);
+  }
   /** 倒爬：手指、指甲敲在地上的細碎聲 */
   skitter(vol = 1): void {
     const v = Math.max(0.03, Math.min(1, vol));

@@ -13,7 +13,7 @@ import { type SaveData, SAVE_VERSION, writeSave, readSave, profile, saveProfile,
 import { PAY, type Upgrade } from './upgrades';
 import { WEAPONS, WEAPON_ORDER, MELEE, MODS, gunStats, isMelee, usesClip, type WeaponSpec } from './weapons';
 import { buildWeaponModel, type ViewInfo } from './viewmodel';
-import { HRChief } from './enemies';
+import { HRChief, Filer } from './enemies';
 import { jolt, type FxState } from './postfx';
 import { Collapses } from './collapse';
 import type { Gait } from './sprites';
@@ -1052,20 +1052,21 @@ export abstract class Game {
     this.ui.setHiding(false);
   }
 
-  protected spawnSmoke(x: number, z: number): void {
+  /** 黑煙（碳粉匣爆炸）。印表機頭噴的碳粉：小一團、很快散，也不會讓人資長看不到你（hideR 0） */
+  protected spawnSmoke(x: number, z: number, y = 0, life = SMOKE_TIME, hideR = 2.6, n = 9, size = 2.2, spread = 1): void {
     const meshes: THREE.Mesh[] = [];
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < n; i++) {
       const m = new THREE.Mesh(
-        new THREE.PlaneGeometry(2.2, 2.2),
+        new THREE.PlaneGeometry(size, size),
         new THREE.MeshBasicMaterial({ map: tex.smoke, transparent: true, opacity: 0.85, depthWrite: false, color: 0x151515 }),
       );
-      const a = (i / 9) * Math.PI * 2;
-      const r = i === 0 ? 0 : 1 + Math.random() * 0.8;
-      m.position.set(x + Math.cos(a) * r, 0.6 + Math.random() * 1.2, z + Math.sin(a) * r);
+      const a = (i / n) * Math.PI * 2;
+      const r = i === 0 ? 0 : (1 + Math.random() * 0.8) * spread;
+      m.position.set(x + Math.cos(a) * r, y + 0.6 + Math.random() * 1.2, z + Math.sin(a) * r);
       this.scene.add(m);
       meshes.push(m);
     }
-    this.smokes.push({ x, z, r: 2.6, t: SMOKE_TIME, meshes });
+    this.smokes.push({ x, z, r: hideR, t: life, meshes });
   }
 
   inSmoke(x: number, z: number): boolean {
@@ -1085,10 +1086,10 @@ export abstract class Game {
   }
 
   protected shootVec(fromX: number, fromY: number, fromZ: number, dx: number, dy: number, dz: number, dmg: number, speed: number, cause: string, kind: ProjKind): void {
-    const texture = kind === 'slide' ? tex.slide : kind === 'contract' ? tex.contract : tex.bizcard;
+    const texture = kind === 'slide' ? tex.slide : kind === 'contract' ? tex.contract : kind === 'paper' ? tex.paper : tex.bizcard;
     const len = Math.hypot(dx, dy, dz) || 1;
     const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.28, 0.2),
+      kind === 'paper' ? new THREE.PlaneGeometry(0.27, 0.33) : new THREE.PlaneGeometry(0.28, 0.2),
       new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, transparent: true, alphaTest: 0.3 }),
     );
     mesh.position.set(fromX, fromY, fromZ);
@@ -1274,6 +1275,7 @@ export abstract class Game {
 
   protected updateEffects(dt: number): void {
     this.updateLasers(dt);
+    this.updateWaves(dt);
     for (const im of this.impacts) {
       im.t -= dt;
       if (im.t <= 0) this.scene.remove(im.mesh);
@@ -1642,6 +1644,18 @@ export abstract class Game {
       catchPlayer: () => this.caught(),
       playerSees: (x, z) => this.playerSees(x, z),
       playerLit: p.flashlightOn,
+      onScreen: (x, y, z) => this.onScreen(x, y, z),
+      blindPlayer: (x, z) => {
+        if (this.level.inVent(p.x, p.z)) return;
+        this.ui.tonerSplat();
+        this.spawnSmoke((x + p.x) / 2, (z + p.z) / 2, p.y, 2.4, 0, 6, 1.4, 0.5);
+        p.shake = Math.max(p.shake, 0.2);
+      },
+      slowPlayer: (k, sec) => {
+        p.slowK = k;
+        p.slowT = Math.max(p.slowT, sec);
+      },
+      scream: (from) => this.screamFrom(from),
       ...this.hostExtras(),
     };
     for (const e of this.enemies) {
@@ -1758,7 +1772,7 @@ export abstract class Game {
   }
 
   protected separateEnemies(): void {
-    const act = this.enemies.filter((e) => e.alive && e.state !== 'seated' && e.mesh.visible && !e.isBoss);
+    const act = this.enemies.filter((e) => e.alive && e.state !== 'seated' && e.mesh.visible && !e.isBoss && !e.floating);
     for (let i = 0; i < act.length; i++)
       for (let j = i + 1; j < act.length; j++) {
         const a = act[i];
@@ -1887,7 +1901,7 @@ export abstract class Game {
       this.damageEnemy(e, dmg);
       if (!e.alive || e.isBoss) continue;
       const knock = (spec.knock ?? 0) * (spec.chargeMul ? 0.4 + charge : 1);
-      if (knock > 0) {
+      if (knock > 0 && !e.floating) {
         const dx = e.x - p.x;
         const dz = e.z - p.z;
         const len = Math.hypot(dx, dz) || 1;
@@ -2254,6 +2268,66 @@ export abstract class Game {
       r -= n;
       if (r < 0) return e.setGait(g);
     }
+  }
+
+  /** 這一點出現在玩家的畫面上（畫面範圍內、沒被牆擋住）：今日之星用 */
+  private readonly screenV = new THREE.Vector3();
+  protected onScreen(x: number, y: number, z: number): boolean {
+    const v = this.screenV.set(x, y, z).project(this.camera);
+    if (v.z > 1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05) return false;
+    const p = this.player;
+    return this.level.lineOfSight(p.x, p.z, x, z);
+  }
+
+  /** 接線生的尖叫：看得到她就扣血、變慢、畫面撕裂；附近還坐著的全部醒來；人資長聽得到 */
+  protected screamFrom(from: Enemy): void {
+    const p = this.player;
+    const d = Math.hypot(p.x - from.x, p.z - from.z);
+    sfx.scream(Math.max(0.15, 1 - d / 24));
+    for (let i = 0; i < 3; i++) this.spawnWave(from.x, from.y + 1.45, from.z, i * 0.14);
+    if (d < 11 && Math.abs(p.y - from.y) < 2.5 && this.level.lineOfSight(from.x, from.z, p.x, p.z) && !this.level.inVent(p.x, p.z)) {
+      this.hurtPlayer(6, from.deathCause);
+      p.slowK = 0.45;
+      p.slowT = Math.max(p.slowT, 3);
+      p.shake = Math.max(p.shake, 0.3);
+      jolt(1.4);
+    } else if (d < 16) jolt(0.5);
+    for (const e of this.enemies) {
+      if (e === from || !e.alive || e.state !== 'seated') continue;
+      // 還沒登場、藏起來的不算（歸檔者躲在櫃子裡：會被吵出來）
+      if (!e.mesh.visible && !(e instanceof Filer)) continue;
+      if (Math.hypot(e.x - from.x, e.z - from.z) < 14) e.wakeUp();
+    }
+    this.makeNoise(from.x, from.z, 16);
+  }
+
+  /** 尖叫的聲波：一圈一圈往外擴 */
+  private waves: Array<{ mesh: THREE.Mesh; t: number }> = [];
+  private static readonly WAVE_GEO = new THREE.RingGeometry(0.9, 1, 48);
+  protected spawnWave(x: number, y: number, z: number, delay = 0): void {
+    const mesh = new THREE.Mesh(
+      Game.WAVE_GEO,
+      new THREE.MeshBasicMaterial({ color: 0xe6dcff, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }),
+    );
+    mesh.position.set(x, y, z);
+    mesh.scale.setScalar(0.3);
+    this.scene.add(mesh);
+    this.waves.push({ mesh, t: -delay });
+  }
+
+  private updateWaves(dt: number): void {
+    for (const w of this.waves) {
+      w.t += dt;
+      const k = Math.max(0, w.t) / 0.9;
+      w.mesh.scale.setScalar(0.3 + k * 7);
+      w.mesh.lookAt(this.camera.position);
+      (w.mesh.material as THREE.MeshBasicMaterial).opacity = w.t < 0 ? 0 : 0.55 * (1 - k);
+      if (k >= 1) {
+        this.scene.remove(w.mesh);
+        (w.mesh.material as THREE.Material).dispose();
+      }
+    }
+    this.waves = this.waves.filter((w) => w.t < 0.9);
   }
 
   /** 玩家正看著這裡（畫面中間 ±45°、沒被牆擋住） */

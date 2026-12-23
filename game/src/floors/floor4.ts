@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Game, type GameCallbacks, type Checkpoint } from '../game';
 import { Level4 } from '../levels/level4';
 import { HRChief } from '../enemies';
+import { Operator, Mannequin } from '../horrors';
 import type { Input } from '../input';
 import type { UI } from '../ui';
 import { sfx } from '../audio';
@@ -68,6 +69,12 @@ export class Floor4 extends Game {
     lv.clockAt(...lv.mark('l'));
     lv.exitAt(30.5, 22.5);
     lv.marks.c.forEach(([x, z], i) => this.addEnemy({ id: `l4_c${i}`, seatX: x, seatZ: z, dir: i % 2 ? -1 : 1, outfit: (i + 2) % 5, aggro: 3, leash: true }));
+    // 接線生：對著北牆小聲講電話。她一叫，人資長就聽得到
+    this.addCustomEnemy(new Operator({ id: 'l4_op0', seatX: 20.5, seatZ: 1.5, aggro: 6, dir: -1 }));
+    // 人資部的「今日之星」立牌：走廊東端
+    const star = this.addCustomEnemy(new Mannequin({ id: 'l4_star0', seatX: 33.5, seatZ: 8.5, aggro: 9 }));
+    star.faceX = -1;
+    star.faceZ = 0;
     const [hx, hz] = lv.mark('h');
     this.hr = this.addCustomEnemy(new HRChief('l4_hr', hx, hz));
     this.hr.mesh.visible = false;

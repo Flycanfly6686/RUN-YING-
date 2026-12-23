@@ -4,7 +4,7 @@ import { getFrames, getGaitFrames, SPR_H, SPR_W, type Gait, type GaitFrames } fr
 import type { Level } from './level';
 import { sfx } from './audio';
 
-export type ProjKind = 'card' | 'slide' | 'contract';
+export type ProjKind = 'card' | 'slide' | 'contract' | 'paper';
 
 export type EnemyState =
   | 'seated'
@@ -45,13 +45,13 @@ export const ENEMY = {
 const PLANE_W = 0.95;
 const PLANE_H = (PLANE_W * SPR_H) / SPR_W;
 /** 一個像素是幾公尺 */
-const PXM = PLANE_W / SPR_W;
+export const PXM = PLANE_W / SPR_W;
 /** 用步態的樣子顯示（坐著、起身、當機時還是一般人的樣子） */
 const GAIT_STATES = new Set<EnemyState>(['chase', 'windup', 'recover', 'returning']);
 
 export interface EnemyHost {
   level: Level;
-  playerPos: { x: number; z: number };
+  playerPos: { x: number; z: number; y?: number };
   playerField: Int16Array;
   flashlightHits(x: number, z: number): boolean;
   damagePlayer(n: number, from: Enemy): void;
@@ -73,6 +73,14 @@ export interface EnemyHost {
   playerCrouch?: boolean;
   /** 玩家在發光（手電筒開著） */
   playerLit?: boolean;
+  /** 這一點在玩家的畫面裡、而且沒被牆擋住（立牌假人被看著就不能動） */
+  onScreen?(x: number, y: number, z: number): boolean;
+  /** 碳粉噴到玩家臉上：一團黑霧 */
+  blindPlayer?(x: number, z: number): void;
+  /** 玩家變慢（接線生的尖叫） */
+  slowPlayer?(k: number, sec: number): void;
+  /** 接線生尖叫：打到看得到的玩家、吵醒附近的人、人資長聽得到 */
+  scream?(from: Enemy): void;
   /** 頭目叫人等額外能力 */
   [k: string]: unknown;
 }
@@ -105,6 +113,8 @@ export class Enemy {
   /** 打卡鐘「系統忙碌中」要不要算它 */
   hostile = true;
   isBoss = false;
+  /** 在天花板上／正在掉下來：不參與互推、擊退（不會被貼回地面） */
+  floating = false;
   /** 頭目還沒登場：藏起來、打不到（登場運鏡時才現身） */
   introHidden = false;
   /** 登場時從上面掉下來：模型往上偏移的高度 */
@@ -190,6 +200,11 @@ export class Enemy {
     this.state = 'rising';
     this.timer = ENEMY.riseTime;
     sfx.rise();
+  }
+
+  /** 被吵醒（接線生的尖叫）：只有本來就會起身的人（劇情 NPC 不會） */
+  wakeUp(): void {
+    if (this.state === 'seated' && this.def.aggro > 0 && this.hostile) this.rise();
   }
 
   /** 驚嚇用：不經過起身動畫，直接撲出來追 */

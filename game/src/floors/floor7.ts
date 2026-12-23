@@ -7,6 +7,7 @@ import { jolt } from '../postfx';
 import { settings } from '../settings';
 import type { Enemy } from '../enemy';
 import { Sales, Filer } from '../enemies';
+import { CeilingCrawler } from '../horrors';
 import { CHAR } from '../sprites';
 import type { Input } from '../input';
 import type { UI } from '../ui';
@@ -102,6 +103,10 @@ export class Floor7 extends Game {
     // 敵人
     lv.marks.f.forEach(([x, z], i) => this.addCustomEnemy(new Filer({ id: `l3_f${i}`, seatX: x, seatZ: z, aggro: 2.8 })));
     lv.marks.e.forEach(([x, z], i) => this.addCustomEnemy(new Sales({ id: `l3_s${i}`, seatX: x, seatZ: z, dir: 1, aggro: 7, leash: false })));
+    // 天花板上的東西：檔案室兩隻、出口那間一隻
+    this.addCustomEnemy(new CeilingCrawler({ id: 'l3_cc0', seatX: 11.5, seatZ: 18.5, aggro: 8, outfit: 3 }));
+    this.addCustomEnemy(new CeilingCrawler({ id: 'l3_cc1', seatX: 16.5, seatZ: 27.5, aggro: 8, outfit: 1 }));
+    this.addCustomEnemy(new CeilingCrawler({ id: 'l3_cc2', seatX: 27.5, seatZ: 23.5, aggro: 7, outfit: 4 }));
     lv.marks.d.forEach(([x, z], i) => {
       const id = `l3_sw${i}`;
       this.swarmIds.push(id);

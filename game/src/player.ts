@@ -153,6 +153,9 @@ export class Player {
   frozen = false;
   /** 被定身（可以轉頭，不能移動）：歸檔者、躲在櫃子裡 */
   rootT = 0;
+  /** 變慢（接線生的尖叫）：剩幾秒、速度乘多少 */
+  slowT = 0;
+  slowK = 1;
   /** 躲在置物櫃裡 */
   hiding = false;
   invuln = 0;
@@ -214,6 +217,7 @@ export class Player {
   update(dt: number, input: Input, level: Level): void {
     this.invuln = Math.max(0, this.invuln - dt);
     this.rootT = Math.max(0, this.rootT - dt);
+    this.slowT = Math.max(0, this.slowT - dt);
     this.dodgeCd = Math.max(0, this.dodgeCd - dt);
     this.attackCd = Math.max(0, this.attackCd - dt);
     this.shake = Math.max(0, this.shake - dt * 3);
@@ -236,7 +240,7 @@ export class Player {
       const wantCrouch = input.crouchHeld && !this.hiding;
       if (wantCrouch) this.crouching = true;
       else if (this.crouching && !level.playerCollides(this.x, this.z, PLAYER.radius, this.y, BODY_H.stand)) this.crouching = false;
-      const spd = stuck ? 0 : PLAYER.speed * (1 - 0.4 * this.aimT) * (this.crouching ? PLAYER.crouchSpeed : 1);
+      const spd = stuck ? 0 : PLAYER.speed * (1 - 0.4 * this.aimT) * (this.crouching ? PLAYER.crouchSpeed : 1) * (this.slowT > 0 ? this.slowK : 1);
       let mx = (f.x * m.z + rx * m.x) * spd * dt;
       let mz = (f.z * m.z + rz * m.x) * spd * dt;
 

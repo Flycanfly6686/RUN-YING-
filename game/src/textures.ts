@@ -601,6 +601,23 @@ export const tex = {
     g.fillRect(5, 3, 2, 5);
     g.fillRect(8, 5, 2, 3);
   }),
+  // 印表機頭噴出來的紙：印歪的一隻眼睛、碳粉拖出來的黑條
+  paper: canvasTexture(10, 12, (g) => {
+    g.fillStyle = '#f2f0e8';
+    g.fillRect(0, 0, 10, 12);
+    g.fillStyle = '#55524a';
+    g.fillRect(1, 1, 8, 1);
+    g.fillRect(1, 3, 5, 1);
+    g.fillStyle = '#141414';
+    g.fillRect(2, 6, 6, 3);
+    g.fillStyle = '#f2f0e8';
+    g.fillRect(3, 7, 4, 1);
+    g.fillStyle = '#141414';
+    g.fillRect(4, 6, 2, 3);
+    g.fillStyle = 'rgba(20, 20, 20, 0.55)';
+    g.fillRect(7, 0, 1, 12);
+    g.fillRect(1, 10, 3, 1);
+  }),
   // 執行長的合約（飛行道具）
   contract: canvasTexture(10, 12, (g) => {
     g.fillStyle = '#f6f0dc';

@@ -4,6 +4,7 @@ import { Game, type GameCallbacks, type Checkpoint, wait } from '../game';
 import { LevelB1, type Bed } from '../levels/levelB1';
 import type { Enemy } from '../enemy';
 import { MatronBoss } from '../boss';
+import { CeilingCrawler } from '../horrors';
 import { CHAR } from '../sprites';
 import type { Input } from '../input';
 import type { UI } from '../ui';
@@ -104,6 +105,9 @@ export class FloorB1 extends Game {
       e.types = false;
       e.glowEyes = true;
     });
+    // 天花板上：舍監養的東西
+    this.addCustomEnemy(new CeilingCrawler({ id: 'l7_cc0', seatX: 12.5, seatZ: 4.5, aggro: 7, outfit: CHAR.clone }));
+    this.addCustomEnemy(new CeilingCrawler({ id: 'l7_cc1', seatX: 18.5, seatZ: 14.5, aggro: 7, outfit: CHAR.clone }));
 
     const [bx, bz] = lv.mark('b');
     this.boss = this.addCustomEnemy(new MatronBoss(bx, bz));

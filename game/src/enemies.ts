@@ -99,6 +99,16 @@ export class Filer extends Enemy {
     return super.damage(this.lit ? Math.round(n * 1.5) : n, from);
   }
 
+  /** 被尖叫吵醒：從櫃子裡出來 */
+  override wakeUp(): void {
+    if (this.state !== 'seated' || this.def.aggro <= 0) return;
+    this.mesh.visible = true;
+    this.glowEyes = true;
+    this.state = 'rising';
+    this.timer = 0.35;
+    sfx.scare();
+  }
+
   override update(dt: number, host: EnemyHost): void {
     if (!this.alive) return;
     this.lit = host.flashlightHits(this.x, this.z);

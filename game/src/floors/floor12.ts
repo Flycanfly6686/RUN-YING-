@@ -4,6 +4,7 @@ import { Game, type GameCallbacks, type Checkpoint, type PickupKind, type Intera
 import { Level12, REGION, H_ROOM } from '../levels/level12';
 import type { Enemy, EnemyDef } from '../enemy';
 import { ChenBoss } from '../boss';
+import { ChairSpider } from '../horrors';
 import { isTouch, type Input } from '../input';
 import type { UI } from '../ui';
 import { sfx } from '../audio';
@@ -125,6 +126,9 @@ export class Floor12 extends Game {
       this.scene.add(l);
     }
     for (const d of [...ENEMY_DEFS, ...PROLOGUE_ONLY]) this.addEnemy(d);
+    // 茶水間的椅子（天黑之後就不是椅子了）
+    this.addCustomEnemy(new ChairSpider({ id: 'l1_chair0', seatX: 31.5, seatZ: 4.5, aggro: 4.5, dir: 1 }));
+    this.addCustomEnemy(new ChairSpider({ id: 'l1_chair1', seatX: 36.5, seatZ: 12.5, aggro: 4.5, dir: -1 }));
     // 陳組長：坐在自己的辦公桌前
     this.addStash('l1_stash', this.level.stashNotes[0], '比你早一步離職的人', '前研發一部工程師',
       '我交了離職單的那天晚上，陳組長說：「交接完再走。」<br>' +

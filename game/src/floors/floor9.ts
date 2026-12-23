@@ -6,6 +6,7 @@ import { settings } from '../settings';
 import { WALL_H } from '../level';
 import type { Enemy } from '../enemy';
 import { Sales, HRChief } from '../enemies';
+import { Printer, Operator, Mannequin } from '../horrors';
 import { LinBoss } from '../boss';
 import type { Input } from '../input';
 import type { UI } from '../ui';
@@ -77,6 +78,14 @@ export class Floor9 extends Game {
     // 敵人
     lv.marks.c.forEach(([x, z], i) => this.addEnemy({ id: `l2_c${i}`, seatX: x, seatZ: z, dir: i % 2 ? -1 : 1, outfit: i % 5, aggro: 3.5, leash: true }));
     lv.marks.e.forEach(([x, z], i) => this.addCustomEnemy(new Sales({ id: `l2_s${i}`, seatX: x, seatZ: z, dir: 1, aggro: 7, leash: false })));
+    // 新的永久員工：南走廊西端的印表機頭、會議室 B 角落講電話的接線生、東側走廊底的「今日之星」
+    const prn = this.addCustomEnemy(new Printer({ id: 'l2_prn0', seatX: 2.5, seatZ: 28.5, aggro: 10 }));
+    prn.faceX = 1;
+    prn.faceZ = 0;
+    const op = this.addCustomEnemy(new Operator({ id: 'l2_op0', seatX: 6.5, seatZ: 25.5, aggro: 6 }));
+    op.faceX = -1;
+    op.faceZ = 0;
+    this.addCustomEnemy(new Mannequin({ id: 'l2_star0', seatX: 35.5, seatZ: 25.5, aggro: 9, dir: -1 }));
     const [fx, fz] = lv.mark('f');
     this.addEnemy({ id: 'l2_file_amb', seatX: fx, seatZ: fz, dir: 1, outfit: 3, aggro: 0, leash: false }, true);
     // 會議室 D：拿了邀請函才出現
