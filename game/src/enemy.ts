@@ -492,8 +492,16 @@ export class Enemy {
     const cz = Math.floor(this.z);
     // 有樓中樓：距離場分上下兩層，沿著樓梯上下樓
     const layered = level.hasDecks && field.length >= level.CELLS * 2;
-    const direct = Math.hypot(tx - this.x, tz - this.z) < 2 && Math.abs((target.y ?? 0) - this.y) < 0.8 && level.lineOfSight(this.x, this.z, tx, tz);
-    if (!direct && layered) {
+    // 直接走過去：要整個身體都過得去（左右兩條線都看得到），不然會卡在轉角
+    const near = Math.hypot(tx - this.x, tz - this.z) < 2 && Math.abs((target.y ?? 0) - this.y) < 0.8;
+    const direct = this.unstickT <= 0 && near && this.clearPath(level, tx, tz);
+    if (this.unstickT > 0 && this.unstickTo) {
+      // 卡住了：先繞到旁邊一格再說
+      this.unstickT -= dt;
+      tx = this.unstickTo[0];
+      tz = this.unstickTo[1];
+      if (Math.hypot(tx - this.x, tz - this.z) < 0.15) this.unstickT = 0;
+    } else if (!direct && layered) {
       const cur = level.nodeAt(this.x, this.z, this.y);
       let best = cur >= 0 ? field[cur] : -1;
       if (best < 0) best = 9999;
@@ -526,10 +534,64 @@ export class Enemy {
     this.faceX = dx / len;
     this.faceZ = dz / len;
     const pos = { x: this.x, z: this.z };
-    level.move(pos, (dx / len) * speed * dt, (dz / len) * speed * dt, 0.3, level.hasDecks ? this.y : undefined);
+    const want = speed * dt;
+    level.move(pos, (dx / len) * want, (dz / len) * want, 0.3, level.hasDecks ? this.y : undefined);
+    const got = Math.hypot(pos.x - this.x, pos.z - this.z);
     this.x = pos.x;
     this.z = pos.z;
     if (level.hasDecks) this.y = level.enemyGround(this.x, this.z, this.y);
+    // 一直走不動（被傢俱、轉角、其他人卡住）：0.6 秒後改走旁邊一格空的
+    if (want > 0.001 && got < want * 0.3) this.stuckT += dt;
+    else this.stuckT = Math.max(0, this.stuckT - dt * 2);
+    if (this.stuckT > 0.6 && this.unstickT <= 0) {
+      this.stuckT = 0;
+      this.pickDetour(level, tx, tz);
+    }
+  }
+
+  /** 卡住時用：往前走不動的時候累積的秒數；繞路剩幾秒、繞到哪 */
+  private stuckT = 0;
+  private unstickT = 0;
+  private unstickTo: [number, number] | null = null;
+
+  /** 身體（半徑 0.3）整個過得去：中線和左右兩條平行線都沒有被擋住 */
+  protected clearPath(level: Level, tx: number, tz: number): boolean {
+    const dx = tx - this.x;
+    const dz = tz - this.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const px = (-dz / len) * 0.28;
+    const pz = (dx / len) * 0.28;
+    return (
+      level.lineOfSight(this.x, this.z, tx, tz) &&
+      level.lineOfSight(this.x + px, this.z + pz, tx + px, tz + pz) &&
+      level.lineOfSight(this.x - px, this.z - pz, tx - px, tz - pz)
+    );
+  }
+
+  /** 挑一格旁邊空的（不要正好是剛剛想去、走不過去的那個方向）繞過去 */
+  private pickDetour(level: Level, tx: number, tz: number): void {
+    const cx = Math.floor(this.x);
+    const cz = Math.floor(this.z);
+    const opts: Array<[number, number, number]> = [];
+    for (const [nx, nz] of [[cx + 1, cz], [cx - 1, cz], [cx, cz + 1], [cx, cz - 1], [cx + 1, cz + 1], [cx - 1, cz - 1], [cx + 1, cz - 1], [cx - 1, cz + 1]]) {
+      if (level.isBlockedCell(nx, nz)) continue;
+      // 斜的那格：兩邊都要空，才不會切到牆角
+      if (nx !== cx && nz !== cz && (level.isBlockedCell(nx, cz) || level.isBlockedCell(cx, nz))) continue;
+      const ax = nx + 0.5;
+      const az = nz + 0.5;
+      // 離目標近一點的優先，加一點亂數，免得兩隻卡在一起又一起往同一邊
+      const score = Math.hypot(tx - ax, tz - az) + Math.random() * 0.8;
+      opts.push([ax, az, score]);
+    }
+    if (!opts.length) {
+      // 四周都滿了：先回到這格的正中間
+      this.unstickTo = [cx + 0.5, cz + 0.5];
+    } else {
+      opts.sort((a, b) => a[2] - b[2]);
+      const pick = opts[Math.min(opts.length - 1, Math.floor(Math.random() * Math.min(2, opts.length)))];
+      this.unstickTo = [pick[0], pick[1]];
+    }
+    this.unstickT = 0.9;
   }
 
   /** 每幀更新圖片與朝向（Y 軸看板） */

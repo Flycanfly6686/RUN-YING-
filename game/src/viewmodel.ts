@@ -669,10 +669,11 @@ export class ViewModel {
     // 瞄準：槍移到畫面中間、抬高，晃動變小
     const aim = v.aim;
     const still = 1 - 0.7 * aim;
-    if (m.adsTop !== undefined && aim > 0) p.lerp(new THREE.Vector3(0, -m.adsTop - 0.012, m.pos.z - 0.12), aim);
-    // 槍尾往右下偏一點，手臂才不會整片擋在畫面下方
-    r.y = r.y * (1 - aim) + 0.16 * aim;
-    r.x = r.x * (1 - aim) + 0.1 * aim;
+    // 槍放在準心的右下方：準心周圍一定看得到（槍不會蓋過畫面中央）
+    if (m.adsTop !== undefined && aim > 0) p.lerp(new THREE.Vector3(0.05, -m.adsTop - 0.07, m.pos.z - 0.1), aim);
+    // 槍尾往右下偏一點，手臂才不會整片擋在畫面下方；槍口不往上翹
+    r.y = r.y * (1 - aim) + 0.12 * aim;
+    r.x = r.x * (1 - aim) - 0.02 * aim;
     r.z *= 1 - aim;
     p.x += (Math.sin(this.bob) * 0.012 * bobAmt + this.sway.x) * still;
     p.y += (-Math.abs(Math.cos(this.bob)) * 0.014 * bobAmt + this.sway.y + (v.airborne ? 0.02 : 0)) * still;

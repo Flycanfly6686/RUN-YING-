@@ -594,6 +594,41 @@ export abstract class Game {
    * 頭目登場：鏡頭轉過去、推近空蕩蕩的位子，頭目從天花板掉下來、出現名字，再回到玩家視角。
    * 呼叫的樓層接著播自己的台詞、開打。玩家這段時間不能動。
    */
+  /**
+   * 推近鏡頭的位置：在頭目和玩家之間、稍微偏一邊。
+   * 一個一個試（左偏、右偏、正中、再近一點……），挑鏡頭不在牆／柱子裡、
+   * 而且看得到頭目（左右兩條線也沒被擋）的那一個；都不行就用最後一個（最近的）。
+   */
+  private bossCloseShot(boss: Enemy, dx: number, dz: number, dist: number): THREE.Vector3 {
+    const lv = this.level;
+    const base = Math.min(1.9 * boss.size, dist * 0.7);
+    const clear = (x: number, z: number) => {
+      if (lv.collides(x, z, 0.35)) return false;
+      const ox = -(z - boss.z);
+      const oz = x - boss.x;
+      const l = Math.hypot(ox, oz) || 1;
+      const px = (ox / l) * 0.3;
+      const pz = (oz / l) * 0.3;
+      return lv.lineOfSight(x, z, boss.x, boss.z) && lv.lineOfSight(x + px, z + pz, boss.x + px, boss.z + pz) && lv.lineOfSight(x - px, z - pz, boss.x - px, boss.z - pz);
+    };
+    let pick: [number, number] | null = null;
+    search: for (const k of [1, 0.8, 0.6, 0.45])
+      for (const side of [0.5, -0.5, 0, 0.9, -0.9]) {
+        const near = Math.max(1.1, base * k);
+        const x = boss.x + dx * near + dz * side;
+        const z = boss.z + dz * near - dx * side;
+        if (clear(x, z)) {
+          pick = [x, z];
+          break search;
+        }
+      }
+    if (!pick) {
+      const near = Math.max(1.1, base * 0.45);
+      pick = [boss.x + dx * near, boss.z + dz * near];
+    }
+    return new THREE.Vector3(pick[0], 1.1, pick[1]);
+  }
+
   protected async bossEntrance(boss: Enemy & { title: string }, sub: string): Promise<void> {
     const p = this.player;
     p.frozen = true;
@@ -612,8 +647,7 @@ export abstract class Game {
     await this.camShot(eye, spot, 0.7);
     if (this.dead) return;
     // 2) 推近（站在頭目和玩家之間，稍微低一點往上看）
-    const near = Math.min(1.9 * boss.size, dist * 0.7);
-    const close = new THREE.Vector3(boss.x + dx * near + dz * 0.5, 1.1, boss.z + dz * near - dx * 0.5);
+    const close = this.bossCloseShot(boss, dx, dz, dist);
     const face = new THREE.Vector3(boss.x, 1.3 * boss.size, boss.z);
     await this.camShot(close, face, 1.1);
     if (this.dead) return;
@@ -1795,6 +1829,7 @@ export abstract class Game {
     }
     if (!this.carsReady) {
       this.carsReady = true;
+      this.summonLightPool();
       // 1F 大廳那台的樓層顯示由劇情控制
       for (const c of this.level.cars) if (c !== this.arriving?.car) idleScreen(c, this.floor, false, !(this.floor === 6 && c === this.level.liftCar));
     }
@@ -1908,8 +1943,48 @@ export abstract class Game {
     else this.updatePrologue(dt);
     this.updateArrow();
     this.updateAmbience(dt);
+    this.updatePresence(dt);
     this.updateFx(rawDt);
     this.sync();
+  }
+
+  // ───────────────────── 怪物的存在感 ─────────────────────
+  // 附近的怪物會喘氣、偶爾笑：還坐著（沒醒）的是慢而沙啞的呼吸，醒著在找你的是急促的喘。
+  // 分左右、隔牆變悶，聽得出房間裡有沒有東西、在哪一邊。同時最多三隻發出聲音。
+  private presenceNext = new Map<Enemy, number>();
+  private presenceT = 0;
+  private updatePresence(dt: number): void {
+    if (this.mode !== 'dark' || this.dead) return;
+    this.presenceT += dt;
+    const p = this.player;
+    const near: Array<{ e: Enemy; d: number; awake: boolean; range: number; dx: number; dz: number }> = [];
+    for (const e of this.enemies) {
+      if (!e.alive || !e.hostile || e.isBoss || e instanceof HRChief || !e.mesh.visible) continue;
+      const awake = e.state !== 'seated';
+      const range = awake ? 14 : 8;
+      const dx = e.x - p.x;
+      const dz = e.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d > range) continue;
+      near.push({ e, d, awake, range, dx, dz });
+    }
+    near.sort((a, b) => a.d - b.d);
+    for (const c of near.slice(0, 3)) {
+      const next = this.presenceNext.get(c.e);
+      if (next === undefined) {
+        // 第一次聽到：錯開，不要全部同時喘
+        this.presenceNext.set(c.e, this.presenceT + 0.5 + Math.random() * 2.5);
+        continue;
+      }
+      if (this.presenceT < next) continue;
+      const vol = Math.pow(1 - c.d / c.range, 1.3) * (c.awake ? 1 : 0.75);
+      const pan = c.d > 0.1 ? ((c.dx * Math.cos(p.yaw) - c.dz * Math.sin(p.yaw)) / c.d) * 0.85 : 0;
+      const wall = !this.level.lineOfSight(p.x, p.z, c.e.x, c.e.z);
+      const laugh = Math.random() < (c.awake ? 0.22 : 0.08);
+      if (laugh) sfx.giggle(vol, pan, wall);
+      else sfx.breath(vol, pan, wall, c.awake);
+      this.presenceNext.set(c.e, this.presenceT + (laugh ? 3 : 0) + (c.awake ? 1.6 + Math.random() * 1.2 : 3.8 + Math.random() * 2.5));
+    }
   }
 
   // ───────────────────── 詭異濾鏡 ─────────────────────
@@ -2465,10 +2540,38 @@ export abstract class Game {
       new THREE.MeshBasicMaterial({ color: 0x4dff88, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }),
     );
     column.position.set(x, y + 1.5, z);
-    const light = new THREE.PointLight(0x4dff88, 0, 7, 1.3);
+    // 燈從一開始就放在場景裡的那幾盞拿（臨時加燈會讓整個場景的材質重新編譯，畫面會卡一下）
+    const light = this.summonLightPool().find((l) => !l.userData.busy) ?? new THREE.PointLight(0x4dff88, 0, 7, 1.3);
+    light.userData.busy = true;
     light.position.set(x, y + 0.6, z);
-    this.scene.add(ring, column, light);
+    this.scene.add(ring, column);
+    if (!light.parent) this.scene.add(light);
     this.summons.push({ e, delay, t: 0, ring, column, light, done: false });
+  }
+
+  /**
+   * 召喚用的綠光：開場就放好三盞（亮度 0），燈的數量不會變，就不會重新編譯材質。
+   * 順便在地板底下放一組看不到的召喚光圈，讓它們的材質第一幀就先編譯好。
+   */
+  private summonLights: THREE.PointLight[] | null = null;
+  protected summonLightPool(): THREE.PointLight[] {
+    if (this.summonLights) return this.summonLights;
+    this.summonLights = [0, 1, 2].map(() => {
+      const l = new THREE.PointLight(0x4dff88, 0, 7, 1.3);
+      l.position.set(0, -20, 0);
+      this.scene.add(l);
+      return l;
+    });
+    const warm = [
+      new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.1), new THREE.MeshBasicMaterial({ map: tex.summon, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })),
+      new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.1, 12, 1, true), new THREE.MeshBasicMaterial({ color: 0x4dff88, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false })),
+    ];
+    for (const m of warm) {
+      m.position.set(0, -5, 0);
+      m.frustumCulled = false;
+      this.scene.add(m);
+    }
+    return this.summonLights;
   }
 
   /** 各樓層的怪異移動方式比例（12F 還是以一般走路為主） */
@@ -2606,7 +2709,9 @@ export abstract class Game {
     }
     for (const s of this.summons) {
       if (s.t < SUMMON_TIME + SUMMON_FADE) continue;
-      this.scene.remove(s.ring, s.column, s.light);
+      this.scene.remove(s.ring, s.column);
+      s.light.intensity = 0;
+      s.light.userData.busy = false;
       s.ring.geometry.dispose();
       s.column.geometry.dispose();
       (s.ring.material as THREE.Material).dispose();

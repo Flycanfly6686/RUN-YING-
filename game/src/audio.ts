@@ -309,6 +309,131 @@ class Sfx {
     this.tone(muffled ? 70 : 95, 0.08, 'sine', 0.32 * v, 55, 0, pn);
     setTimeout(() => pn.disconnect(), 400);
   }
+  // ───────────────────── 怪物的存在感：喘氣、笑聲（分左右、隔牆變悶） ─────────────────────
+  /** 一條「從某個方向傳來」的聲音線路；用完自己斷開 */
+  private voiceBus(pan: number, muffled: boolean, life: number): AudioNode | null {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return null;
+    const pn = ctx.createStereoPanner();
+    pn.pan.value = Math.max(-1, Math.min(1, pan));
+    pn.connect(this.master);
+    let input: AudioNode = pn;
+    if (muffled) {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 650;
+      lp.connect(pn);
+      input = lp;
+    }
+    setTimeout(() => {
+      pn.disconnect();
+      if (input !== pn) input.disconnect();
+    }, life * 1000 + 300);
+    return input;
+  }
+
+  /** 一口氣：濾過的雜訊，慢慢大聲再慢慢收（吸氣比較高、吐氣比較低） */
+  private breathPuff(dest: AudioNode, t0: number, dur: number, vol: number, freq: number, q: number): void {
+    const ctx = this.ctx!;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.setValueAtTime(freq, t0);
+    f.frequency.linearRampToValueAtTime(freq * 0.8, t0 + dur);
+    f.Q.value = q;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(vol, t0 + dur * 0.35);
+    g.gain.linearRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(f).connect(g).connect(dest);
+    src.start(t0, Math.random() * 0.5);
+    src.stop(t0 + dur + 0.02);
+  }
+
+  /**
+   * 喘氣：坐著的（還沒醒）是又慢又沙啞的呼吸；醒著在找你的是急促的喘
+   * vol 0～1（隨距離）、pan -1～1、muffled＝隔著牆
+   */
+  breath(vol: number, pan: number, muffled: boolean, fast: boolean): void {
+    if (!this.ctx || !this.noiseBuf || vol <= 0.02) return;
+    const n = fast ? 2 : 1;
+    const inT = fast ? 0.28 : 0.75;
+    const outT = fast ? 0.32 : 1.0;
+    const gap = fast ? 0.05 : 0.2;
+    const life = n * (inT + outT + gap) + 0.2;
+    const bus = this.voiceBus(pan, muffled, life);
+    if (!bus) return;
+    const v = Math.min(1, vol) * (muffled ? 0.7 : 1);
+    let t = this.ctx.currentTime + 0.01;
+    for (let i = 0; i < n; i++) {
+      this.breathPuff(bus, t, inT, 0.16 * v, fast ? 1500 : 1100, 0.9);
+      t += inT + gap * 0.3;
+      this.breathPuff(bus, t, outT, 0.2 * v, fast ? 900 : 620, 0.8);
+      // 喉嚨的沙啞
+      this.tone(fast ? 95 : 72, outT * 0.9, 'sawtooth', 0.018 * v, fast ? 80 : 60, t - this.ctx.currentTime, bus);
+      t += outT + gap;
+    }
+  }
+
+  /** 詭異的笑聲：「嘻嘻嘻……」一聲比一聲低、越來越慢，最後拖長 */
+  giggle(vol: number, pan: number, muffled: boolean): void {
+    const ctx = this.ctx;
+    if (!ctx || vol <= 0.02) return;
+    const n = 4 + Math.floor(Math.random() * 3);
+    const bus = this.voiceBus(pan, muffled, n * 0.2 + 0.8);
+    if (!bus) return;
+    // 嗓音：鋸齒波過一個像「ㄧ」的共振峰
+    const formant = ctx.createBiquadFilter();
+    formant.type = 'bandpass';
+    formant.frequency.value = 2300;
+    formant.Q.value = 2.5;
+    const body = ctx.createBiquadFilter();
+    body.type = 'peaking';
+    body.frequency.value = 420;
+    body.gain.value = 8;
+    formant.connect(bus);
+    body.connect(bus);
+    const v = Math.min(1, vol) * (muffled ? 0.75 : 1);
+    const base = 520 + Math.random() * 120;
+    let t = 0;
+    for (let i = 0; i < n; i++) {
+      const last = i === n - 1;
+      const f = base * Math.pow(0.93, i) * (1 + (Math.random() - 0.5) * 0.04);
+      const dur = last ? 0.55 : 0.1 + i * 0.012;
+      const at = ctx.currentTime + t;
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f, at);
+      osc.frequency.exponentialRampToValueAtTime(f * (last ? 0.6 : 0.82), at + dur);
+      // 抖音（不太像人）
+      const lfo = ctx.createOscillator();
+      const lg = ctx.createGain();
+      lfo.frequency.value = last ? 7 : 11;
+      lg.gain.value = f * 0.04;
+      lfo.connect(lg).connect(osc.frequency);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.linearRampToValueAtTime(0.11 * v, at + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+      osc.connect(g);
+      g.connect(formant);
+      g.connect(body);
+      osc.start(at);
+      lfo.start(at);
+      osc.stop(at + dur + 0.02);
+      lfo.stop(at + dur + 0.02);
+      // 每一聲前面帶一點氣音
+      this.noise(dur * 0.6, 0.05 * v, 3200, 1.5, t, 'bandpass', bus);
+      t += dur + 0.06 + i * 0.015;
+    }
+    setTimeout(() => {
+      formant.disconnect();
+      body.disconnect();
+    }, (t + 0.6) * 1000);
+  }
+
   /** 心跳（vol 可調） */
   heartbeatSoft(vol: number): void {
     const v = Math.max(0.05, Math.min(1, vol));
