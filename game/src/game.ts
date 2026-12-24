@@ -18,7 +18,7 @@ import { jolt, type FxState } from './postfx';
 import { Collapses } from './collapse';
 import type { Gait } from './sprites';
 import { CAR_STAND, type CarPose, type ElevatorCar } from './elevatorCar';
-import { ElevatorTrip, idleScreen } from './floors/trip';
+import { ElevatorTrip, idleScreen, type TripOpts } from './floors/trip';
 
 type ShopState = 'buy' | 'owned' | 'poor' | 'soldout';
 
@@ -131,7 +131,7 @@ export interface GameCallbacks {
   /** 過關電梯到站：dest 是要去的樓層（7＝B1） */
   onRideEnd?: (dest: number, carry: SaveData, pose?: CarPose) => void;
   /** 搭電梯換樓層（1F ⇄ B1）：carry.checkpoint 'next' 表示從頭開始，否則讀檔 */
-  onSwitchFloor?: (level: number, carry: SaveData) => void;
+  onSwitchFloor?: (level: number, carry: SaveData, pose?: CarPose) => void;
   /** 販賣機：放開滑鼠鎖定讓游標可以點（false＝鎖回去） */
   setCursor?: (free: boolean) => void;
 }
@@ -1570,7 +1570,7 @@ export abstract class Game {
     // 地圖上有過關用的電梯：門直接打開，走進去搭（不換場景）
     const car = this.level.exitCar;
     if (car && this.cb.onRideEnd) {
-      this.trip = new ElevatorTrip(this.tripHost(), car, this.clearInfo(), this.floor + 1);
+      this.trip = new ElevatorTrip(this.tripHost(), car, { from: this.floor, next: this.floor + 1, info: this.clearInfo() });
       return;
     }
     this.cutscene = true;
@@ -1620,6 +1620,13 @@ export abstract class Game {
     return carry;
   }
 
+  /** 搭其他電梯（1F ⇄ B1）：arrive＝到站時要做的事（換樓層） */
+  protected startTrip(car: ElevatorCar, opts: TripOpts, arrive: (dest: number, pose: CarPose) => void): void {
+    if (this.trip) return;
+    const h = this.tripHost();
+    this.trip = new ElevatorTrip({ ...h, sealed: undefined, arrive }, car, opts);
+  }
+
   private tripHost() {
     return {
       player: this.player,
@@ -1658,8 +1665,8 @@ export abstract class Game {
    * 剛換好樓層時呼叫：玩家站在還沒開門的電梯裡（pose＝在上一台車廂裡的位置、角度，對齊用）。
    * mode：'any' 有車廂就用車廂、沒有就用擋在眼前的門；'car' 只用車廂；'effect' 只用擋在眼前的門
    */
-  arriveByElevator(pose?: CarPose, mode: 'any' | 'car' | 'effect' = 'any'): void {
-    const car = mode === 'effect' ? null : this.level.arrivalCar;
+  arriveByElevator(pose?: CarPose, mode: 'any' | 'car' | 'lift' | 'effect' = 'any'): void {
+    const car = mode === 'effect' ? null : mode === 'lift' ? this.level.liftCar : this.level.arrivalCar;
     if (car) {
       const P = pose ?? CAR_STAND;
       const p = this.player;
@@ -1669,7 +1676,7 @@ export abstract class Game {
       p.yaw = car.frame.yawOut + P.yawRel;
       p.pitch = P.pitch;
       car.setDoors(0);
-      idleScreen(car, this.floor, true);
+      idleScreen(car, this.floor, true, car !== this.level.liftCar || this.floor !== 6);
       this.arriving = { car, t: 0, away: 0, closeT: -1, sound: false };
       p.frozen = true;
       return;
@@ -1788,7 +1795,8 @@ export abstract class Game {
     }
     if (!this.carsReady) {
       this.carsReady = true;
-      for (const c of this.level.cars) if (c !== this.arriving?.car) idleScreen(c, this.floor, false);
+      // 1F 大廳那台的樓層顯示由劇情控制
+      for (const c of this.level.cars) if (c !== this.arriving?.car) idleScreen(c, this.floor, false, !(this.floor === 6 && c === this.level.liftCar));
     }
     this.updateArrival(rawDt);
     this.updateCarArrival(rawDt);

@@ -41,8 +41,10 @@ export const MAP_1F = [
 ]
 
 export class Level1 extends AsciiLevel {
-  /** 左邊那台電梯的樓層顯示（會自己動） */
-  readonly elevator = makeElevatorDisplay();
+  /** 左邊那台電梯（真的車廂，往 B1）的樓層顯示（會自己動） */
+  get elevator(): { tex: THREE.CanvasTexture; set: (floor: string, dir: -1 | 0 | 1) => void } {
+    return this.liftCar!.display;
+  }
   private elevator2 = makeElevatorDisplay();
 
   constructor() {
@@ -53,6 +55,8 @@ export class Level1 extends AsciiLevel {
       tint: 0xe8d4a0,
       floorTint: 0xc8b070,
       tall: [[1, 7, 28, 20]],
+      // 北牆左邊那台電梯：牆裡有車廂，可以搭到 B1
+      lift: { x: 21.5, z: 7, facing: 's' },
     });
     // 擺設：櫃台（只有北側坐人）
     this.dressOffice(101, (s) => s.dir === 1);
@@ -106,14 +110,13 @@ export class Level1 extends AsciiLevel {
     for (let i = 0; i < 9; i++) this.prop(0x6a5a40, 0.1, 0.004, 0.24, 1.7 + (i % 2) * 0.25 + i * 0.07, H + 0.003, 18.6 - i * 0.55);
   }
 
-  /** 兩台電梯（北牆） */
+  /** 兩台電梯（北牆）：左邊那台是車廂（ElevatorCar），右邊這台壞了、只是門 */
   private elevators(): void {
-    for (const [x, d] of [[21.5, this.elevator], [25, this.elevator2]] as const) {
-      this.prop(0x5a5d62, 1.8, 2.5, 0.05, x, 0, 7.025);
-      this.wallPlane(tex.elevator, 1.6, 2.3, x, 1.15, 7.06, 's');
-      this.wallPlane(this.glowMat(d.tex, 0.9), 0.7, 0.3, x, 2.7, 7.06, 's');
-    }
-    this.wallPlane(this.glowMat(tex.callButton, 0.5), 0.22, 0.4, 23.25, 1.25, 7.03, 's');
+    const d = this.elevator2;
+    d.set('12', 0);
+    this.prop(0x5a5d62, 1.8, 2.5, 0.05, 25, 0, 7.025);
+    this.wallPlane(tex.elevator, 1.6, 2.3, 25, 1.15, 7.06, 's');
+    this.wallPlane(this.glowMat(d.tex, 0.9), 0.7, 0.3, 25, 2.7, 7.06, 's');
     this.reserve(20, 7, 27, 7);
   }
 

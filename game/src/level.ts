@@ -136,6 +136,8 @@ export class Level {
   /** 過關用的電梯、到站時出來的電梯 */
   exitCar: ElevatorCar | null = null;
   arrivalCar: ElevatorCar | null = null;
+  /** 不是過關用的電梯（1F 大廳 ⇄ B1 貨梯） */
+  liftCar: ElevatorCar | null = null;
   readonly group = new THREE.Group();
   private doorMeshes = new Map<string, THREE.Mesh>();
   readonly ceilingLightMat = new THREE.MeshLambertMaterial({ map: tex.ceilingLight, emissive: 0xffffff, emissiveMap: tex.ceilingLight });
@@ -898,7 +900,7 @@ export class Level {
     if (anyTall)
       for (let z = this.ZMIN; z < this.ZMAX; z++)
         for (let x = 0; x < W; x++) {
-          if (tall(this.idx(x, z)) || this.hollow.has(this.idx(x, z))) continue;
+          if (tall(this.idx(x, z))) continue;
           let H = 0;
           for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
             const nx = x + dx;

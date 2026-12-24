@@ -278,7 +278,7 @@ function onRideEnd(dest: number, carry: SaveData, pose?: CarPose): void {
 }
 
 /** 搭電梯換樓層（1F ⇄ B1）：不經過結算畫面，也不轉場 */
-function onSwitchFloor(level: number, carry: SaveData): void {
+function onSwitchFloor(level: number, carry: SaveData, pose?: CarPose): void {
   sfx.stopHum();
   carry.level = level;
   writeSave(carry);
@@ -286,8 +286,8 @@ function onSwitchFloor(level: number, carry: SaveData): void {
     createGame(level);
     if (carry.checkpoint === 'next') game!.startFloor(carry);
     else game!.loadFrom(carry);
-    // 去 B1：從 B1 地圖上的電梯出來；回 1F：出來的地方是大廳的電梯前（沒有車廂）
-    game!.arriveByElevator(undefined, carry.checkpoint === 'next' ? 'any' : 'effect');
+    // 去 B1：從 B1 北牆的電梯出來；回 1F：從大廳左邊那台電梯出來
+    game!.arriveByElevator(pose, carry.checkpoint === 'next' ? 'any' : 'lift');
   });
 }
 

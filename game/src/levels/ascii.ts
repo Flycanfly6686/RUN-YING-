@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Level, type DoorDef, type Seat } from '../level';
 import { tex } from '../textures';
-import type { CarSpot } from '../elevatorCar';
+import { CarFrame, type CarSpot } from '../elevatorCar';
 
 export interface AsciiSpec {
   rows: string[];
@@ -28,6 +28,8 @@ export interface AsciiSpec {
   arrival?: Array<'n' | 's' | 'w' | 'e'>;
   /** 不蓋電梯車廂（電梯本身那張地圖） */
   noCars?: boolean;
+  /** 另外一台能搭的電梯（1F 大廳 ⇄ B1 貨梯） */
+  lift?: CarSpot;
 }
 
 const SOLID = 'TBCGSLV';
@@ -44,7 +46,9 @@ export class AsciiLevel extends Level {
 
   constructor(protected spec: AsciiSpec) {
     super({ w: Math.max(...spec.rows.map((r) => r.length)), zMin: 0, zMax: spec.rows.length, doors: AsciiLevel.parseDoors(spec) });
-    const rows = spec.rows;
+    // 自己留一份地圖（電梯門前的箱子會被清掉，不要改到共用的地圖）
+    this.spec = { ...spec, rows: [...spec.rows] };
+    const rows = this.spec.rows;
     const ch = (x: number, z: number) => rows[z]?.[x] ?? '#';
     this.fillWalls((x, z) => ch(x, z) === '#' || ch(x, z) === ' ' || ch(x, z) === 'P');
     for (let z = 0; z < rows.length; z++)
@@ -59,7 +63,7 @@ export class AsciiLevel extends Level {
       }
     for (const [x0, z0, x1, z1] of spec.tall ?? []) this.markTall(x0, z0, x1, z1);
     // 電梯車廂：過關的（x 旁邊的牆）、到站的（s 旁邊的牆）——要在蓋牆之前把那幾格挖空
-    const plan: { exit?: CarSpot; arrival?: CarSpot } = {};
+    const plan: { exit?: CarSpot; arrival?: CarSpot; lift?: CarSpot } = {};
     if (!spec.noCars) {
       const x = this.marks.x?.[0];
       const ex = x ? this.wallSpots(Math.floor(x[0]), Math.floor(x[1]), 3)[0] : undefined;
@@ -70,6 +74,9 @@ export class AsciiLevel extends Level {
         const cand = this.wallSpots(Math.floor(st[0]), Math.floor(st[1]), 6, order).filter((c) => !spec.arrival || order.includes(FACING_TO_DIR[c.facing]));
         plan.arrival = cand.find((c) => this.planCar(c));
       }
+      if (spec.lift && this.planCar(spec.lift)) plan.lift = spec.lift;
+      // 電梯門前不要擋東西：門口兩排（左右各多一格）碰到的箱子、櫃子、桌子，整堆清掉
+      for (const sp of [plan.exit, plan.arrival, plan.lift]) if (sp) this.clearFront(sp);
     }
     this.buildShell({ floor: spec.floor, wall: spec.wall, lightStep: spec.lightStep, skipLight: spec.skipLight });
     if (spec.tint !== undefined || spec.floorTint !== undefined) {
@@ -86,6 +93,35 @@ export class AsciiLevel extends Level {
     this.buildDoors();
     if (plan.exit) this.exitCar = this.addCar(plan.exit);
     if (plan.arrival) this.arrivalCar = this.addCar(plan.arrival);
+    if (plan.lift) this.liftCar = this.addCar(plan.lift);
+  }
+
+  /** 清掉電梯門前的傢俱（同一種、連在一起的整堆） */
+  private clearFront(sp: CarSpot): void {
+    const f = new CarFrame(sp);
+    const rows = this.spec.rows;
+    const ch = (x: number, z: number) => rows[z]?.[x] ?? '#';
+    const set = (x: number, z: number) => {
+      rows[z] = rows[z].slice(0, x) + '.' + rows[z].slice(x + 1);
+      const i = this.idx(x, z);
+      this.cells[i] = 0;
+      this.top[i] = 9;
+    };
+    for (const lz of [0.5, 1.5])
+      for (const lx of [-2, -1, 0, 1, 2]) {
+        const w = f.toWorld(lx, lz);
+        const sx = Math.floor(w.x);
+        const sz = Math.floor(w.z);
+        const c = ch(sx, sz);
+        if (!'BCT'.includes(c) || c === '') continue;
+        const stack: Array<[number, number]> = [[sx, sz]];
+        while (stack.length) {
+          const [x, z] = stack.pop()!;
+          if (ch(x, z) !== c) continue;
+          set(x, z);
+          stack.push([x + 1, z], [x - 1, z], [x, z + 1], [x, z - 1]);
+        }
+      }
   }
 
   private static parseDoors(spec: AsciiSpec): Record<string, DoorDef> {

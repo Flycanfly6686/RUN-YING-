@@ -21,16 +21,26 @@ export interface TripHost {
   add(i: Interactable): void;
   showScreen(body: string): void;
   closeModal(): void;
-  /** 門關好了：存成「下一層的入口」 */
-  sealed(dest: number): void;
+  /** 門關好了（過關：存成「下一層的入口」） */
+  sealed?(dest: number): void;
   /** 到站：換成下一層 */
   arrive(dest: number, pose: CarPose): void;
 }
 
 type Phase = 'opening' | 'board' | 'closing' | 'ride' | 'arrive' | 'done';
 const DOOR_T = 1.1;
-const RIDE_T = 15;
 const ARRIVE_T = 0.9;
+
+export interface TripOpts {
+  /** 從哪一層出發、預定到哪一層（1＝12F … 7＝B1） */
+  from: number;
+  next: number;
+  /** 過關才有：這層的結算（螢幕先放績效考核表） */
+  info?: FloorClearInfo;
+  /** 搭多久（秒） */
+  rideT?: number;
+  noteMax?: number;
+}
 
 export class ElevatorTrip {
   phase: Phase = 'opening';
@@ -45,19 +55,28 @@ export class ElevatorTrip {
   private dropT = -1;
   private braked = false;
   private dropSaid = false;
-  private from: { x: number; z: number; yaw: number; pitch: number } | null = null;
+  private pose0: { x: number; z: number; yaw: number; pitch: number } | null = null;
   /** 這一幀要加在鏡頭高度上的晃動 */
   camDy = 0;
+
+  private info: FloorClearInfo | null;
+  private next: number;
+  private from: number;
+  private noteMax: number;
+  private rideT: number;
 
   constructor(
     private host: TripHost,
     readonly car: ElevatorCar,
-    private info: FloorClearInfo,
-    private next: number,
-    private noteMax = 3,
+    opts: TripOpts,
   ) {
-    this.dest = next;
-    car.display.set(LABEL[info.floor - 1], 0);
+    this.info = opts.info ?? null;
+    this.from = opts.from;
+    this.next = opts.next;
+    this.noteMax = opts.noteMax ?? 3;
+    this.rideT = opts.rideT ?? 15;
+    this.dest = opts.next;
+    car.display.set(LABEL[this.from - 1], 0);
     sfx.elevatorDing();
     this.drawPanel();
     this.drawService();
@@ -85,7 +104,7 @@ export class ElevatorTrip {
     h.add({
       id: 'car_b1', ...this.at(-CAR_IN.half + 0.3, CAR_IN.front - 0.55), r: 1.0,
       label: () => {
-        if (!this.inCar() || this.phase === 'arrive' || this.phase === 'done' || this.dest === 7) return null;
+        if (!this.info || !this.inCar() || this.phase === 'arrive' || this.phase === 'done' || this.dest === 7) return null;
         return this.serviceOpen ? '按下「B1」' : '撬開維修面板';
       },
       act: () => this.pressB1(),
@@ -106,7 +125,7 @@ export class ElevatorTrip {
     this.phase = 'closing';
     this.t = 0;
     sfx.elevatorDoor();
-    this.car.display.set(LABEL[this.info.floor - 1], -1);
+    this.car.display.set(LABEL[this.from - 1], this.dir());
     this.drawPanel();
     this.updateObjective();
   }
@@ -134,19 +153,28 @@ export class ElevatorTrip {
     if (this.phase === 'board') this.close();
   }
 
+  /** 往上（B1 → 1F）還是往下 */
+  private dir(): -1 | 1 {
+    const num = (n: number) => (n === 7 ? -1 : Number(LABEL[n - 1]));
+    return num(this.dest) > num(this.from) ? 1 : -1;
+  }
+
   private readScreen(): void {
     const f = this.info;
     const star = (on: boolean) => (on ? '★' : '☆');
     const n = this.dest;
     const intro = INTRO[n];
     this.host.showScreen(
-      `<b>績效考核表　${f.name}</b><br>` +
-        `${star(f.stars[0])} 完成本樓層<br>` +
-        `${star(f.stars[1])} 前離職者筆記 ${f.notes}／${this.noteMax}<br>` +
-        `${star(f.stars[2])} 未被慰留（被慰留 ${f.deaths} 次）<br>` +
-        `用時 ${f.time}　擊倒 ${f.kills}　處決 ${f.executions}<br>` +
-        (f.signature ? `取得簽名：${f.signature}<br>` : '') +
-        `<br><b>下一站　${NAME[n - 1]}</b><br>` +
+      (f
+        ? `<b>績效考核表　${f.name}</b><br>` +
+          `${star(f.stars[0])} 完成本樓層<br>` +
+          `${star(f.stars[1])} 前離職者筆記 ${f.notes}／${this.noteMax}<br>` +
+          `${star(f.stars[2])} 未被慰留（被慰留 ${f.deaths} 次）<br>` +
+          `用時 ${f.time}　擊倒 ${f.kills}　處決 ${f.executions}<br>` +
+          (f.signature ? `取得簽名：${f.signature}<br>` : '') +
+          '<br>'
+        : '') +
+        `<b>下一站　${NAME[n - 1]}</b><br>` +
         (intro ? `${intro.lines[0]}<br>${intro.lines[1]}<br>注意：${intro.warn}` : ''),
     );
   }
@@ -211,21 +239,21 @@ export class ElevatorTrip {
           this.t = 0;
           // 這棟樓撐不住了：去 4F、B1 一定會、其他三成機率，途中突然往下掉一段再緊急煞車
           this.dropAt = this.dest === 4 || this.dest === 7 || Math.random() < 0.3 ? 0.3 + Math.random() * 0.25 : -1;
-          this.host.sealed(this.dest);
+          this.host.sealed?.(this.dest);
           this.updateObjective();
         }
         break;
       }
       case 'ride': {
-        const u = Math.min(1, this.t / RIDE_T);
+        const u = Math.min(1, this.t / this.rideT);
         if (this.dropAt >= 0 && this.dropT < 0 && u >= this.dropAt) this.startDrop();
         if (this.dropT >= 0 && this.dropT < 2.4) {
           this.updateDrop(dt);
           break;
         }
-        const seq = this.floorSequence(this.info.floor, this.dest);
+        const seq = this.floorSequence(this.from, this.dest);
         const k = Math.min(seq.length - 1, Math.floor(u * seq.length));
-        car.display.set(seq[k], u < 1 ? -1 : 0);
+        car.display.set(seq[k], u < 1 ? this.dir() : 0);
         this.rumble -= dt;
         if (this.rumble <= 0) {
           sfx.elevatorHum();
@@ -240,14 +268,14 @@ export class ElevatorTrip {
           sfx.elevatorDing();
           this.host.closeModal();
           p.frozen = true;
-          this.from = { x: p.x, z: p.z, yaw: p.yaw, pitch: p.pitch };
+          this.pose0 = { x: p.x, z: p.z, yaw: p.yaw, pitch: p.pitch };
           this.updateObjective();
         }
         break;
       }
       case 'arrive': {
         // 站到門前、面向門（門到了下一層才開）
-        const a = this.from!;
+        const a = this.pose0!;
         const k = Math.min(1, this.t / ARRIVE_T);
         const e = k * k * (3 - 2 * k);
         const goal = car.frame.toWorld(CAR_STAND.lx, CAR_STAND.lz);
@@ -283,7 +311,7 @@ export class ElevatorTrip {
     const calm = settings.reduceFlicker ? 0.3 : 1;
     if (t < 0.95) {
       this.camDy = (0.07 * Math.min(1, t / 0.15) + (Math.random() - 0.5) * 0.03) * calm * 3;
-      if (Math.random() < 0.3) this.car.display.set(String(1 + Math.floor(Math.random() * 12)), -1);
+      if (Math.random() < 0.3) this.car.display.set(String(1 + Math.floor(Math.random() * 12)), this.dir());
       return;
     }
     if (!this.braked) {
@@ -300,13 +328,14 @@ export class ElevatorTrip {
     }
   }
 
-  /** 途經的樓層（顯示用）：12 → 11 → 10 → 9 */
+  /** 途經的樓層（顯示用）：12 → 11 → 10 → 9、B1 → 1 */
   private floorSequence(from: number, to: number): string[] {
     const num = (n: number) => (n === 7 ? -1 : Number(LABEL[n - 1]));
     const a = num(from);
     const b = num(to);
+    const st = b >= a ? 1 : -1;
     const out: string[] = [];
-    for (let f = a; f >= b; f--) if (f !== 0) out.push(f < 0 ? `B${-f}` : String(f));
+    for (let f = a; st > 0 ? f <= b : f >= b; f += st) if (f !== 0) out.push(f < 0 ? `B${-f}` : String(f));
     return out.length ? out : [LABEL[to - 1]];
   }
 
@@ -379,8 +408,8 @@ export class ElevatorTrip {
 
   /** 螢幕：先放這層的績效考核表，再放下一層的介紹 */
   private drawScreen(): void {
-    const u = this.phase === 'ride' ? this.t / RIDE_T : 0;
-    const slide = this.phase === 'ride' && u > 0.5 ? 'next' : 'review';
+    const u = this.phase === 'ride' ? this.t / this.rideT : 0;
+    const slide = !this.info || (this.phase === 'ride' && u > 0.5) ? 'next' : 'review';
     const blink = Math.floor(this.t * 2) % 2;
     const key = `${slide}|${this.dest}|${blink}|${Math.floor(u * 40)}|${this.phase}`;
     if (key === this.shown) return;
@@ -396,7 +425,7 @@ export class ElevatorTrip {
     g.textBaseline = 'middle';
     g.font = 'bold 16px sans-serif';
     g.fillStyle = '#e8f4ff';
-    const f = this.info;
+    const f = this.info!;
     if (slide === 'review') {
       g.fillText(`績效考核表　${f.name}`, 12, 16);
       const rows: Array<[boolean, string]> = [
@@ -435,7 +464,7 @@ export class ElevatorTrip {
     } else {
       const n = this.dest;
       const intro = INTRO[n];
-      g.fillText(B1 ? '下一站　??' : '下一站', 12, 16);
+      g.fillText(B1 ? '下一站　??' : this.dir() > 0 ? '上樓　下一站' : '下一站', 12, 16);
       const [head, ...rest] = NAME[n - 1].split(' ');
       g.font = 'bold 34px sans-serif';
       g.fillStyle = B1 ? '#7aff9a' : '#ffffff';
@@ -459,13 +488,13 @@ export class ElevatorTrip {
     g.fillRect(12, 196, (W - 24) * u, 8);
     g.font = '11px sans-serif';
     g.fillStyle = '#6a7a90';
-    g.fillText(this.phase === 'opening' || this.phase === 'board' ? '請進入電梯' : slide === 'review' ? '1／2' : '2／2', W - 40, 186);
+    g.fillText(this.phase === 'opening' || this.phase === 'board' ? '請進入電梯' : !this.info ? '' : slide === 'review' ? '1／2' : '2／2', W - 40, 186);
     tex.needsUpdate = true;
   }
 }
 
 /** 還沒搭過的電梯：螢幕顯示待機畫面（到站的車廂顯示「這一層」） */
-export function idleScreen(car: ElevatorCar, floor: number, arrived: boolean): void {
+export function idleScreen(car: ElevatorCar, floor: number, arrived: boolean, setDisplay = true): void {
   const { g, tex } = car.screen;
   const W = 384;
   g.fillStyle = '#0a1220';
@@ -487,5 +516,5 @@ export function idleScreen(car: ElevatorCar, floor: number, arrived: boolean): v
   g.fillStyle = '#9fd8ff';
   g.fillText(arrived ? '到了。祝您工作愉快。' : '本層電梯目前停用中（需主管簽核）', 16, 140);
   tex.needsUpdate = true;
-  car.display.set(LABEL[floor - 1] ?? '', 0);
+  if (setDisplay) car.display.set(LABEL[floor - 1] ?? '', 0);
 }
