@@ -9,7 +9,7 @@ import { UI, type SlotInfo } from './ui';
 import { Input, isTouch } from './input';
 import type { Game, FloorClearInfo, GameCallbacks } from './game';
 import { makeFloor, FLOOR_COUNT } from './floors';
-import { ElevatorRide } from './floors/elevator';
+import { ElevatorRide, ARRIVE_DIST } from './floors/elevator';
 import type { Floor12 } from './floors/floor12';
 import { type SaveData, SAVE_VERSION } from './save';
 import { sfx } from './audio';
@@ -230,59 +230,58 @@ function testCarry(floor: number): SaveData {
   };
 }
 
+// 換樓層都靠電梯，而且不轉場（不黑畫面）：
+//   這層走到電梯門前 → 直接換成電梯廳，「叮」門打開
+//   電梯到站「叮」、轉身面向門 → 直接換成下一層，門在下一層滑開
+// 換場景的那一幀前後，畫面都是「關著的電梯門」，所以看起來是連續的
+
+/** 不轉場地換場景：輸入先清掉，換好馬上回到遊戲（滑鼠鎖定不放開）。
+ *  通常是在舊樓層的 update() 裡被叫到的，所以等這一幀跑完、畫完再換，下一幀就是新的場景 */
+function swapScene(build: () => void): void {
+  input.clear();
+  queueMicrotask(() => {
+    build();
+    resize();
+    enterPlay();
+  });
+}
+
 /** 過關：搭電梯（車廂裡的螢幕放績效考核表、下一層介紹）→ 下一層 */
 function onFloorClear(info: FloorClearInfo, carry: SaveData): void {
-  setState('modal');
-  input.enabled = false;
-  input.clear();
-  ui.setHudVisible(false);
   sfx.stopHum();
   const next = info.floor + 1;
   // 先存檔：下一層的入口（checkpoint 'next' 表示「從這層開頭開始」）
   carry.level = Math.min(next, FLOOR_COUNT);
   carry.checkpoint = 'next';
   writeSave(carry);
-  void ui.fade(true, 700).then(() => {
+  swapScene(() => {
     disposeGame();
     const ride = new ElevatorRide(ui, input, gameCallbacks(), { from: info, noteMax: 3, next: carry.level, carry });
     game = ride;
-    resize();
     ride.begin();
-    enterPlay();
-    void ui.fade(false, 700);
   });
 }
 
-/** 電梯到站：下一層（或 B1） */
+/** 電梯到站：下一層（或 B1），門在新的樓層才打開 */
 function onRideEnd(dest: number, carry: SaveData): void {
-  setState('modal');
-  input.enabled = false;
-  input.clear();
-  ui.setHudVisible(false);
   writeSave(carry);
-  void ui.fade(true, 700).then(() => {
+  swapScene(() => {
     createGame(dest);
     game!.startFloor(carry);
-    enterPlay();
-    void ui.fade(false, 700);
+    game!.arriveByElevator(ARRIVE_DIST);
   });
 }
 
-/** 搭電梯換樓層（1F ⇄ B1）：不經過結算畫面 */
+/** 搭電梯換樓層（1F ⇄ B1）：不經過結算畫面，也不轉場 */
 function onSwitchFloor(level: number, carry: SaveData): void {
-  setState('modal');
-  input.enabled = false;
-  input.clear();
-  ui.setHudVisible(false);
   sfx.stopHum();
   carry.level = level;
   writeSave(carry);
-  void ui.fade(true, 900).then(() => {
+  swapScene(() => {
     createGame(level);
     if (carry.checkpoint === 'next') game!.startFloor(carry);
     else game!.loadFrom(carry);
-    enterPlay();
-    void ui.fade(false, 900);
+    game!.arriveByElevator(ARRIVE_DIST);
   });
 }
 
