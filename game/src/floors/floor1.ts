@@ -153,10 +153,11 @@ export class Floor1 extends Game {
       label: () => (t.has('l6_offer') ? null : '人資長'),
       act: () => void this.offer(),
     });
+    const liftAt = this.lv.liftCar ? this.lv.liftCar.frame.toWorld(0, 0.8) : { x: 23.25, z: 8.2 };
     this.add({
-      id: 'elevator_b1', x: 23.25, z: 8.2, r: 1.6,
-      label: () => (t.has('l6_elev') && !this.elevBusy && !t.has('l6_b1') && !this.cutscene ? '搭電梯到 B1' : null),
-      act: () => void this.goB1(),
+      id: 'elevator_b1', ...liftAt, r: 1.6,
+      label: () => (t.has('l6_elev') && !this.elevBusy && !t.has('l6_b1') && !this.cutscene && !this.trip ? '按電梯（B1）' : null),
+      act: () => this.callLift(),
     });
     this.add({
       id: 'badges', x: BADGES[0], z: BADGES[1], r: 1.4,
@@ -378,7 +379,22 @@ export class Floor1 extends Game {
   }
 
   /** 電梯自己從 12 樓降下來，「叮」，門沒有開，裡面有人在敲 */
-  /** 搭電梯下 B1：帶著 1F 現在的存檔（回來時還原） */
+  /** 搭電梯下 B1：大廳左邊那台的門打開，走進去搭（跟過關的電梯一樣，不轉場） */
+  private callLift(): void {
+    const car = this.lv.liftCar;
+    if (!car) return void this.goB1();
+    this.ui.subtitle('門開了。裡面沒有人。', '小穎', 2.2);
+    this.startTrip(car, { from: 6, next: 7, rideT: 8 }, (_dest, pose) => {
+      // 帶著 1F 現在的存檔（回來時還原）
+      const back = this.buildSave('l6_elevator');
+      const carry = this.buildSave('next');
+      carry.returnTo = back;
+      carry.level = 7;
+      this.cb.onSwitchFloor?.(7, carry, pose);
+    });
+  }
+
+  /** 搭電梯下 B1（地圖上沒有車廂時的舊做法）：帶著 1F 現在的存檔（回來時還原） */
   private async goB1(): Promise<void> {
     if (this.cutscene) return;
     this.cutscene = true;

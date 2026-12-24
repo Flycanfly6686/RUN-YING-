@@ -289,10 +289,10 @@ export class FloorB1 extends Game {
     });
     this.add({
       id: 'freight', x: 31.5, z: 26.2, r: 1.6,
-      label: () => (t.has('l7_boss_down') ? '搭貨梯回 1F' : '貨梯'),
+      label: () => (this.trip ? null : t.has('l7_boss_down') ? '搭貨梯回 1F' : '貨梯'),
       act: () => {
         if (!t.has('l7_boss_down')) return this.ui.subtitle('（需要管理員的鑰匙。）', '小穎', 2.5);
-        void this.goBack();
+        this.callFreight();
       },
     });
   }
@@ -334,7 +334,15 @@ export class FloorB1 extends Game {
     this.updateObjective();
   }
 
-  /** 回 1F：還原 1F 的存檔，換上現在的血量、彈藥、旗標 */
+  /** 回 1F：貨梯的門打開，走進去搭上去（不轉場），出來是大廳左邊那台電梯 */
+  private callFreight(): void {
+    const car = this.lv.liftCar;
+    if (!car) return void this.goBack();
+    if (this.trip) return;
+    this.startTrip(car, { from: 7, next: 6, rideT: 8 }, (_dest, pose) => this.cb.onSwitchFloor?.(6, this.backSave(), pose));
+  }
+
+  /** 回 1F（地圖上沒有貨梯車廂時的舊做法） */
   private async goBack(): Promise<void> {
     if (this.cutscene) return;
     this.cutscene = true;
@@ -342,6 +350,11 @@ export class FloorB1 extends Game {
     sfx.elevatorDing();
     this.ui.subtitle('貨梯的門關上了。', '', 2);
     await wait(1400);
+    this.cb.onSwitchFloor?.(6, this.backSave());
+  }
+
+  /** 回 1F 的存檔：還原 1F 的存檔，換上現在的血量、彈藥、旗標 */
+  private backSave(): SaveData {
     const me = this.buildSave('next');
     let back: SaveData;
     if (this.returnTo) {
@@ -361,7 +374,7 @@ export class FloorB1 extends Game {
     }
     delete back.returnTo;
     back.level = 6;
-    this.cb.onSwitchFloor?.(6, back);
+    return back;
   }
 
   protected override onFloorStart(): void {

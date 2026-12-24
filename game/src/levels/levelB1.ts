@@ -4,7 +4,6 @@
 //   b 宿舍管理員、p 頭目戰重生點、c 主機、f 貨梯、a/n/g 補給
 import * as THREE from 'three';
 import { AsciiLevel } from './ascii';
-import { tex } from '../textures';
 import { dormWall, dormFloor, rulesTex, myBedTag, bedTag, backupTex } from '../dorm';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
@@ -60,20 +59,20 @@ export class LevelB1 extends AsciiLevel {
       tint: 0x9aa89a,
       floorTint: 0x7a8278,
       arrival: ['n'],
+      // 南牆的貨梯（回 1F）：牆裡有車廂
+      lift: { x: 31.5, z: 27, facing: 'n' },
     });
     this.buildBeds();
     // 電梯（下來的那台）與貨梯
     // （下來的那台是北牆的電梯車廂：spec.arrival）
-    this.prop(0x4a4c50, 2.2, 2.6, 0.05, 31.5, 0, 26.975);
-    this.wallPlane(tex.elevator, 2.0, 2.4, 31.5, 1.2, 26.94, 'n');
     this.reserve(2, 1, 4, 1);
     this.reserve(30, 26, 33, 26);
     // 宿舍規則（電梯一出來就看到）
     this.wallPlane(this.lambert(rulesTex), 0.9, 1.2, 1.02, 1.6, 4.5, 'e');
     this.reserve(1, 3, 1, 6);
     // 主機的螢幕
-    this.wallPlane(this.glowMat(backupTex, 0.8), 1.6, 0.9, 32.5, 1.7, 26.96, 'n');
-    this.reserve(32, 26, 34, 26);
+    this.wallPlane(this.glowMat(backupTex, 0.8), 1.15, 0.65, 34.3, 1.7, 26.96, 'n');
+    this.reserve(33, 26, 34, 26);
     // 洗衣間：洗衣機（東牆）
     for (const z of [1, 2, 3]) {
       this.prop(0xd8d8d0, 0.8, 0.9, 0.75, 34.55, 0, z + 0.5);
