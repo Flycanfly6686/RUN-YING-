@@ -17,6 +17,8 @@ import { HRChief, Filer } from './enemies';
 import { jolt, type FxState } from './postfx';
 import { Collapses } from './collapse';
 import type { Gait } from './sprites';
+import { CAR_STAND, type CarPose, type ElevatorCar } from './elevatorCar';
+import { ElevatorTrip, idleScreen } from './floors/trip';
 
 type ShopState = 'buy' | 'owned' | 'poor' | 'soldout';
 
@@ -127,7 +129,7 @@ export interface GameCallbacks {
   /** 結局（1F） */
   onEnding?: (ending: 'A' | 'B' | 'C' | 'D', carry: SaveData) => void;
   /** 過關電梯到站：dest 是要去的樓層（7＝B1） */
-  onRideEnd?: (dest: number, carry: SaveData) => void;
+  onRideEnd?: (dest: number, carry: SaveData, pose?: CarPose) => void;
   /** 搭電梯換樓層（1F ⇄ B1）：carry.checkpoint 'next' 表示從頭開始，否則讀檔 */
   onSwitchFloor?: (level: number, carry: SaveData) => void;
   /** 販賣機：放開滑鼠鎖定讓游標可以點（false＝鎖回去） */
@@ -698,7 +700,7 @@ export abstract class Game {
 
   // ───────────────────── 目標箭頭 ─────────────────────
   protected updateArrow(): void {
-    const tg = settings.guideArrow && !this.cutscene ? this.objectiveTarget() : null;
+    const tg = settings.guideArrow && !this.cutscene ? (this.trip ? this.trip.target() : this.objectiveTarget()) : null;
     const p = this.player;
     const d = tg ? Math.hypot(tg.x - p.x, tg.z - p.z) : null;
     this.ui.taskDistance(d);
@@ -1531,6 +1533,7 @@ export abstract class Game {
     const p = this.player;
     if (this.mode !== 'dark') return '序章進行中，還不能存檔。';
     if (this.cutscene) return '現在不能存檔。';
+    if (this.trip) return '電梯裡不能存檔（到下一層會自動存檔）。';
     if (p.hiding) return '躲在置物櫃裡不能存檔。';
     if (this.enemies.some((e) => e.isBoss && e.alive && (e as unknown as { active?: boolean }).active)) return '主管面談中，不能存檔。';
     if (this.enemies.some((e) => (e as unknown as { hrMode?: string }).hrMode === 'chase')) return '人資長正在追你，不能存檔。';
@@ -1559,9 +1562,23 @@ export abstract class Game {
 
   /** 走進樓梯間：結算這層（星等：通過、3 張筆記、沒被慰留） */
   protected clearFloor(): void {
-    if (this.cutscene) return;
+    if (this.cutscene || this.trip) return;
+    // 地圖上有過關用的電梯：門直接打開，走進去搭（不換場景）
+    const car = this.level.exitCar;
+    if (car && this.cb.onRideEnd) {
+      this.trip = new ElevatorTrip(this.tripHost(), car, this.clearInfo(), this.floor + 1);
+      return;
+    }
     this.cutscene = true;
     this.input.clear();
+    const info = this.clearInfo();
+    const carry = this.buildSave('next');
+    if (this.cb.onFloorClear) this.cb.onFloorClear(info, carry);
+    else this.cb.onEnd({ time: fmtTime(this.playTime), kills: this.stats.kills, executions: this.stats.executions, deaths: this.stats.deaths, notes: this.notesTotal() });
+  }
+
+  /** 這層的結算（星等：通過、3 張筆記、沒被慰留） */
+  private clearInfo(): FloorClearInfo {
     const deaths = this.stats.deaths - this.floorBase.deaths;
     const notes = this.notesHere();
     const stars: [boolean, boolean, boolean] = [true, notes >= this.noteIds.length, deaths === 0];
@@ -1577,9 +1594,46 @@ export abstract class Game {
       notes,
       stars,
     };
+    return info;
+  }
+
+  // ───────────────────── 搭地圖上的電梯過關 ─────────────────────
+  protected trip: ElevatorTrip | null = null;
+
+  /** 帶到下一層的存檔（從下一層的開頭開始） */
+  private tripCarry(dest: number): SaveData {
     const carry = this.buildSave('next');
-    if (this.cb.onFloorClear) this.cb.onFloorClear(info, carry);
-    else this.cb.onEnd({ time: fmtTime(this.playTime), kills: this.stats.kills, executions: this.stats.executions, deaths: this.stats.deaths, notes: this.notesTotal() });
+    carry.level = dest;
+    carry.checkpoint = 'next';
+    delete carry.pos;
+    delete carry.manual;
+    if (dest === 7) {
+      // 去 B1：回來時從 1F 開頭開始
+      const back: SaveData = JSON.parse(JSON.stringify(carry));
+      back.level = 6;
+      carry.returnTo = back;
+    }
+    return carry;
+  }
+
+  private tripHost() {
+    return {
+      player: this.player,
+      camera: this.camera,
+      ui: this.ui,
+      add: (i: Interactable) => this.add(i),
+      showScreen: (body: string) => {
+        sfx.paper();
+        this.input.clear();
+        this.closeNote = this.ui.showNote('電梯螢幕', '創AI 樓層導覽系統', body, this.onModalClosed);
+      },
+      closeModal: () => this.closeModal(),
+      sealed: (dest: number) => {
+        sfx.stopHum();
+        writeSave(this.tripCarry(dest));
+      },
+      arrive: (dest: number, pose: CarPose) => this.cb.onRideEnd?.(dest, this.tripCarry(dest), pose),
+    };
   }
 
   // ───────────────────── 主迴圈 ─────────────────────
@@ -1593,8 +1647,70 @@ export abstract class Game {
   /** 到站時擋在眼前的電梯門＋車廂前牆：門滑開就是這一層，沒有黑畫面 */
   private arrival: { group: THREE.Group; doorL: THREE.Mesh; doorR: THREE.Mesh; t: number; x: number; z: number; fx: number; fz: number; opened: boolean } | null = null;
 
-  /** 剛換好樓層時呼叫：玩家站在「還沒開門的電梯裡」，門在 dist 公尺前面 */
-  arriveByElevator(dist = 1.1): void {
+  /** 到站：從這層地圖上的電梯（arrivalCar）出來 */
+  private arriving: { car: ElevatorCar; t: number; away: number; closeT: number; sound: boolean } | null = null;
+
+  /**
+   * 剛換好樓層時呼叫：玩家站在還沒開門的電梯裡（pose＝在上一台車廂裡的位置、角度，對齊用）。
+   * mode：'any' 有車廂就用車廂、沒有就用擋在眼前的門；'car' 只用車廂；'effect' 只用擋在眼前的門
+   */
+  arriveByElevator(pose?: CarPose, mode: 'any' | 'car' | 'effect' = 'any'): void {
+    const car = mode === 'effect' ? null : this.level.arrivalCar;
+    if (car) {
+      const P = pose ?? CAR_STAND;
+      const p = this.player;
+      const w = car.frame.toWorld(P.lx, P.lz);
+      p.x = w.x;
+      p.z = w.z;
+      p.yaw = car.frame.yawOut + P.yawRel;
+      p.pitch = P.pitch;
+      car.setDoors(0);
+      idleScreen(car, this.floor, true);
+      this.arriving = { car, t: 0, away: 0, closeT: -1, sound: false };
+      p.frozen = true;
+      return;
+    }
+    if (mode === 'car') return;
+    this.arriveInFront(1.15);
+  }
+
+  private updateCarArrival(dt: number): void {
+    const a = this.arriving;
+    if (!a) return;
+    a.t += dt;
+    const car = a.car;
+    const p = this.player;
+    if (a.closeT < 0) {
+      const u = Math.min(1, Math.max(0, (a.t - 0.3) / 1.1));
+      if (a.t >= 0.3 && !a.sound) {
+        a.sound = true;
+        sfx.elevatorDoor();
+      }
+      car.setDoors(u);
+      if (u > 0.7 && p.frozen && !this.cutscene) p.frozen = false;
+      if (u < 1) return;
+      // 走出去一會兒之後門自己關上
+      a.away = car.near(p.x, p.z, 1.4) ? 0 : a.away + dt;
+      if (a.away > 1.2) {
+        a.closeT = 0;
+        sfx.elevatorDoor();
+      }
+      return;
+    }
+    if (car.near(p.x, p.z, 1.0)) {
+      // 又走回來：門再打開
+      a.closeT = -1;
+      a.away = 0;
+      a.t = 0.3 + 1.1 * car.open;
+      return;
+    }
+    a.closeT += dt;
+    car.setDoors(Math.max(0, 1 - a.closeT / 1.1));
+    if (a.closeT >= 1.1) this.arriving = null;
+  }
+
+  /** 沒有車廂的地方（1F 從 B1 回來）：門在 dist 公尺前面 */
+  private arriveInFront(dist: number): void {
     this.clearArrival();
     const p = this.player;
     const f = p.forward();
@@ -1658,13 +1774,20 @@ export abstract class Game {
     if (past || !seen) this.clearArrival();
   }
 
+  private carsReady = false;
+
   update(rawDt: number): void {
     if (!this.murals) {
       const cp = this.checkpoints[this.startCheckpoint];
       const [lo, hi] = this.muralDread();
       this.murals = this.level.placeMurals(cp.x, cp.z, lo, hi, this.floor * 31 + 7, 10);
     }
+    if (!this.carsReady) {
+      this.carsReady = true;
+      for (const c of this.level.cars) if (c !== this.arriving?.car) idleScreen(c, this.floor, false);
+    }
     this.updateArrival(rawDt);
+    this.updateCarArrival(rawDt);
     if (this.closeNote) {
       // 筆記開著時遊戲暫停；左鍵／互動鍵也能關閉（販賣機的 E 是「購買」，由介面處理）
       const shop = this.ui.shopOpen || this.ui.bagOpen;
@@ -1689,6 +1812,17 @@ export abstract class Game {
     if (this.exec) this.updateExecution(rawDt);
     p.update(rawDt, this.input, this.level);
     this.updateCine(rawDt);
+    if (this.trip) {
+      this.trip.update(rawDt);
+      // 電梯門關上之後：外面的世界先停著，只跑電梯
+      if (this.trip.isSealed) {
+        this.handleInteract();
+        this.updateArrow();
+        this.sync();
+        this.camera.position.y += this.trip.camDy;
+        return;
+      }
+    }
 
     // 敵人尋路用的距離場
     this.fieldTimer -= dt;
@@ -2204,6 +2338,8 @@ export abstract class Game {
     let best: Interactable | null = null;
     let bestScore = Infinity;
     for (const it of this.interactables) {
+      // 電梯已經開了：樓層自己的「搭電梯」提示不用再出現
+      if (this.trip && it.id.startsWith('stairs')) continue;
       if (!it.label()) continue;
       if (Math.abs((it.y ?? 0) - p.y) > 1.6) continue;
       const dx = it.x - p.x;

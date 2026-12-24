@@ -82,7 +82,7 @@ export class LevelElevator extends AsciiLevel {
   readonly hallLight = new THREE.PointLight(0xcfd8ff, 0.7, 7, 1.4);
 
   constructor() {
-    super({ rows: MAP_ELEVATOR, doors: {}, floor: tex.carpet ?? checker, wall: steelWall, tint: 0xb0b6bc, floorTint: 0x5a5e66, skipLight: () => true });
+    super({ rows: MAP_ELEVATOR, doors: {}, noCars: true, floor: tex.carpet ?? checker, wall: steelWall, tint: 0xb0b6bc, floorTint: 0x5a5e66, skipLight: () => true });
     // 車廂：地板、低一點的天花板＋燈板、扶手
     this.floorPatch(checker, CAR.x0, CAR.z0, CAR.x1 - CAR.x0, CAR.z1 - CAR.z0);
     const ceil = new THREE.Mesh(new THREE.PlaneGeometry(CAR.x1 - CAR.x0, CAR.z1 - CAR.z0), new THREE.MeshLambertMaterial({ color: 0x6a7078 }));

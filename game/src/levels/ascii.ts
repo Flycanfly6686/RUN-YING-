@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Level, type DoorDef, type Seat } from '../level';
 import { tex } from '../textures';
+import type { CarSpot } from '../elevatorCar';
 
 export interface AsciiSpec {
   rows: string[];
@@ -23,9 +24,15 @@ export interface AsciiSpec {
   skipLight?: (x: number, z: number) => boolean;
   /** 挑高的區域（x0, z0, x1, z1）：天花板 6 公尺，可以蓋樓中樓 */
   tall?: Array<[number, number, number, number]>;
+  /** 到站的電梯要蓋在起點（s）的哪一邊（依序找）；預設北、西、東、南，取最近的 */
+  arrival?: Array<'n' | 's' | 'w' | 'e'>;
+  /** 不蓋電梯車廂（電梯本身那張地圖） */
+  noCars?: boolean;
 }
 
 const SOLID = 'TBCGSLV';
+/** 門的朝向 → 從起點往哪個方向找到的 */
+const FACING_TO_DIR = { s: 'n', n: 's', e: 'w', w: 'e' } as const;
 
 export class AsciiLevel extends Level {
   /** 小寫標記的位置（格子中心） */
@@ -51,6 +58,19 @@ export class AsciiLevel extends Level {
         if (c >= 'a' && c <= 'z') (this.marks[c] ??= []).push([x + 0.5, z + 0.5]);
       }
     for (const [x0, z0, x1, z1] of spec.tall ?? []) this.markTall(x0, z0, x1, z1);
+    // 電梯車廂：過關的（x 旁邊的牆）、到站的（s 旁邊的牆）——要在蓋牆之前把那幾格挖空
+    const plan: { exit?: CarSpot; arrival?: CarSpot } = {};
+    if (!spec.noCars) {
+      const x = this.marks.x?.[0];
+      const ex = x ? this.wallSpots(Math.floor(x[0]), Math.floor(x[1]), 3)[0] : undefined;
+      if (ex && this.planCar(ex)) plan.exit = ex;
+      const st = this.marks.s?.[0];
+      if (st) {
+        const order = spec.arrival ?? ['n', 'w', 'e', 's'];
+        const cand = this.wallSpots(Math.floor(st[0]), Math.floor(st[1]), 6, order).filter((c) => !spec.arrival || order.includes(FACING_TO_DIR[c.facing]));
+        plan.arrival = cand.find((c) => this.planCar(c));
+      }
+    }
     this.buildShell({ floor: spec.floor, wall: spec.wall, lightStep: spec.lightStep, skipLight: spec.skipLight });
     if (spec.tint !== undefined || spec.floorTint !== undefined) {
       this.group.traverse((o) => {
@@ -64,6 +84,8 @@ export class AsciiLevel extends Level {
     }
     this.buildFurniture();
     this.buildDoors();
+    if (plan.exit) this.exitCar = this.addCar(plan.exit);
+    if (plan.arrival) this.arrivalCar = this.addCar(plan.arrival);
   }
 
   private static parseDoors(spec: AsciiSpec): Record<string, DoorDef> {
@@ -259,6 +281,7 @@ export class AsciiLevel extends Level {
   private buildExitElevator(): void {
     if (this.exitBuilt) return;
     this.exitBuilt = true;
+    if (this.exitCar) return;
     const m = this.marks.x?.[0];
     if (!m) return;
     const cx = Math.floor(m[0]);

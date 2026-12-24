@@ -6,7 +6,6 @@ import * as THREE from 'three';
 import { AsciiLevel } from './ascii';
 import { tex } from '../textures';
 import { dormWall, dormFloor, rulesTex, myBedTag, bedTag, backupTex } from '../dorm';
-import { makeElevatorDisplay } from '../lobby';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export const MAP_B1 = [
@@ -60,14 +59,11 @@ export class LevelB1 extends AsciiLevel {
       wall: dormWall,
       tint: 0x9aa89a,
       floorTint: 0x7a8278,
+      arrival: ['n'],
     });
     this.buildBeds();
     // 電梯（下來的那台）與貨梯
-    const d = makeElevatorDisplay();
-    d.set('B1', 0);
-    this.prop(0x4a4c50, 1.8, 2.5, 0.05, 3.5, 0, 1.025);
-    this.wallPlane(tex.elevator, 1.6, 2.3, 3.5, 1.15, 1.06, 's');
-    this.wallPlane(this.glowMat(d.tex, 0.9), 0.7, 0.3, 3.5, 2.7, 1.06, 's');
+    // （下來的那台是北牆的電梯車廂：spec.arrival）
     this.prop(0x4a4c50, 2.2, 2.6, 0.05, 31.5, 0, 26.975);
     this.wallPlane(tex.elevator, 2.0, 2.4, 31.5, 1.2, 26.94, 'n');
     this.reserve(2, 1, 4, 1);

@@ -9,7 +9,8 @@ import { UI, type SlotInfo } from './ui';
 import { Input, isTouch } from './input';
 import type { Game, FloorClearInfo, GameCallbacks } from './game';
 import { makeFloor, FLOOR_COUNT } from './floors';
-import { ElevatorRide, ARRIVE_DIST } from './floors/elevator';
+import { ElevatorRide } from './floors/elevator';
+import type { CarPose } from './elevatorCar';
 import type { Floor12 } from './floors/floor12';
 import { type SaveData, SAVE_VERSION } from './save';
 import { sfx } from './audio';
@@ -197,8 +198,11 @@ function continueGame(): void {
   // 舊存檔沒有樓層或樓層超出範圍時，從 12F 開始
   const n = r.data.level >= 1 && r.data.level <= FLOOR_COUNT ? r.data.level : 1;
   createGame(n);
-  if (r.data.checkpoint === 'next') game!.startFloor(r.data);
-  else game!.loadFrom(r.data);
+  if (r.data.checkpoint === 'next') {
+    // 搭電梯搭到一半離開的：從這層的電梯裡出來
+    game!.startFloor(r.data);
+    game!.arriveByElevator(undefined, 'car');
+  } else game!.loadFrom(r.data);
   enterPlay();
 }
 
@@ -231,9 +235,10 @@ function testCarry(floor: number): SaveData {
 }
 
 // 換樓層都靠電梯，而且不轉場（不黑畫面）：
-//   這層走到電梯門前 → 直接換成電梯廳，「叮」門打開
-//   電梯到站「叮」、轉身面向門 → 直接換成下一層，門在下一層滑開
-// 換場景的那一幀前後，畫面都是「關著的電梯門」，所以看起來是連續的
+//   這層地圖上的電梯門打開 → 走進去、關門、往下（都在這層的地圖裡，見 floors/trip.ts）
+//   到站「叮」、站到門前面向門 → 直接換成下一層：玩家在下一層地圖上的電梯裡，
+//   位置、角度跟剛剛一模一樣（兩台車廂長得一樣），門在那邊打開
+//   （地圖上沒有電梯車廂的樓層，退回舊的電梯場景 ElevatorRide）
 
 /** 不轉場地換場景：輸入先清掉，換好馬上回到遊戲（滑鼠鎖定不放開）。
  *  通常是在舊樓層的 update() 裡被叫到的，所以等這一幀跑完、畫完再換，下一幀就是新的場景 */
@@ -263,12 +268,12 @@ function onFloorClear(info: FloorClearInfo, carry: SaveData): void {
 }
 
 /** 電梯到站：下一層（或 B1），門在新的樓層才打開 */
-function onRideEnd(dest: number, carry: SaveData): void {
+function onRideEnd(dest: number, carry: SaveData, pose?: CarPose): void {
   writeSave(carry);
   swapScene(() => {
     createGame(dest);
     game!.startFloor(carry);
-    game!.arriveByElevator(ARRIVE_DIST);
+    game!.arriveByElevator(pose);
   });
 }
 
@@ -281,7 +286,8 @@ function onSwitchFloor(level: number, carry: SaveData): void {
     createGame(level);
     if (carry.checkpoint === 'next') game!.startFloor(carry);
     else game!.loadFrom(carry);
-    game!.arriveByElevator(ARRIVE_DIST);
+    // 去 B1：從 B1 地圖上的電梯出來；回 1F：出來的地方是大廳的電梯前（沒有車廂）
+    game!.arriveByElevator(undefined, carry.checkpoint === 'next' ? 'any' : 'effect');
   });
 }
 
