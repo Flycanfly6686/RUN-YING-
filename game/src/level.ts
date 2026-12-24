@@ -515,6 +515,32 @@ export class Level {
 
   /** 逐軸移動並滑牆 */
   move(pos: { x: number; z: number }, dx: number, dz: number, r: number, y?: number): void {
+    const x0 = pos.x;
+    const z0 = pos.z;
+    this.slide(pos, dx, dz, r, y);
+    // 卡在牆角（往前走不動）：往這一格的中線靠過去，繞過轉角，不會一直貼著牆磨
+    const want = Math.hypot(dx, dz);
+    if (want < 1e-4) return;
+    const got = Math.hypot(pos.x - x0, pos.z - z0);
+    if (got >= want * 0.6) return;
+    const cx = Math.floor(pos.x);
+    const cz = Math.floor(pos.z);
+    if (this.isBlockedCell(cx, cz)) return;
+    const ux = dx / want;
+    const uz = dz / want;
+    const ox = cx + 0.5 - pos.x;
+    const oz = cz + 0.5 - pos.z;
+    const along = ox * ux + oz * uz;
+    const px = ox - along * ux;
+    const pz = oz - along * uz;
+    const pl = Math.hypot(px, pz);
+    if (pl < 0.02) return;
+    const k = Math.min(pl, want - got) / pl;
+    this.slide(pos, px * k, pz * k, r, y);
+  }
+
+  /** 逐軸移動、碰到就滑牆 */
+  private slide(pos: { x: number; z: number }, dx: number, dz: number, r: number, y?: number): void {
     const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) / 0.2));
     const sx = dx / steps;
     const sz = dz / steps;
