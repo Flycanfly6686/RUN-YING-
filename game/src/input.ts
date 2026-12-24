@@ -97,10 +97,27 @@ export class Input {
     });
     // 右鍵是武器副功能，擋掉選單
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    // 剛鎖定滑鼠的第一筆移動常常是游標跳回中心的距離：丟掉
+    document.addEventListener('pointerlockchange', () => {
+      this.skipMove = 2;
+      this.lastMove = 0;
+    });
     document.addEventListener('mousemove', (e) => {
       if (!this.enabled || !this.locked) return;
-      this.lookX += e.movementX * lookSpeed();
-      this.lookY += e.movementY * lookSpeedY();
+      const dx = e.movementX;
+      const dy = e.movementY;
+      if (this.skipMove > 0) {
+        this.skipMove--;
+        return;
+      }
+      // Chrome 鎖定滑鼠時偶爾會送一筆超大的位移（視角突然一跳）：
+      // 跟上一筆比起來大得離譜、或本身就大到不可能的，直接丟掉
+      const m = Math.max(Math.abs(dx), Math.abs(dy));
+      const spike = m > 400 || (m > 120 && m > this.lastMove * 6 + 40);
+      this.lastMove = spike ? this.lastMove : m;
+      if (spike) return;
+      this.lookX += dx * lookSpeed();
+      this.lookY += dy * lookSpeedY();
     });
   }
 
@@ -108,13 +125,24 @@ export class Input {
     return document.pointerLockElement === this.canvas;
   }
 
+  /** 防亂跳：剛鎖定後要丟掉幾筆、上一筆正常移動的大小 */
+  private skipMove = 0;
+  private lastMove = 0;
+
   async requestLock(): Promise<boolean> {
     if (isTouch) return true;
+    if (this.locked) return true;
+    // 優先要「原始滑鼠輸入」（不經過系統加速，Chrome 也比較不會送出亂跳的位移）；不支援就退回一般鎖定
     try {
-      await this.canvas.requestPointerLock();
+      await (this.canvas.requestPointerLock as (o?: { unadjustedMovement?: boolean }) => Promise<void>)({ unadjustedMovement: true });
       return true;
     } catch {
-      return false;
+      try {
+        await this.canvas.requestPointerLock();
+        return true;
+      } catch {
+        return false;
+      }
     }
   }
 
