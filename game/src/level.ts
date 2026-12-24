@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { canvasTexture, tex } from './textures';
+import { ElevatorCar, carCells, CarFrame, type CarSpot } from './elevatorCar';
 import { muralMaterial, MURAL_SUBJECTS } from './murals';
 
 /** 過關電梯門上的顯示：紅色往下箭頭（每層都一樣） */
@@ -129,6 +130,12 @@ export class Level {
   readonly doors: Record<string, DoorDef>;
   readonly lockedDoors = new Set<string>();
   readonly seats: Seat[] = [];
+  /** 電梯車廂（蓋在牆裡）；hollow＝被車廂挖掉、不畫牆方塊的格子（格子表上還是牆） */
+  readonly cars: ElevatorCar[] = [];
+  readonly hollow = new Set<number>();
+  /** 過關用的電梯、到站時出來的電梯 */
+  exitCar: ElevatorCar | null = null;
+  arrivalCar: ElevatorCar | null = null;
   readonly group = new THREE.Group();
   private doorMeshes = new Map<string, THREE.Mesh>();
   readonly ceilingLightMat = new THREE.MeshLambertMaterial({ map: tex.ceilingLight, emissive: 0xffffff, emissiveMap: tex.ceilingLight });
@@ -241,6 +248,10 @@ export class Level {
 
   /** 圓形與格子的立體碰撞 */
   playerCollides(x: number, z: number, r: number, feet: number, h: number): boolean {
+    for (const c of this.cars) {
+      const v = c.collide(x, z, r);
+      if (v !== null) return v;
+    }
     const x0 = Math.floor(x - r);
     const x1 = Math.floor(x + r);
     const z0 = Math.floor(z - r);
@@ -865,7 +876,7 @@ export class Level {
     const wallGeos: THREE.BufferGeometry[] = [];
     for (let z = this.ZMIN; z < this.ZMAX; z++)
       for (let x = 0; x < W; x++) {
-        if (this.cells[this.idx(x, z)] !== 1) continue;
+        if (this.cells[this.idx(x, z)] !== 1 || this.hollow.has(this.idx(x, z))) continue;
         const exposed = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => {
           const nx = x + dx;
           const nz = z + dz;
@@ -887,7 +898,7 @@ export class Level {
     if (anyTall)
       for (let z = this.ZMIN; z < this.ZMAX; z++)
         for (let x = 0; x < W; x++) {
-          if (tall(this.idx(x, z))) continue;
+          if (tall(this.idx(x, z)) || this.hollow.has(this.idx(x, z))) continue;
           let H = 0;
           for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
             const nx = x + dx;
@@ -1533,6 +1544,72 @@ export class Level {
 
   /** 出口燈 */
   /** 過關用的電梯門：貼在牆面上（x、z 是牆面上的門中心），朝 facing */
+  // ───────────────────── 電梯車廂 ─────────────────────
+  /**
+   * 要在 buildShell 之前呼叫：檢查這面牆後面挖不挖得出一台車廂（3×2 格都是牆或地圖外、
+   * 四周除了門那一面也都是牆），可以的話把那幾格標成 hollow（不畫牆方塊）
+   */
+  protected planCar(spot: CarSpot): boolean {
+    const f = new CarFrame(spot);
+    const foot = carCells(spot);
+    const inFoot = (x: number, z: number) => foot.some(([a, b]) => a === x && b === z);
+    const solid = (x: number, z: number) => !this.inside(x, z) || (this.cells[this.idx(x, z)] === 1 && !this.isDoorCell(x, z) && !this.hollow.has(this.idx(x, z)));
+    for (const [x, z] of foot) if (!solid(x, z)) return false;
+    for (const [x, z] of foot)
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx;
+        const nz = z + dz;
+        if (inFoot(nx, nz)) continue;
+        if (f.toLocal(nx + 0.5, nz + 0.5).lz > 0) continue; // 門那一面（房間）
+        if (this.inside(nx, nz) && this.cells[this.idx(nx, nz)] !== 1) return false;
+      }
+    const d = f.toWorld(0, 0.5);
+    const dx = Math.floor(d.x);
+    const dz = Math.floor(d.z);
+    if (!this.inside(dx, dz) || this.cells[this.idx(dx, dz)] === 1) return false;
+    for (const [x, z] of foot) if (this.inside(x, z)) this.hollow.add(this.idx(x, z));
+    return true;
+  }
+
+  /** buildShell 之後：把規劃好的車廂蓋出來 */
+  protected addCar(spot: CarSpot): ElevatorCar {
+    const car = new ElevatorCar(spot, this.wallMat ?? this.lambert(tex.wall));
+    this.group.add(car.group);
+    this.cars.push(car);
+    for (const lx of [-1, 0, 1]) {
+      const w = car.frame.toWorld(lx, 0.5);
+      this.wallUsed.add(`${Math.floor(w.x)},${Math.floor(w.z)}`);
+    }
+    return car;
+  }
+
+  /**
+   * 從某一格往四個方向找最近的牆，回傳牆面上的門位置（門朝向那一格）。
+   * order：方向的優先順序（'n'＝往北找）；maxR：最遠幾格
+   */
+  protected wallSpots(cx: number, cz: number, maxR: number, order: Array<'n' | 's' | 'w' | 'e'> = ['n', 's', 'w', 'e']): CarSpot[] {
+    const D = { n: [0, -1, 's'], s: [0, 1, 'n'], w: [-1, 0, 'e'], e: [1, 0, 'w'] } as const;
+    const out: CarSpot[] = [];
+    const blocked = new Set<string>();
+    for (let r = 1; r <= maxR; r++)
+      for (const k of order) {
+        if (blocked.has(k)) continue;
+        const [dx, dz, f] = D[k];
+        const x = cx + dx * r;
+        const z = cz + dz * r;
+        if (!this.inside(x, z) || this.cells[this.idx(x, z)] !== 1 || this.isDoorCell(x, z)) {
+          // 中間有傢俱擋著就不往那邊找
+          if (this.inside(x, z) && this.cells[this.idx(x, z)] !== 0) blocked.add(k);
+          continue;
+        }
+        blocked.add(k);
+        const wx = dx === 0 ? cx + 0.5 : dx < 0 ? cx - r + 1 : cx + r;
+        const wz = dz === 0 ? cz + 0.5 : dz < 0 ? cz - r + 1 : cz + r;
+        out.push({ x: wx, z: wz, facing: f });
+      }
+    return out;
+  }
+
   protected elevatorDoor(x: number, z: number, facing: 'n' | 's' | 'e' | 'w', w = 1.8): void {
     const along = facing === 'n' || facing === 's';
     const off = (d: number): [number, number] => (along ? [x + d, z] : [x, z + d]);

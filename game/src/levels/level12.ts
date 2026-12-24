@@ -114,7 +114,12 @@ export class Level12 extends Level {
   constructor() {
     super({ w: 40, zMin: -28, zMax: 24, doors: DOORS });
     this.buildGrid();
+    // I 電梯廳北牆的員工電梯（過關）：牆裡挖一台車廂
+    const exit = { x: 3.5, z: -26, facing: 's' as const };
+    const car = this.planCar(exit);
     this.buildMeshes();
+    if (car) this.exitCar = this.addCar(exit);
+    else this.elevatorDoor(3.5, -25.99, 's');
   }
 
   private buildGrid(): void {
@@ -302,7 +307,6 @@ export class Level12 extends Level {
     this.exitSign(7.99, 2.65, -21, 'e');
 
     // I 電梯廳：北牆的員工電梯（過關）、歡送卡
-    this.elevatorDoor(3.5, -25.99, 's');
     this.wallPlane(tex.card, 0.4, 0.3, 5.7, 1.5, -25.99, 's');
     this.exitSign(4.5, 2.65, -16.99, 's');
 

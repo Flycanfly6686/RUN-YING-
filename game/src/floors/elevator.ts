@@ -9,19 +9,8 @@ import { sfx } from '../audio';
 import { writeSave, type SaveData } from '../save';
 import { settings } from '../settings';
 import { jolt } from '../postfx';
-
-/** 樓層表的顯示名稱（1＝12F … 7＝B1） */
-const LABEL = ['12', '9', '7', '4', '2', '1', 'B1'];
-const NAME = ['12F 開放辦公區', '9F 會議室層', '7F 檔案室', '4F 人資部', '2F 執行長室', '1F 大廳', 'B1 永久員工宿舍'];
-/** 下一層介紹：說明兩行＋要小心的東西 */
-const INTRO: Record<number, { lines: [string, string]; warn: string }> = {
-  2: { lines: ['會議室一間接一間，會議永遠開不完。', '業務部的林經理還在等你上台簡報。'], warn: '林經理・業務・印表機頭・接線生' },
-  3: { lines: ['一排排檔案櫃，燈很暗。', '有人在這裡把自己「歸檔」了。'], warn: '歸檔者・天花板上的東西' },
-  4: { lines: ['人資部。香氛的味道。', '人資長在巡邏，打不死，碰到就會被慰留。'], warn: '人資長（躲櫃子）・接線生的尖叫' },
-  5: { lines: ['執行長室在這一層。', '最後一個簽名在他手上。'], warn: '執行長・他的「團隊」・椅子' },
-  6: { lines: ['大門就在眼前。', '人資長在大廳等你。'], warn: '人資長・你自己的決定' },
-  7: { lines: ['這層樓不在樓層表上。', '所有人都在睡覺。不要吵醒他們。'], warn: '宿舍管理員・睡著的人・天花板' },
-};
+import { LABEL, NAME, INTRO } from './floorInfo';
+export { LABEL, NAME, INTRO };
 
 const CHECKPOINTS: Record<string, Checkpoint> = {
   hall: { x: 3.5, z: 6.6, yaw: 0 },
