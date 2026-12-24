@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { Level, type Block, type DoorDef } from '../level';
 import { tex } from '../textures';
+import type { ElevatorCar } from '../elevatorCar';
 
 /** 桌子群：x 範圍 × 兩排桌子 */
 const CLUSTER_X: Array<[number, number]> = [
@@ -86,7 +87,12 @@ const DOORS: Record<string, DoorDef> = {
   toI: { id: 'toI', cells: [[7, -22], [7, -21]], x: 7.5, z: -21, alongX: false },
 };
 
+/** A 電梯廳南牆兩台電梯的門中央（x） */
+export const A_ELEVATORS = [9.5, 13.5];
+
 export class Level12 extends Level {
+  /** A 電梯廳的兩台電梯車廂 */
+  readonly aCars: ElevatorCar[] = [];
   /** 小穎座位的螢幕（演出用） */
   playerScreen!: THREE.Mesh;
   copierMat!: THREE.MeshLambertMaterial;
@@ -117,9 +123,19 @@ export class Level12 extends Level {
     // I 電梯廳北牆的員工電梯（過關）：牆裡挖一台車廂
     const exit = { x: 3.5, z: -26, facing: 's' as const };
     const car = this.planCar(exit);
+    // A 電梯廳南牆的兩台（序章：搭進去、停電、門打開還是 12 樓）
+    const aSpots = A_ELEVATORS.map((x) => ({ x, z: this.ZMAX - 1, facing: 'n' as const }));
+    const aOk = aSpots.map((sp) => this.planCar(sp));
     this.buildMeshes();
     if (car) this.exitCar = this.addCar(exit);
     else this.elevatorDoor(3.5, -25.99, 's');
+    aSpots.forEach((sp, i) => {
+      if (aOk[i]) this.aCars.push(this.addCar(sp));
+      else {
+        this.wallPlane(tex.elevator, 2, 2.4, sp.x, 1.2, this.ZMAX - 1 - 0.01, 'n');
+        this.wallPlane(this.glow(tex.elevPanel, 0.9), 0.7, 0.3, sp.x, 2.65, this.ZMAX - 1 - 0.015, 'n');
+      }
+    });
   }
 
   private buildGrid(): void {
@@ -261,11 +277,6 @@ export class Level12 extends Level {
     this.clockMesh(36.5, 1.1, 's'); // 打卡鐘 #1（茶水間北牆）
 
     // 電梯門（A 南牆）、樓層顯示、呼叫鈕、公司招牌、盆栽
-    for (const ex of [9, 13]) {
-      this.wallPlane(tex.elevator, 2, 2.4, ex, 1.2, this.ZMAX - 1 - 0.01, 'n');
-      this.wallPlane(this.glow(tex.elevPanel, 0.9), 0.7, 0.3, ex, 2.65, this.ZMAX - 1 - 0.015, 'n');
-    }
-    this.wallPlane(this.glow(tex.callButton, 0.5), 0.22, 0.4, 11, 1.25, this.ZMAX - 1 - 0.015, 'n');
     this.wallPlane(this.glow(tex.logo, 0.25), 3, 1.1, 24, 1.7, this.ZMAX - 1 - 0.015, 'n');
     for (const [x, z] of PLANTS) this.plant(x + 0.5, z + 0.5);
     this.wallPlane(tex.board, 1.8, 1.2, 20, 1.5, 16.01, 's');
