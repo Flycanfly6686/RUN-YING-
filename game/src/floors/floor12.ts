@@ -1,7 +1,8 @@
 // 12F 開放辦公區：序章（燈亮）→ 停電 → 第 1 層（關卡文件 §3–§6）→ 頭目陳組長 → 樓梯間
 import * as THREE from 'three';
 import { Game, type GameCallbacks, type Checkpoint, type PickupKind, type Interactable, wait } from '../game';
-import { Level12, REGION, H_ROOM } from '../levels/level12';
+import { Level12, REGION, H_ROOM, A_ELEVATORS } from '../levels/level12';
+import type { ElevatorCar } from '../elevatorCar';
 import type { Enemy, EnemyDef } from '../enemy';
 import { ChenBoss } from '../boss';
 import { ChairSpider } from '../horrors';
@@ -59,7 +60,7 @@ const PROLOGUE_ONLY: EnemyDef[] = [
 const BYE_LINES = ['掰掰，保重喔。', '下次見。', '我們會想你的。', '……', '路上小心。', '小穎，你真的要走喔？'];
 
 const CHECKPOINTS: Record<string, Checkpoint> = {
-  l1_start: { x: 9, z: 21.6, yaw: 0 },
+  l1_start: { x: 9.5, z: 21.6, yaw: 0 },
   l1_clock_1: { x: 36.5, z: 2.4, yaw: Math.PI },
   l1_clock_2: { x: 11.5, z: -14.2, yaw: Math.PI },
   // 打贏陳組長後自動存檔（面向西邊的樓梯間門）
@@ -310,17 +311,20 @@ export class Floor12 extends Game {
       act: () => this.openNote('歡送卡', '12F 全體同仁',
         '小穎：<br>謝謝你這三年的付出！<br>我們會想你的。<br><b>永遠。</b><br><br><i>（每個人的簽名，筆跡都一模一樣。）</i>'),
     });
-    for (const ex of [9, 13]) {
+    A_ELEVATORS.forEach((ex, i) => {
+      const car = this.lv.aCars[i];
+      const at = car ? car.frame.toWorld(0, 0.8) : { x: ex, z: 22.2 };
       add({
-        id: `elevator_${ex}`, x: ex, z: 22.2, r: 1.4,
-        label: () => (isPro() ? '搭電梯（1F）' : '電梯'),
+        id: `elevator_${i}`, ...at, r: 1.4,
+        label: () => (this.trip ? null : isPro() ? '搭電梯（1F）' : '電梯'),
         act: () => {
           if (!isPro()) return this.ui.subtitle('電梯維護中。', '面板');
           if (!this.triggers.has('p_pickup')) return this.ui.subtitle('（抽屜還沒收拾。）');
-          void this.blackout();
+          if (car) this.prologueLift(car);
+          else void this.blackout();
         },
       });
-    }
+    });
     add({
       id: 'pantry_door', x: 27.6, z: 11, r: 1.4,
       label: () => (this.level.lockedDoors.has('pantry') ? '茶水間' : null),
@@ -436,6 +440,46 @@ export class Floor12 extends Game {
     }, 1500);
   }
 
+  /** 序章結束：電梯門打開、走進去、門關上，廣播、停電，門再打開——還是 12 樓（不轉場） */
+  private prologueLift(car: ElevatorCar): void {
+    if (this.cutscene || this.trip) return;
+    this.startTrip(
+      car,
+      { from: 1, next: 1, rideT: 6 },
+      () => void this.liftBlackout(car),
+      () => this.ui.subtitle('本電梯由小創 AI 智慧調度，為您選擇最適合的樓層。', '電梯廣播', 4),
+    );
+  }
+
+  private async liftBlackout(car: ElevatorCar): Promise<void> {
+    // 還在電梯裡、門關著：停電
+    this.ui.hint('18:00', 2.2);
+    sfx.blackout();
+    this.setPlayerScreenPopup(false);
+    car.display.set('--', 0);
+    await wait(1600);
+    this.setMode('dark');
+    this.triggers.add('l1_return');
+    this.floorBase = { ...this.stats, time: this.playTime };
+    this.saveCheckpoint('l1_start', true);
+    profile.floorsVisited = Array.from(new Set([...profile.floorsVisited, 12]));
+    saveProfile();
+    await wait(900);
+    this.endTrip();
+    car.display.set('12', 0);
+    this.arriveByElevator('stay', 'car', car);
+    await wait(900);
+    this.ui.subtitle('……門打開了。還是 12 樓。', '小穎', 4);
+    this.ui.hint(isTouch ? '按手電筒鈕開關手電筒' : 'F 鍵開關手電筒', 6);
+    this.updateObjective();
+    setTimeout(() => {
+      if (this.triggers.has('l1_hr_msg')) return;
+      this.triggers.add('l1_hr_msg');
+      this.ui.toast('人資部', '我們注意到您想離開。請留在原地，我們馬上過去。', 6);
+    }, 3500);
+  }
+
+  /** 地圖上沒有電梯車廂時的舊做法（黑畫面） */
   private async blackout(): Promise<void> {
     if (this.cutscene) return;
     this.cutscene = true;

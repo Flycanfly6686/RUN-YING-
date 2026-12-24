@@ -1655,10 +1655,15 @@ export abstract class Game {
   }
 
   /** 搭其他電梯（1F ⇄ B1）：arrive＝到站時要做的事（換樓層） */
-  protected startTrip(car: ElevatorCar, opts: TripOpts, arrive: (dest: number, pose: CarPose) => void): void {
+  protected startTrip(car: ElevatorCar, opts: TripOpts, arrive: (dest: number, pose: CarPose) => void, onSealed?: () => void): void {
     if (this.trip) return;
     const h = this.tripHost();
-    this.trip = new ElevatorTrip({ ...h, sealed: undefined, arrive }, car, opts);
+    this.trip = new ElevatorTrip({ ...h, sealed: onSealed ? () => onSealed() : undefined, arrive }, car, opts);
+  }
+
+  /** 搭完了、沒有要換樓層（12F 序章）：回到一般的遊戲 */
+  protected endTrip(): void {
+    this.trip = null;
   }
 
   private tripHost() {
@@ -1699,16 +1704,18 @@ export abstract class Game {
    * 剛換好樓層時呼叫：玩家站在還沒開門的電梯裡（pose＝在上一台車廂裡的位置、角度，對齊用）。
    * mode：'any' 有車廂就用車廂、沒有就用擋在眼前的門；'car' 只用車廂；'effect' 只用擋在眼前的門
    */
-  arriveByElevator(pose?: CarPose, mode: 'any' | 'car' | 'lift' | 'effect' = 'any'): void {
-    const car = mode === 'effect' ? null : mode === 'lift' ? this.level.liftCar : this.level.arrivalCar;
+  arriveByElevator(pose?: CarPose | 'stay', mode: 'any' | 'car' | 'lift' | 'effect' = 'any', which?: ElevatorCar): void {
+    const car = which ?? (mode === 'effect' ? null : mode === 'lift' ? this.level.liftCar : this.level.arrivalCar);
     if (car) {
-      const P = pose ?? CAR_STAND;
       const p = this.player;
-      const w = car.frame.toWorld(P.lx, P.lz);
-      p.x = w.x;
-      p.z = w.z;
-      p.yaw = car.frame.yawOut + P.yawRel;
-      p.pitch = P.pitch;
+      if (pose !== 'stay') {
+        const P = pose ?? CAR_STAND;
+        const w = car.frame.toWorld(P.lx, P.lz);
+        p.x = w.x;
+        p.z = w.z;
+        p.yaw = car.frame.yawOut + P.yawRel;
+        p.pitch = P.pitch;
+      }
       car.setDoors(0);
       idleScreen(car, this.floor, true, car !== this.level.liftCar || this.floor !== 6);
       this.arriving = { car, t: 0, away: 0, closeT: -1, sound: false };
