@@ -201,9 +201,13 @@ export abstract class Game {
   /** 用空白鍵關掉筆記時，同一下按鍵不要變成跳躍 */
   /** 突然倒塌的天花板 */
   protected readonly collapses: Collapses;
+  /** 關掉筆記的那一下按鍵，不要又觸發互動（不然看得到的告示、電梯螢幕會馬上再打開） */
+  private interactLockUntil = 0;
   protected readonly onModalClosed = (): void => {
     this.closeNote = null;
     this.input.consume('jump');
+    this.input.consume('interact');
+    this.interactLockUntil = performance.now() + 300;
     if (this.cursorFree) {
       this.cursorFree = false;
       this.cb.setCursor?.(false);
@@ -2358,7 +2362,8 @@ export abstract class Game {
       }
     }
     this.currentPrompt = best;
-    if (best && this.input.consume('interact')) best.act();
+    const locked = performance.now() < this.interactLockUntil;
+    if (best && this.input.consume('interact') && !locked) best.act();
     else this.input.consume('interact');
   }
 
