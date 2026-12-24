@@ -48,6 +48,9 @@ interface Summon {
 }
 const SUMMON_TIME = 1.3;
 const SUMMON_FADE = 0.8;
+const ARRIVAL_FRUSTUM = new THREE.Frustum();
+const ARRIVAL_M = new THREE.Matrix4();
+const ARRIVAL_BOX = new THREE.Box3();
 
 interface Impact {
   mesh: THREE.Mesh;
@@ -1586,12 +1589,82 @@ export abstract class Game {
   }
   murals: Array<{ x: number; z: number; dread: number; subject: number }> | null = null;
 
+  // ───────────────────── 搭電梯到站（不轉場） ─────────────────────
+  /** 到站時擋在眼前的電梯門＋車廂前牆：門滑開就是這一層，沒有黑畫面 */
+  private arrival: { group: THREE.Group; doorL: THREE.Mesh; doorR: THREE.Mesh; t: number; x: number; z: number; fx: number; fz: number; opened: boolean } | null = null;
+
+  /** 剛換好樓層時呼叫：玩家站在「還沒開門的電梯裡」，門在 dist 公尺前面 */
+  arriveByElevator(dist = 1.1): void {
+    this.clearArrival();
+    const p = this.player;
+    const f = p.forward();
+    const g = new THREE.Group();
+    g.position.set(p.x + f.x * dist, p.y, p.z + f.z * dist);
+    g.rotation.y = p.yaw;
+    const doorMat = new THREE.MeshBasicMaterial({ map: tex.elevator, color: 0x7e8186 });
+    const wallMat = new THREE.MeshBasicMaterial({ color: 0x2a2d30 });
+    const mk = (mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z = 0): THREE.Mesh => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, y, z);
+      g.add(m);
+      return m;
+    };
+    // 門片（左右各一片，跟車廂裡的門一樣大）
+    const doorL = mk(doorMat, 1, 2.26, 0.05, -0.5, 1.13);
+    const doorR = mk(doorMat, 1, 2.26, 0.05, 0.5, 1.13);
+    // 車廂前牆：門的兩側、門的上方（門滑進牆裡）
+    mk(wallMat, 1.4, 3, 0.04, -1.7, 1.5, 0.05);
+    mk(wallMat, 1.4, 3, 0.04, 1.7, 1.5, 0.05);
+    mk(wallMat, 2, 0.74, 0.04, 0, 2.63, 0.05);
+    this.scene.add(g);
+    this.arrival = { group: g, doorL, doorR, t: 0, x: g.position.x, z: g.position.z, fx: f.x, fz: f.z, opened: false };
+    p.frozen = true;
+  }
+
+  private clearArrival(): void {
+    const a = this.arrival;
+    if (!a) return;
+    this.scene.remove(a.group);
+    a.group.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        o.geometry.dispose();
+        (o.material as THREE.Material).dispose();
+      }
+    });
+    this.arrival = null;
+  }
+
+  private updateArrival(dt: number): void {
+    const a = this.arrival;
+    if (!a) return;
+    a.t += dt;
+    // 停一下 → 門往兩邊滑開（跟電梯車廂的開門一樣 1.1 秒）
+    const u = Math.min(1, Math.max(0, (a.t - 0.35) / 1.1));
+    if (a.t >= 0.35 && !a.opened) {
+      a.opened = true;
+      sfx.elevatorDoor();
+    }
+    a.doorL.position.x = -0.5 - u * 0.96;
+    a.doorR.position.x = 0.5 + u * 0.96;
+    if (u > 0.7 && this.player.frozen && !this.cutscene) this.player.frozen = false;
+    if (u < 1) return;
+    // 門開好了：走出門口，或是轉頭不看它的時候，車廂前牆就收掉（看不到它消失）
+    const p = this.player;
+    const past = (p.x - a.x) * a.fx + (p.z - a.z) * a.fz > -0.05;
+    const cam = this.camera;
+    cam.updateMatrixWorld();
+    ARRIVAL_FRUSTUM.setFromProjectionMatrix(ARRIVAL_M.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    const seen = ARRIVAL_FRUSTUM.intersectsBox(ARRIVAL_BOX.setFromObject(a.group));
+    if (past || !seen) this.clearArrival();
+  }
+
   update(rawDt: number): void {
     if (!this.murals) {
       const cp = this.checkpoints[this.startCheckpoint];
       const [lo, hi] = this.muralDread();
       this.murals = this.level.placeMurals(cp.x, cp.z, lo, hi, this.floor * 31 + 7, 10);
     }
+    this.updateArrival(rawDt);
     if (this.closeNote) {
       // 筆記開著時遊戲暫停；左鍵／互動鍵也能關閉（販賣機的 E 是「購買」，由介面處理）
       const shop = this.ui.shopOpen || this.ui.bagOpen;
@@ -2414,6 +2487,7 @@ export abstract class Game {
   }
 
   dispose(): void {
+    this.clearArrival();
     sfx.stopHum();
     this.level.dispose();
     this.enemies.forEach((e) => e.dispose());

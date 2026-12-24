@@ -1,4 +1,5 @@
-// 過關的電梯：走進車廂 → 門關上 → 一路往下（螢幕：上一層的績效考核表 → 下一層介紹）→ 到站開門 → 下一層
+// 過關的電梯：走到電梯前「叮」門打開 → 走進車廂 → 門關上 → 一路往下（螢幕：上一層的績效考核表 → 下一層介紹）
+// → 到站「叮」、轉身面向門 → 直接換成下一層（門在下一層才滑開，中間沒有黑畫面）
 // 車廂裡可以自由走動；西牆低處的維修面板藏著 B1 的按鈕（只有往 1F 的那一趟按得下去）
 import { Game, type GameCallbacks, type Checkpoint, type FloorClearInfo } from '../game';
 import { LevelElevator, CAR } from '../levels/levelElevator';
@@ -26,11 +27,16 @@ const CHECKPOINTS: Record<string, Checkpoint> = {
   hall: { x: 3.5, z: 6.6, yaw: 0 },
 };
 
-type Phase = 'board' | 'closing' | 'ride' | 'arrive' | 'done';
+type Phase = 'opening' | 'board' | 'closing' | 'ride' | 'arrive' | 'done';
 /** 開關門要幾秒 */
 const DOOR_T = 1.1;
 /** 搭多久（秒） */
 const RIDE_T = 15;
+/** 到站後轉身面向門要幾秒 */
+const ARRIVE_T = 0.9;
+/** 到站時站的位置：門正前方（離門 ARRIVE_DIST 公尺） */
+export const ARRIVE_DIST = 1.15;
+const ARRIVE_SPOT = { x: (CAR.x0 + CAR.x1) / 2, z: CAR.z1 + 0.06 - ARRIVE_DIST };
 
 export interface RideInfo {
   /** 剛打完的那層（績效考核表） */
@@ -53,7 +59,7 @@ export class ElevatorRide extends Game {
   protected override fogColor = 0x0a0b0e;
   protected override fogFar = 30;
   readonly lv: LevelElevator;
-  private phase: Phase = 'board';
+  private phase: Phase = 'opening';
   private t = 0;
   private inside = 0;
   private dest: number;
@@ -67,6 +73,7 @@ export class ElevatorRide extends Game {
   private braked = false;
   private dropSaid = false;
   private carColor = 0xffffff;
+  private arriveFrom: { x: number; z: number; yaw: number; pitch: number } | null = null;
 
   constructor(ui: UI, input: Input, cb: GameCallbacks, private ride: RideInfo) {
     super(ui, input, cb, new LevelElevator());
@@ -74,7 +81,8 @@ export class ElevatorRide extends Game {
     this.dest = ride.next;
     this.lv.drawHallSign(ride.from.name);
     this.lv.display.set(LABEL[ride.from.floor - 1], 0);
-    this.lv.setDoors(1);
+    // 剛從上一層走過來：門還關著，「叮」一聲才打開
+    this.lv.setDoors(0);
     this.drawPanel();
     this.drawService();
     this.buildInteractables();
@@ -188,13 +196,13 @@ export class ElevatorRide extends Game {
   }
 
   protected updateObjective(): void {
-    if (this.phase === 'board') this.ui.objective(this.inCar() ? '電梯會自動關門（也可以按門旁的按鈕）' : '走進電梯');
+    if (this.phase === 'board' || this.phase === 'opening') this.ui.objective(this.inCar() ? '電梯會自動關門（也可以按門旁的按鈕）' : '走進電梯');
     else if (this.phase === 'arrive' || this.phase === 'done') this.ui.objective(`到了：${NAME[this.dest - 1]}`);
     else this.ui.objective(`前往 ${NAME[this.dest - 1]}`);
   }
 
   protected objectiveTarget(): { x: number; y: number; z: number } | null {
-    return this.phase === 'board' && !this.inCar() ? { x: 4, y: 1.2, z: 2.5 } : null;
+    return (this.phase === 'board' || this.phase === 'opening') && !this.inCar() ? { x: 4, y: 1.2, z: 2.5 } : null;
   }
 
   protected override updateFloor(dt: number): void {
@@ -203,6 +211,17 @@ export class ElevatorRide extends Game {
     if (this.b1Flash > 0) this.drawService();
     const L = this.lv;
     switch (this.phase) {
+      case 'opening': {
+        const u = Math.min(1, Math.max(0, (this.t - 0.4) / DOOR_T));
+        if (this.t >= 0.4 && this.t - dt < 0.4) sfx.elevatorDoor();
+        L.setDoors(u);
+        if (u >= 1) {
+          this.phase = 'board';
+          this.t = 0;
+          this.updateObjective();
+        }
+        break;
+      }
       case 'board': {
         const was = this.inside > 0;
         this.inside = this.inCar() ? this.inside + dt : 0;
@@ -256,14 +275,26 @@ export class ElevatorRide extends Game {
           L.drawHallSign(NAME[this.dest - 1]);
           if (this.dest === 7) L.hallLight.color.setHex(0x7aff9a);
           this.updateObjective();
-          setTimeout(() => sfx.elevatorDoor(), 500);
+          // 到站：站到門前、面向門（門不在這裡開，到了下一層才開）
+          this.player.frozen = true;
+          this.closeModal();
+          this.arriveFrom = { x: this.player.x, z: this.player.z, yaw: this.player.yaw, pitch: this.player.pitch };
         }
         break;
       }
       case 'arrive': {
-        const u = Math.min(1, Math.max(0, (this.t - 0.5) / DOOR_T));
-        L.setDoors(u);
-        if (this.t > 0.5 + DOOR_T + 0.9) {
+        const a = this.arriveFrom!;
+        const k = Math.min(1, this.t / ARRIVE_T);
+        const e = k * k * (3 - 2 * k);
+        const p = this.player;
+        p.x = a.x + (ARRIVE_SPOT.x - a.x) * e;
+        p.z = a.z + (ARRIVE_SPOT.z - a.z) * e;
+        let dy = (Math.PI - a.yaw) % (Math.PI * 2);
+        if (dy > Math.PI) dy -= Math.PI * 2;
+        if (dy < -Math.PI) dy += Math.PI * 2;
+        p.yaw = a.yaw + dy * e;
+        p.pitch = a.pitch * (1 - e);
+        if (this.t > ARRIVE_T + 0.15) {
           this.phase = 'done';
           this.finish();
         }
@@ -494,6 +525,6 @@ export class ElevatorRide extends Game {
   }
 
   protected override updateFloorEffects(_dt: number): void {
-    if (this.phase === 'board' || this.phase === 'closing') this.drawScreen();
+    if (this.phase === 'opening' || this.phase === 'board' || this.phase === 'closing') this.drawScreen();
   }
 }
