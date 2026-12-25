@@ -17,7 +17,7 @@ import { isTouch } from '../input';
 
 const CHECKPOINTS: Record<string, Checkpoint> = {
   l2_start: { x: X(31.5), z: 5.5, yaw: Math.PI },
-  l2_clock_1: { x: X(28.5), z: 12.2, yaw: 0 },
+  l2_clock_1: { x: X(33) + 0.5, z: 12.2, yaw: 0 },
   l2_clock_2: { x: X(15.5), z: 12.2, yaw: 0 },
   l2_boss: { x: X(12.5), z: 7.5, yaw: Math.PI / 2 },
 };
