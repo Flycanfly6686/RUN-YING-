@@ -6,7 +6,7 @@ import './style.css';
 import coverUrl from '../素材庫/Gemini_Generated_Image_b9b329b161d9b29e.jpeg';
 import * as THREE from 'three';
 import { UI, type SlotInfo } from './ui';
-import { Input, isTouch } from './input';
+import { Input, isTouch, type Action } from './input';
 import type { Game, FloorClearInfo, GameCallbacks } from './game';
 import { makeFloor, FLOOR_COUNT } from './floors';
 import { ElevatorRide } from './floors/elevator';
@@ -34,6 +34,13 @@ const INTERNAL_H = 270;
 const ui = new UI(uiRoot);
 const input = new Input(canvas);
 if (isTouch) input.buildTouchControls(ui.touchRoot);
+ui.onHudButton = (a) => {
+  if (a === 'pause') {
+    if (state === 'playing') pause();
+    return;
+  }
+  input.press(a as Action);
+};
 input.onAutoToggle = (on) => ui.hint(on ? '自動攻擊：開（準星對到敵人就會攻擊）' : '自動攻擊：關', 2);
 document.body.classList.toggle('touch-mode', isTouch);
 ui.onClearData = () => {

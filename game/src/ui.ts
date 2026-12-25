@@ -6,6 +6,13 @@ import { isTouch } from './input';
 import { ViewModel } from './viewmodel';
 import { WEAPONS, type WeaponId } from './weapons';
 
+/** 電腦版右上角按鈕的圖示（跟手機版的觸控按鈕同一套） */
+const pcIc = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const PC_ICON = {
+  light: pcIc('<path d="M8 3h8l-1 6H9z"/><path d="M9 9v11h6V9"/><path d="M12 13v3"/>'),
+  bag: pcIc('<path d="M6 8h12l-1 13H7z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/><path d="M9 13h6"/>'),
+};
+
 /** 背包用的武器小圖示（線條 SVG） */
 const wic = (d: string) => `<svg viewBox="0 0 48 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">${d}</svg>`;
 const WEAPON_ICON: Partial<Record<WeaponId, string>> = {
@@ -125,6 +132,11 @@ export class UI {
         <div class="melee-list"></div>
       </div>
       <div class="tracker"><canvas width="128" height="128"></canvas><span class="trk-range">25m</span></div>
+      <div class="pc-keys">
+        <button data-a="pause" title="暫停（Esc）">❚❚<i>Esc</i></button>
+        <button data-a="flashlight" title="手電筒（F）">${PC_ICON.light}<i>F</i></button>
+        <button data-a="bag" title="背包（B）">${PC_ICON.bag}<i>B</i></button>
+      </div>
       <div class="paypop"></div>
       <div class="dmg"></div>
       <div class="toner"></div>
@@ -132,6 +144,13 @@ export class UI {
       <div class="bossbar hidden"><div class="boss-name"></div><div class="boss-track"><div class="boss-fill"></div></div></div>
       <div class="floorcard"><div class="fc-floor"></div><div class="fc-name"></div></div>`;
     root.appendChild(this.hud);
+    // 電腦版右上角那排按鈕（跟手機版同一個位置）：顯示按鍵，滑鼠沒鎖定時也點得到
+    this.hud.querySelectorAll<HTMLButtonElement>('.pc-keys button').forEach((b) =>
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.onHudButton?.(b.dataset.a!);
+      }),
+    );
     this.screen = el('div', 'screen hidden');
     root.appendChild(this.screen);
     this.fadeEl = el('div', 'fade');
@@ -748,6 +767,9 @@ export class UI {
   }
 
   // ───────────────────── HUD ─────────────────────
+  /** 右上角按鈕被點了（暫停、手電筒、背包） */
+  onHudButton?: (action: string) => void;
+
   setHudVisible(v: boolean): void {
     this.hud.classList.toggle('hidden', !v);
     this.hudOn = v;
