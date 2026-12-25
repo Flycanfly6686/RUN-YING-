@@ -36,7 +36,7 @@ export class Sales extends Enemy {
       this.timer -= dt;
       if (this.timer <= 0) {
         host.shoot?.(this.x, this.y + 1.35, this.z, 8, 9.5, this.deathCause, 'card');
-        sfx.swing();
+        sfx.at(this.x, this.z, () => sfx.swing());
         this.state = 'chase';
         this.throwCd = 1.5 + Math.random() * 0.6;
       }

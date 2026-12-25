@@ -132,6 +132,8 @@ export interface GameCallbacks {
   onRideEnd?: (dest: number, carry: SaveData, pose?: CarPose) => void;
   /** 搭電梯換樓層（1F ⇄ B1）：carry.checkpoint 'next' 表示從頭開始，否則讀檔 */
   onSwitchFloor?: (level: number, carry: SaveData, pose?: CarPose) => void;
+  /** 電梯門關好了：在背景先蓋好要去的那一層 */
+  onPrepare?: (level: number) => void;
   /** 販賣機：放開滑鼠鎖定讓游標可以點（false＝鎖回去） */
   setCursor?: (free: boolean) => void;
 }
@@ -709,6 +711,16 @@ export abstract class Game {
   protected setMode(mode: 'prologue' | 'dark'): void {
     this.mode = mode;
     if (mode === 'dark') {
+      this.applyDarkLook();
+      sfx.startHum();
+      sfx.humLevel(1);
+    }
+    this.applyBrightness();
+  }
+
+  /** 停電後的樣子（霧、補光、燈），不含聲音 */
+  private applyDarkLook(): void {
+    {
       this.scene.background = new THREE.Color(this.fogColor);
       this.scene.fog = new THREE.Fog(this.fogColor, 4, this.fogFar + 8);
       // 上亮下暗的補光：牆面、桌子才看得出形狀
@@ -718,10 +730,19 @@ export abstract class Game {
       this.level.ceilingLightMat.emissiveIntensity = 0;
       this.level.exitSignMat.emissiveIntensity = 1;
       for (const e of this.enemies) e.glowEyes = true;
-      sfx.startHum();
-      sfx.humLevel(1);
     }
-    this.applyBrightness();
+  }
+
+  /**
+   * 搭電梯時在背景先蓋好下一層用：先套上停電後的樣子（霧、燈光會影響材質編譯），
+   * 讓到站時不用再編譯。不放聲音、不動介面
+   */
+  prepareOffscreen(): void {
+    if (this.floor !== 1) {
+      this.applyDarkLook();
+      this.applyBrightness();
+    }
+    this.summonLightPool();
   }
 
   protected applyBrightness(): void {
@@ -1682,6 +1703,9 @@ export abstract class Game {
         sfx.stopHum();
         writeSave(this.tripCarry(dest));
       },
+      prepare: (dest: number) => {
+        if (dest !== this.floor) this.cb.onPrepare?.(dest);
+      },
       arrive: (dest: number, pose: CarPose) => this.cb.onRideEnd?.(dest, this.tripCarry(dest), pose),
     };
   }
@@ -1845,6 +1869,9 @@ export abstract class Game {
     return 'carpet';
   }
 
+  /** 某個位置跟玩家之間有沒有牆（怪物的聲音隔牆會變悶） */
+  private readonly earBlocked = (x: number, z: number): boolean => !this.level.lineOfSight(this.player.x, this.player.z, x, z);
+
   /** 聲音的空間：電梯裡很小、1F 大廳很空、B1 是水泥 */
   private updateSoundSpace(): void {
     const p = this.player;
@@ -1853,13 +1880,18 @@ export abstract class Game {
     sfx.setRoom(room);
   }
 
+  /** 牆上的壁畫（第一幀才放；換樓層前也可以先放，讓材質先編譯） */
+  ensureMurals(): void {
+    if (this.murals) return;
+    const cp = this.checkpoints[this.startCheckpoint];
+    const [lo, hi] = this.muralDread();
+    this.murals = this.level.placeMurals(cp.x, cp.z, lo, hi, this.floor * 31 + 7, 10);
+  }
+
   update(rawDt: number): void {
-    if (!this.murals) {
-      const cp = this.checkpoints[this.startCheckpoint];
-      const [lo, hi] = this.muralDread();
-      this.murals = this.level.placeMurals(cp.x, cp.z, lo, hi, this.floor * 31 + 7, 10);
-    }
+    this.ensureMurals();
     this.updateSoundSpace();
+    sfx.setListener(this.player.x, this.player.z, this.player.yaw, this.earBlocked);
     if (!this.carsReady) {
       this.carsReady = true;
       this.summonLightPool();
@@ -2779,10 +2811,13 @@ export abstract class Game {
     }
   }
 
-  dispose(): void {
+  /** audio＝false：背景先蓋好、沒用到的那一層（不要停掉現在正在響的聲音） */
+  dispose(audio = true): void {
     this.clearArrival();
-    sfx.liftStop(true);
-    sfx.stopHum();
+    if (audio) {
+      sfx.liftStop(true);
+      sfx.stopHum();
+    }
     this.level.dispose();
     this.enemies.forEach((e) => e.dispose());
     this.scene.traverse((o) => {

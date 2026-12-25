@@ -26,6 +26,10 @@ class Sfx {
   private master: GainNode | null = null;
   /** 世界的聲音都從這裡進：一份乾的、一份送進房間殘響 */
   private world: GainNode | null = null;
+  /** 三種聲音各一條（設定裡分開調音量），都接到 world */
+  private sfxBus: GainNode | null = null;
+  private ambBus: GainNode | null = null;
+  private voxBus: GainNode | null = null;
   /** 介面的聲音（選單、打卡機嗶、通知）：乾乾淨淨，不加殘響 */
   private uiBus: GainNode | null = null;
   private roomVerb: ConvolverNode | null = null;
@@ -34,6 +38,11 @@ class Sfx {
   private irCache = new Map<Room, AudioBuffer>();
   /** 「耳朵」：受傷時整個世界悶一下 */
   private hearing: BiquadFilterNode | null = null;
+  /** 聽的人（玩家）的位置、面向；中間有沒有牆擋著 */
+  private ear = { x: 0, z: 0, yaw: 0 };
+  private blocked: ((x: number, z: number) => boolean) | null = null;
+  /** sfx.at() 期間：聲音都從這條（有方向、可能隔著牆）出去 */
+  private spatial: AudioNode | null = null;
   /** 比較長、偏低頻的雜訊（環境音用，1 秒的雜訊一直循環聽得出來） */
   private brownBuf: AudioBuffer | null = null;
   private noiseBuf: AudioBuffer | null = null;
@@ -73,6 +82,10 @@ class Sfx {
       this.world.connect(this.roomVerb).connect(this.roomWet).connect(this.master);
       this.uiBus = ctx.createGain();
       this.uiBus.connect(this.master);
+      this.sfxBus = ctx.createGain();
+      this.ambBus = ctx.createGain();
+      this.voxBus = ctx.createGain();
+      for (const b of [this.sfxBus, this.ambBus, this.voxBus]) b.connect(this.world);
       const len = ctx.sampleRate * 1;
       this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
       const data = this.noiseBuf.getChannelData(0);
@@ -99,6 +112,38 @@ class Sfx {
 
   applyVolume(): void {
     if (this.master) this.master.gain.value = this.muted ? 0 : settings.master / 100;
+    if (this.sfxBus) this.sfxBus.gain.value = settings.sfxVol / 100;
+    if (this.ambBus) this.ambBus.gain.value = settings.ambVol / 100;
+    if (this.voxBus) this.voxBus.gain.value = settings.voiceVol / 100;
+  }
+
+  // ───────────────────── 有方向的聲音 ─────────────────────
+  /** 每幀由遊戲更新：玩家在哪、面向哪、某個位置跟玩家之間有沒有牆 */
+  setListener(x: number, z: number, yaw: number, blocked: (x: number, z: number) => boolean): void {
+    this.ear.x = x;
+    this.ear.z = z;
+    this.ear.yaw = yaw;
+    this.blocked = blocked;
+  }
+
+  /**
+   * 這個聲音從 (x, z) 傳來：依方向分左右、中間有牆就悶掉。
+   * 例：sfx.at(e.x, e.z, () => sfx.skitter(0.8))（音量大小還是由呼叫的人依距離決定）
+   */
+  at(x: number, z: number, play: () => void): void {
+    if (!this.ctx || this.spatial) return play();
+    const dx = x - this.ear.x;
+    const dz = z - this.ear.z;
+    const d = Math.hypot(dx, dz);
+    // 右手邊是正：面向 (-sin, -cos)，右邊 (cos, -sin)
+    const pan = d > 0.3 ? ((dx * Math.cos(this.ear.yaw) - dz * Math.sin(this.ear.yaw)) / d) * 0.85 : 0;
+    const wall = d > 0.5 && !!this.blocked?.(x, z);
+    this.spatial = this.voiceBus(pan, wall, 4, 'sfx');
+    try {
+      play();
+    } finally {
+      this.spatial = null;
+    }
   }
 
   // ───────────────────── 空間殘響 ─────────────────────
@@ -189,7 +234,7 @@ class Sfx {
     if (slideTo !== undefined) osc.frequency.exponentialRampToValueAtTime(Math.max(1, slideTo), t + dur);
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    osc.connect(g).connect(dest ?? this.world ?? this.master);
+    osc.connect(g).connect(dest ?? this.spatial ?? this.sfxBus ?? this.master);
     osc.start(t);
     osc.stop(t + dur + 0.02);
   }
@@ -208,7 +253,7 @@ class Sfx {
     const g = ctx.createGain();
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(f).connect(g).connect(dest ?? this.world ?? this.master);
+    src.connect(f).connect(g).connect(dest ?? this.spatial ?? this.sfxBus ?? this.master);
     src.start(t, Math.random() * 0.5);
     src.stop(t + dur + 0.02);
   }
@@ -481,7 +526,7 @@ class Sfx {
     if (!ctx || !this.master || vol <= 0.02) return;
     const pn = ctx.createStereoPanner();
     pn.pan.value = Math.max(-1, Math.min(1, pan));
-    pn.connect(this.world ?? this.master);
+    pn.connect(this.sfxBus ?? this.master);
     const v = Math.min(1, vol) * (running ? 1.15 : 1);
     if (!muffled) this.noise(0.025, 0.3 * v, 3000, 4, 0, 'bandpass', pn); // 鞋跟
     this.noise(0.06, 0.32 * v, muffled ? 500 : 1100, 2, 0.005, 'bandpass', pn);
@@ -490,12 +535,12 @@ class Sfx {
   }
   // ───────────────────── 怪物的存在感：喘氣、笑聲（分左右、隔牆變悶） ─────────────────────
   /** 一條「從某個方向傳來」的聲音線路；用完自己斷開 */
-  private voiceBus(pan: number, muffled: boolean, life: number): AudioNode | null {
+  private voiceBus(pan: number, muffled: boolean, life: number, cat: 'sfx' | 'amb' | 'voice' = 'voice'): AudioNode | null {
     const ctx = this.ctx;
     if (!ctx || !this.master) return null;
     const pn = ctx.createStereoPanner();
     pn.pan.value = Math.max(-1, Math.min(1, pan));
-    pn.connect(this.master);
+    pn.connect((cat === 'sfx' ? this.sfxBus : cat === 'amb' ? this.ambBus : this.voxBus) ?? this.master);
     let input: AudioNode = pn;
     if (muffled) {
       const lp = ctx.createBiquadFilter();
@@ -899,7 +944,7 @@ class Sfx {
     const gain = ctx.createGain();
     gain.gain.value = 0;
     gain.gain.linearRampToValueAtTime(1, t + 1.2);
-    gain.connect(this.world);
+    gain.connect(this.ambBus ?? this.world);
     const nodes: AudioScheduledSourceNode[] = [];
     // 井道的風
     const air = ctx.createBufferSource();
@@ -1080,7 +1125,7 @@ class Sfx {
     const gain = ctx.createGain();
     gain.gain.value = 0;
     gain.gain.linearRampToValueAtTime(BED, t + 2.5);
-    gain.connect(this.world);
+    gain.connect(this.ambBus ?? this.world);
     const nodes: AudioScheduledSourceNode[] = [];
     // 空調
     const air = ctx.createBufferSource();
@@ -1171,7 +1216,7 @@ class Sfx {
   private distantEvent(): void {
     const pan = Math.random() * 1.8 - 0.9;
     const v = (0.5 + Math.random() * 0.5) * 1.6;
-    const bus = this.voiceBus(pan, true, 3);
+    const bus = this.voiceBus(pan, true, 3, 'amb');
     if (!bus) return;
     const k = Math.random();
     if (k < 0.2) {
@@ -1227,7 +1272,7 @@ class Sfx {
       f.type = 'lowpass';
       const gain = ctx.createGain();
       gain.gain.value = 0;
-      src.connect(f).connect(gain).connect(this.master);
+      src.connect(f).connect(gain).connect(this.ambBus ?? this.master);
       src.start();
       this.rainNode = { src, f, gain };
     }

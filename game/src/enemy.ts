@@ -199,7 +199,7 @@ export class Enemy {
     if (this.state !== 'seated') return;
     this.state = 'rising';
     this.timer = ENEMY.riseTime;
-    sfx.rise();
+    sfx.at(this.x, this.z, () => sfx.rise());
   }
 
   /** 被吵醒（接線生的尖叫）：只有本來就會起身的人（劇情 NPC 不會） */
@@ -290,7 +290,7 @@ export class Enemy {
         this.skitterT -= dt;
         if (this.skitterT <= 0 && dist < 9) {
           this.skitterT = 0.18 + Math.random() * 0.15;
-          sfx.skitter(1 - dist / 9);
+          sfx.at(this.x, this.z, () => sfx.skitter(1 - dist / 9));
         }
         return;
       }
@@ -313,7 +313,7 @@ export class Enemy {
         for (let i = 0; i < n; i++) this.stepToward(1, d / n, level, host.playerField, p);
         this.gaitFrame = 1 - this.gaitFrame;
         this.jerkT = 0.07;
-        if (dist < 14) sfx.boneCrack(1 - dist / 14);
+        if (dist < 14) sfx.at(this.x, this.z, () => sfx.boneCrack(1 - dist / 14));
         return;
       }
       case 'tall': {
@@ -418,7 +418,7 @@ export class Enemy {
         if (host.hostile && this.def.aggro > 0 && dist < this.def.aggro) {
           if (this.standIdle && host.level.lineOfSight(this.x, this.z, p.x, p.z)) {
             this.state = 'chase';
-            sfx.rise();
+            sfx.at(this.x, this.z, () => sfx.rise());
           } else if (!this.standIdle) this.rise();
         }
         break;

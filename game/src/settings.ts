@@ -3,6 +3,10 @@
 export interface Settings {
   version: number;
   master: number; // 0–100
+  /** 分開調：音效（槍、怪物、腳步）、環境聲（整棟樓、電梯、雨）、人聲（喘氣、笑、低語） */
+  sfxVol: number;
+  ambVol: number;
+  voiceVol: number;
   sensitivity: number; // 0–100（水平）
   sensitivityY: number; // 0–100（垂直）
   brightness: number; // 0–100
@@ -22,6 +26,9 @@ const SETTINGS_VERSION = 1;
 export const DEFAULT_SETTINGS: Settings = {
   version: SETTINGS_VERSION,
   master: 70,
+  sfxVol: 100,
+  ambVol: 100,
+  voiceVol: 100,
   sensitivity: 50,
   sensitivityY: 50,
   brightness: 50,

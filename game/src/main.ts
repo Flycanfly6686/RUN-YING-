@@ -214,13 +214,40 @@ function continueGame(): void {
 }
 
 function createGame(floor: number): void {
+  // 搭電梯時已經在背景蓋好的那一層：直接拿來用（到站不卡頓）
+  const ready = prebuilt && prebuilt.floor === floor ? prebuilt.game : null;
+  if (prebuilt && !ready) prebuilt.game.dispose(false);
+  prebuilt = null;
   disposeGame();
-  game = makeFloor(floor, ui, input, gameCallbacks());
+  game = ready ?? makeFloor(floor, ui, input, gameCallbacks());
   resize();
 }
 
+/** 搭電梯時在背景先蓋好的下一層 */
+let prebuilt: { floor: number; game: Game } | null = null;
+
+/**
+ * 電梯門關好了：趁搭電梯的這十幾秒，把要去的那一層先蓋好，
+ * 材質用非同步的方式先編譯（不會卡住畫面），到站時直接切過去
+ */
+function onPrepare(floor: number): void {
+  if (prebuilt?.floor === floor) return;
+  if (prebuilt) prebuilt.game.dispose(false);
+  prebuilt = null;
+  // 晚一點點再蓋：不要跟關門那一幀擠在一起
+  setTimeout(() => {
+    if (prebuilt?.floor === floor || !game) return;
+    const g = makeFloor(floor, ui, input, gameCallbacks());
+    g.prepareOffscreen();
+    g.camera.aspect = game.camera.aspect;
+    g.camera.updateProjectionMatrix();
+    prebuilt = { floor, game: g };
+    post.compileAsync(g.scene, g.camera).catch(() => {});
+  }, 120);
+}
+
 function gameCallbacks(): GameCallbacks {
-  return { onDeath, onEnd, setCursor, onFloorClear, onEnding, onSwitchFloor, onRideEnd };
+  return { onDeath, onEnd, setCursor, onFloorClear, onEnding, onSwitchFloor, onRideEnd, onPrepare };
 }
 
 /** 測試用：直接跳到某層時給的裝備 */
@@ -274,13 +301,44 @@ function onFloorClear(info: FloorClearInfo, carry: SaveData): void {
   });
 }
 
+/**
+ * 換到另一層，而且不卡：新的那一層先完全設定好（人放好、手電筒、壁畫），
+ * 材質用非同步的方式編譯；編譯的時候畫面還停在舊的電梯裡（關著的門），編好才切過去
+ */
+function swapWarm(floor: number, setup: (g: Game) => void): void {
+  input.clear();
+  queueMicrotask(() => {
+    const ready = prebuilt && prebuilt.floor === floor ? prebuilt.game : null;
+    if (prebuilt && !ready) prebuilt.game.dispose(false);
+    prebuilt = null;
+    const g = ready ?? makeFloor(floor, ui, input, gameCallbacks());
+    setup(g);
+    g.ensureMurals();
+    if (game) {
+      g.camera.aspect = game.camera.aspect;
+      g.camera.updateProjectionMatrix();
+    }
+    let done = false;
+    const go = () => {
+      if (done) return;
+      done = true;
+      // 舊的那一層收掉，但不要停聲音（新樓層的環境聲已經開始了）
+      if (game) game.dispose(false);
+      game = g;
+      resize();
+      enterPlay();
+    };
+    post.compileAsync(g.scene, g.camera).then(go, go);
+    setTimeout(go, 1500); // 最多等 1.5 秒
+  });
+}
+
 /** 電梯到站：下一層（或 B1），門在新的樓層才打開 */
 function onRideEnd(dest: number, carry: SaveData, pose?: CarPose): void {
   writeSave(carry);
-  swapScene(() => {
-    createGame(dest);
-    game!.startFloor(carry);
-    game!.arriveByElevator(pose);
+  swapWarm(dest, (g) => {
+    g.startFloor(carry);
+    g.arriveByElevator(pose);
   });
 }
 
@@ -289,12 +347,11 @@ function onSwitchFloor(level: number, carry: SaveData, pose?: CarPose): void {
   sfx.stopHum();
   carry.level = level;
   writeSave(carry);
-  swapScene(() => {
-    createGame(level);
-    if (carry.checkpoint === 'next') game!.startFloor(carry);
-    else game!.loadFrom(carry);
+  swapWarm(level, (g) => {
+    if (carry.checkpoint === 'next') g.startFloor(carry);
+    else g.loadFrom(carry);
     // 去 B1：從 B1 北牆的電梯出來；回 1F：從大廳左邊那台電梯出來
-    game!.arriveByElevator(pose, carry.checkpoint === 'next' ? 'any' : 'lift');
+    g.arriveByElevator(pose, carry.checkpoint === 'next' ? 'any' : 'lift');
   });
 }
 
@@ -515,6 +572,9 @@ if (new URLSearchParams(location.search).has('debug')) {
     state: () => state,
     input,
     forcePlay: backToPlay,
+    /** 測試用：回主選單、從存檔繼續 */
+    goMenu: () => goMenu(),
+    continueGame: () => continueGame(),
     /** 所有壁畫拼成一張圖（列＝題材、欄＝恐怖程度 0～4） */
     muralSheet: () => {
       const c = document.createElement('canvas');

@@ -191,6 +191,19 @@ export class PostFx {
     (this.mat.uniforms.res.value as THREE.Vector2).set(w, h);
   }
 
+  /**
+   * 先編譯一個場景的材質（非同步，不卡畫面）。要跟真的畫的時候用同一個目標
+   * （有後製時畫進貼圖、沒有就畫到螢幕），不然編出來的著色器對不上、到時候還是要重編
+   */
+  compileAsync(scene: THREE.Scene, camera: THREE.Camera): Promise<unknown> {
+    const r = this.renderer;
+    const prev = r.getRenderTarget();
+    r.setRenderTarget(this.enabled ? this.rt : null);
+    const p = r.compileAsync(scene, camera);
+    r.setRenderTarget(prev);
+    return p;
+  }
+
   /** 接下來畫的東西都畫進貼圖 */
   begin(): void {
     this.renderer.setRenderTarget(this.rt);
