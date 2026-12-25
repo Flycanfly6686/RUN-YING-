@@ -334,7 +334,7 @@ export const cloneBoardTex = hiTex(64, 40, (g, w, h) => {
   const rows: Array<[string, number]> = [
     ['王專員', 100],
     ['美玲', 100],
-    ['阿哲', 100],
+    ['阿昱', 100],
     ['業務部', 100],
     ['小穎', 99],
   ];

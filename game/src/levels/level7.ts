@@ -1,5 +1,5 @@
 // 7F 檔案室／機房：沒有燈。s 起點、k/l 打卡鐘、m 販賣機前、f 歸檔者、i 門禁卡、d 拿卡後的伏擊點、
-// z IT 阿哲、o/r/q 筆記 7–9、x 往下的樓梯、e 業務、a 彈藥
+// z IT 阿昱、o/r/q 筆記 7–9、x 往下的樓梯、e 業務、a 彈藥
 // 機房（x24–34, z11–20）挑高 6 公尺：西牆鐵樓梯上到 IT 控制室（z18–20，高 3 公尺），東牆鐵格柵走道通到北邊
 import * as THREE from 'three';
 import { AsciiLevel } from './ascii';
@@ -77,7 +77,7 @@ export class Level7 extends AsciiLevel {
         }
     }, true);
     this.buildMezzanine();
-    // 擺設：檔案櫃之間散落的文件、機房地上的電線、阿哲的桌子
+    // 擺設：檔案櫃之間散落的文件、機房地上的電線、阿昱的桌子
     const papers: Array<[number, number]> = [];
     let k = 77;
     const r = () => {
