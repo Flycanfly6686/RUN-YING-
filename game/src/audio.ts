@@ -687,8 +687,74 @@ class Sfx {
   }
   /** 低語（接線生背對著你：「您好，請稍候……」） */
   whisper(v = 1): void {
-    const k = Math.max(0.03, Math.min(1, v));
-    for (let i = 0; i < 4; i++) this.noise(0.12 + Math.random() * 0.1, 0.07 * k, 1800 + Math.random() * 1600, 3, i * 0.16 + Math.random() * 0.05);
+    this.whisperVoice(Math.max(0.05, Math.min(1, v)), Math.random() * 1.2 - 0.6, false);
+  }
+
+  /**
+   * 人聲低語：聽得出是人在講話，但聽不清楚在講什麼。
+   * 雜訊（氣音）過兩個會變的共振峰（每個音節換一個母音），中間夾著「ㄙ、ㄕ」的齒音；
+   * 一句 1.2～2.4 秒，最後一個音拖長。vol 0～1、pan -1～1、muffled＝隔著牆
+   */
+  whisperVoice(vol: number, pan: number, muffled: boolean): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.noiseBuf || vol <= 0.02) return;
+    const len = 1.2 + Math.random() * 1.2;
+    const bus = this.voiceBus(pan, muffled, len + 0.5);
+    if (!bus) return;
+    const t0 = ctx.currentTime + 0.02;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    const env = ctx.createGain();
+    env.gain.value = 0;
+    // 兩個共振峰（母音）＋一點胸腔的低音
+    const f1 = ctx.createBiquadFilter();
+    f1.type = 'bandpass';
+    f1.Q.value = 7;
+    const f2 = ctx.createBiquadFilter();
+    f2.type = 'bandpass';
+    f2.Q.value = 9;
+    const g1 = ctx.createGain();
+    g1.gain.value = 1.1;
+    const g2 = ctx.createGain();
+    g2.gain.value = 0.8;
+    src.connect(f1).connect(g1).connect(env);
+    src.connect(f2).connect(g2).connect(env);
+    env.connect(bus);
+    // 齒音另外一條
+    const sib = ctx.createBiquadFilter();
+    sib.type = 'highpass';
+    sib.frequency.value = 4800;
+    const sg = ctx.createGain();
+    sg.gain.value = 0;
+    src.connect(sib).connect(sg).connect(bus);
+    const VOWELS: Array<[number, number]> = [[750, 1200], [300, 2300], [350, 800], [500, 1900], [500, 900], [650, 1700]];
+    // 隔著牆：氣音大多在高頻，被悶掉很多，補回來一點
+    const v = vol * (muffled ? 1.6 : 1) * 0.55;
+    let t = t0;
+    while (t < t0 + len) {
+      const last = t + 0.4 > t0 + len;
+      const syl = last ? 0.35 + Math.random() * 0.2 : 0.08 + Math.random() * 0.09;
+      const [a, b] = VOWELS[Math.floor(Math.random() * VOWELS.length)];
+      const k = 0.92 + Math.random() * 0.16;
+      f1.frequency.setTargetAtTime(a * k, t, 0.015);
+      f2.frequency.setTargetAtTime(b * k, t, 0.015);
+      // 子音：有時候是「ㄙ／ㄕ」，有時候只是氣停一下
+      if (Math.random() < 0.3) {
+        sg.gain.setValueAtTime(0, t);
+        sg.gain.linearRampToValueAtTime(v * 0.5, t + 0.02);
+        sg.gain.linearRampToValueAtTime(0, t + 0.06 + Math.random() * 0.05);
+        t += 0.06;
+      }
+      const peak = v * (0.6 + Math.random() * 0.4) * (last ? 0.8 : 1);
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(peak, t + Math.min(0.03, syl * 0.3));
+      env.gain.linearRampToValueAtTime(peak * 0.7, t + syl * 0.7);
+      env.gain.linearRampToValueAtTime(0.0001, t + syl);
+      t += syl + (Math.random() < 0.15 ? 0.12 + Math.random() * 0.15 : 0.01);
+    }
+    src.start(t0, Math.random() * 0.5);
+    src.stop(t + 0.1);
   }
   /** 紙板在地上拖（立牌移動，你沒看到的時候） */
   scrape(v = 1): void {
@@ -819,6 +885,128 @@ class Sfx {
     this.tone(90, 0.9, 'triangle', 0.08, 70);
   }
   /** 電梯運轉的低鳴（每兩秒補一次） */
+  // ───────────────────── 搭電梯：纜線、井道 ─────────────────────
+  private lift: { nodes: AudioScheduledSourceNode[]; gain: GainNode; wind: GainNode; windF: BiquadFilterNode; timer: number; tick: number } | null = null;
+
+  /**
+   * 電梯在動：井道裡的風（越快越大）、馬達低鳴、導軌接縫「喀、喀」、
+   * 纜線不時繃緊的嘎吱聲（偶爾一聲很細的金屬尖音）
+   */
+  liftStart(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.world || this.lift || !this.brownBuf) return;
+    const t = ctx.currentTime;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    gain.gain.linearRampToValueAtTime(1, t + 1.2);
+    gain.connect(this.world);
+    const nodes: AudioScheduledSourceNode[] = [];
+    // 井道的風
+    const air = ctx.createBufferSource();
+    air.buffer = this.brownBuf;
+    air.loop = true;
+    const windF = ctx.createBiquadFilter();
+    windF.type = 'bandpass';
+    windF.frequency.value = 260;
+    windF.Q.value = 0.7;
+    const wind = ctx.createGain();
+    wind.gain.value = 0.16;
+    air.connect(windF).connect(wind).connect(gain);
+    nodes.push(air);
+    // 馬達（在很上面）
+    for (const [f, g] of [[48, 0.07], [96.5, 0.025], [143, 0.01]] as const) {
+      const o = ctx.createOscillator();
+      o.frequency.value = f;
+      const og = ctx.createGain();
+      og.gain.value = g;
+      o.connect(og).connect(gain);
+      nodes.push(o);
+    }
+    for (const n of nodes) n.start(t);
+    this.lift = { nodes, gain, wind, windF, timer: 0, tick: 0 };
+    this.liftLoop();
+    this.liftCreakLoop();
+  }
+
+  private liftLoop(): void {
+    const L = this.lift;
+    if (!L) return;
+    // 導軌接縫：每 0.5～0.7 秒「喀」
+    L.tick = window.setTimeout(() => {
+      if (this.lift !== L) return;
+      const bus = this.lift.gain;
+      this.noise(0.02, 0.05, 2800 + Math.random() * 600, 4, 0, 'bandpass', bus);
+      this.tone(210, 0.05, 'sine', 0.025, 160, 0, bus);
+      this.liftLoop();
+    }, 500 + Math.random() * 200);
+  }
+
+  private liftCreakLoop(): void {
+    const L = this.lift;
+    if (!L) return;
+    // 纜線：每 1.2～3 秒嘎吱一聲
+    L.timer = window.setTimeout(() => {
+      if (this.lift !== L) return;
+      this.cableCreak(L.gain);
+      this.liftCreakLoop();
+    }, 1200 + Math.random() * 1800);
+  }
+
+  /** 纜線繃緊：低沉的金屬呻吟往下滑，偶爾一聲很細的尖音 */
+  private cableCreak(bus: AudioNode): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const f0 = 90 + Math.random() * 70;
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.linearRampToValueAtTime(f0 * (0.8 + Math.random() * 0.15), t + 0.9);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 700 + Math.random() * 500;
+    bp.Q.value = 14;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.06, t + 0.15);
+    g.gain.linearRampToValueAtTime(0.03, t + 0.6);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.1);
+    o.connect(bp).connect(g).connect(bus);
+    o.start(t);
+    o.stop(t + 1.15);
+    if (Math.random() < 0.35) {
+      const f = 1900 + Math.random() * 900;
+      this.tone(f, 0.7, 'sine', 0.008, f * 1.06, 0.1, bus);
+    }
+  }
+
+  /** 往下掉的時候：風聲又急又大（k 0～1） */
+  liftRush(k: number): void {
+    const L = this.lift;
+    const ctx = this.ctx;
+    if (!L || !ctx) return;
+    const t = ctx.currentTime;
+    L.wind.gain.setTargetAtTime(0.16 + 0.5 * k, t, 0.08);
+    L.windF.frequency.setTargetAtTime(260 + 900 * k, t, 0.08);
+  }
+
+  liftStop(quiet = false): void {
+    const L = this.lift;
+    const ctx = this.ctx;
+    if (!L || !ctx) return;
+    clearTimeout(L.timer);
+    clearTimeout(L.tick);
+    const t = ctx.currentTime;
+    L.gain.gain.cancelScheduledValues(t);
+    L.gain.gain.setValueAtTime(L.gain.gain.value, t);
+    L.gain.gain.linearRampToValueAtTime(0, t + 0.9);
+    for (const n of L.nodes) n.stop(t + 1);
+    setTimeout(() => L.gain.disconnect(), 1200);
+    this.lift = null;
+    // 停下來：纜線最後一聲（離開遊戲時不要）
+    if (!quiet) this.tone(70, 0.5, 'sine', 0.06, 50);
+  }
+
   elevatorHum(): void {
     this.tone(48, 2.4, 'sine', 0.16, 46);
     this.noise(2.3, 0.05, 140, 0.6, 0, 'lowpass');
@@ -1010,7 +1198,10 @@ class Sfx {
         this.tone(80, 0.08, 'sine', 0.06 * v * fade, 50, i * gap, bus);
         this.noise(0.06, 0.04 * v * fade, 1400, 1.5, i * gap, 'bandpass', bus);
       }
-    } else if (k < 0.84) {
+    } else if (k < 0.78) {
+      // 牆的另一邊有人在講悄悄話
+      this.whisperVoice(0.8 * v, pan, true);
+    } else if (k < 0.88) {
       // 電線劈啪
       for (let i = 0; i < 4 + Math.floor(Math.random() * 5); i++) this.noise(0.012, 0.06 * v, 3000 + Math.random() * 3000, 1, i * 0.03 + Math.random() * 0.05, 'bandpass', bus);
     } else {

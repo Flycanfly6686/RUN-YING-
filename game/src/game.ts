@@ -2015,8 +2015,12 @@ export abstract class Game {
       const vol = Math.pow(1 - c.d / c.range, 1.3) * (c.awake ? 1 : 0.75);
       const pan = c.d > 0.1 ? ((c.dx * Math.cos(p.yaw) - c.dz * Math.sin(p.yaw)) / c.d) * 0.85 : 0;
       const wall = !this.level.lineOfSight(p.x, p.z, c.e.x, c.e.z);
-      const laugh = Math.random() < (c.awake ? 0.22 : 0.08);
+      const r = Math.random();
+      const laugh = r < (c.awake ? 0.22 : 0.08);
+      // 坐著還沒醒的，有時候在喃喃自語
+      const mutter = !laugh && r < (c.awake ? 0.28 : 0.24);
       if (laugh) sfx.giggle(vol, pan, wall);
+      else if (mutter) sfx.whisperVoice(vol, pan, wall);
       else sfx.breath(vol, pan, wall, c.awake);
       this.presenceNext.set(c.e, this.presenceT + (laugh ? 3 : 0) + (c.awake ? 1.6 + Math.random() * 1.2 : 3.8 + Math.random() * 2.5));
     }
@@ -2777,6 +2781,7 @@ export abstract class Game {
 
   dispose(): void {
     this.clearArrival();
+    sfx.liftStop(true);
     sfx.stopHum();
     this.level.dispose();
     this.enemies.forEach((e) => e.dispose());
