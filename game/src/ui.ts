@@ -482,6 +482,9 @@ export class UI {
     const s = this.open('dialog', `
       <div class="win wide"><div class="win-title">${w('辦公室規章', '設定')}</div><div class="win-body settings">
         <label>主音量 <input type="range" min="0" max="100" data-k="master"><span></span></label>
+        <label class="sub">　音效（槍、怪物、腳步） <input type="range" min="0" max="100" data-k="sfxVol"><span></span></label>
+        <label class="sub">　環境聲（整棟樓、電梯、雨） <input type="range" min="0" max="100" data-k="ambVol"><span></span></label>
+        <label class="sub">　人聲（喘氣、笑聲、低語） <input type="range" min="0" max="100" data-k="voiceVol"><span></span></label>
         <label>水平靈敏度 <input type="range" min="0" max="100" data-k="sensitivity"><span></span></label>
         <label>垂直靈敏度 <input type="range" min="0" max="100" data-k="sensitivityY"><span></span></label>
         <label>亮度 <input type="range" min="0" max="100" data-k="brightness"><span></span></label>
@@ -512,7 +515,7 @@ export class UI {
         inp.addEventListener('input', () => {
           (settings as unknown as Record<string, number>)[k] = Number(inp.value);
           (inp.nextElementSibling as HTMLElement).textContent = inp.value;
-          if (k === 'master') sfx.applyVolume();
+          if (k === 'master' || k.endsWith('Vol')) sfx.applyVolume();
         });
         // 滑桿放開後寫入
         inp.addEventListener('change', () => {

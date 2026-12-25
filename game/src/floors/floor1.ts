@@ -153,6 +153,18 @@ export class Floor1 extends Game {
       label: () => (t.has('l6_offer') ? null : '人資長'),
       act: () => void this.offer(),
     });
+    // 右邊那台：故障中
+    let brokenPress = 0;
+    this.add({
+      id: 'elevator_broken', x: 25, z: 7.9, r: 1.2,
+      label: () => (this.trip ? null : '電梯（故障中）'),
+      act: () => {
+        sfx.empty();
+        brokenPress++;
+        const lines = ['門上貼著「故障中，請改搭左側電梯」。按了也沒反應。', '……還是沒反應。', '門縫裡好像有風吹出來。往下吹。'];
+        this.ui.subtitle(lines[Math.min(lines.length - 1, brokenPress - 1)], '小穎', 3);
+      },
+    });
     const liftAt = this.lv.liftCar ? this.lv.liftCar.frame.toWorld(0, 0.8) : { x: 23.25, z: 8.2 };
     this.add({
       id: 'elevator_b1', ...liftAt, r: 1.6,

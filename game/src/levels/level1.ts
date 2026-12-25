@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { AsciiLevel } from './ascii';
-import { tex } from '../textures';
+import { tex, signTexture } from '../textures';
 import { signageTex, makeElevatorDisplay, streetTex, nightSideTex, skyTex, asphaltTex, badgeTex, directoryTex } from '../lobby';
 
 /** 門口那堆識別證的位置（互動點） */
@@ -113,10 +113,12 @@ export class Level1 extends AsciiLevel {
   /** 兩台電梯（北牆）：左邊那台是車廂（ElevatorCar），右邊這台壞了、只是門 */
   private elevators(): void {
     const d = this.elevator2;
-    d.set('12', 0);
+    d.set('--', 0);
     this.prop(0x5a5d62, 1.8, 2.5, 0.05, 25, 0, 7.025);
     this.wallPlane(tex.elevator, 1.6, 2.3, 25, 1.15, 7.06, 's');
     this.wallPlane(this.glowMat(d.tex, 0.9), 0.7, 0.3, 25, 2.7, 7.06, 's');
+    // 門上貼著「故障中」
+    this.wallPlane(signTexture('故障中'), 0.8, 0.2, 25, 1.55, 7.075, 's');
     this.reserve(20, 7, 27, 7);
   }
 

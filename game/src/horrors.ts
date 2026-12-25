@@ -157,7 +157,7 @@ export class Printer extends Enemy {
     this.state = 'rising';
     this.timer = 0.7;
     this.glowEyes = true;
-    sfx.printerWake();
+    sfx.at(this.x, this.z, () => sfx.printerWake());
   }
 
   override update(dt: number, host: EnemyHost): void {
@@ -193,17 +193,17 @@ export class Printer extends Enemy {
           this.feedT -= dt;
           if (this.feedT <= 0) {
             this.feedT = 0.12;
-            sfx.printerFeed(1 - Math.min(1, dist / 14));
+            sfx.at(this.x, this.z, () => sfx.printerFeed(1 - Math.min(1, dist / 14)));
           }
         }
         if (this.timer > 0) return;
         if (this.mode === 'volley') {
           const base = Math.atan2(p.x - this.x, p.z - this.z);
           for (let k = -2; k <= 2; k++) host.shootDir?.(this.x, this.y + 1.45, this.z, base + k * 0.16, 6, 8.5, this.deathCause, 'paper');
-          sfx.paperBurst(1 - Math.min(1, dist / 16));
+          sfx.at(this.x, this.z, () => sfx.paperBurst(1 - Math.min(1, dist / 16)));
           this.volleyCd = 3.2 + Math.random();
         } else if (this.mode === 'jam') {
-          sfx.tonerPuff();
+          sfx.at(this.x, this.z, () => sfx.tonerPuff());
           if (dist < 3.2) {
             host.blindPlayer?.(p.x, p.z);
             host.damagePlayer(5, this);
@@ -219,7 +219,7 @@ export class Printer extends Enemy {
           this.mode = 'jam';
           this.state = 'windup';
           this.timer = 0.5;
-          sfx.printerJam();
+          sfx.at(this.x, this.z, () => sfx.printerJam());
           return;
         }
         if (dist < ENEMY.attackRange) {
@@ -270,7 +270,7 @@ export class Operator extends Enemy {
     this.timer = 0.6;
     this.glowEyes = true;
     this.jerkT = 0.1;
-    sfx.boneCrack(1);
+    sfx.at(this.x, this.z, () => sfx.boneCrack(1));
   }
 
   override damage(n: number, from: { x: number; z: number }): boolean {
@@ -340,7 +340,7 @@ export class Operator extends Enemy {
         this.whisperT -= dt;
         if (this.whisperT <= 0 && dist < 9) {
           this.whisperT = 1.6 + Math.random() * 1.5;
-          sfx.whisper(1 - dist / 9);
+          sfx.at(this.x, this.z, () => sfx.whisper(1 - dist / 9));
         }
         if (host.hostile && this.def.aggro > 0 && dist < this.def.aggro && los) this.wakeUp();
         return;
@@ -367,7 +367,7 @@ export class Operator extends Enemy {
         if (los && dist < 10 && this.screamCd <= 0) {
           this.state = 'windup';
           this.timer = 0.9;
-          sfx.screamInhale();
+          sfx.at(this.x, this.z, () => sfx.screamInhale());
           return;
         }
         if (dist < ENEMY.attackRange) {
@@ -434,7 +434,7 @@ export class ChairSpider extends Horror {
     this.state = 'rising';
     this.timer = 0.45;
     this.glowEyes = true;
-    sfx.chairWake();
+    sfx.at(this.x, this.z, () => sfx.chairWake());
   }
 
   override damage(n: number, _from: { x: number; z: number }): boolean {
@@ -486,7 +486,7 @@ export class ChairSpider extends Horror {
         this.bit = false;
         this.state = 'chase';
         this.attackPose = true;
-        sfx.chairLunge();
+        sfx.at(this.x, this.z, () => sfx.chairLunge());
       }
       return;
     }
@@ -494,8 +494,8 @@ export class ChairSpider extends Horror {
     this.soundT -= dt;
     if (this.soundT <= 0 && dist < 10) {
       this.soundT = 0.2 + Math.random() * 0.15;
-      sfx.skitter((1 - dist / 10) * 0.8);
-      if (Math.random() < 0.15) sfx.chairCreak(1 - dist / 10);
+      sfx.at(this.x, this.z, () => sfx.skitter((1 - dist / 10) * 0.8));
+      if (Math.random() < 0.15) sfx.at(this.x, this.z, () => sfx.chairCreak(1 - dist / 10));
     }
     if (this.lungeT > 0) {
       this.lungeT -= dt;
@@ -538,7 +538,7 @@ export class ChairSpider extends Horror {
     if (this.lungeCd <= 0 && dist < 3.4) {
       this.state = 'windup';
       this.timer = 0.3;
-      sfx.chairCreak(1);
+      sfx.at(this.x, this.z, () => sfx.chairCreak(1));
     }
   }
 }
@@ -609,7 +609,7 @@ export class Mannequin extends Horror {
       if (this.hitCd <= 0) {
         this.hitCd = 1.4;
         host.damagePlayer(this.attackDamage, this);
-        sfx.mannequinHit();
+        sfx.at(this.x, this.z, () => sfx.mannequinHit());
         jolt(1);
       }
       return;
@@ -618,7 +618,7 @@ export class Mannequin extends Horror {
     this.scrapeT -= dt;
     if (this.scrapeT <= 0 && dist < 14) {
       this.scrapeT = 0.22 + Math.random() * 0.12;
-      sfx.scrape(1 - dist / 14);
+      sfx.at(this.x, this.z, () => sfx.scrape(1 - dist / 14));
     }
   }
 }
@@ -701,7 +701,7 @@ export class CeilingCrawler extends Horror {
     this.floating = false;
     const p = host.playerPos;
     const d = Math.hypot(p.x - this.x, p.z - this.z);
-    sfx.bodyDrop(1 - Math.min(1, d / 14));
+    sfx.at(this.x, this.z, () => sfx.bodyDrop(1 - Math.min(1, d / 14)));
     if (this.state === 'stunned') return;
     if (d < 1.1 && Math.abs((p.y ?? 0) - this.y) < 1) {
       host.damagePlayer(14, this);
@@ -754,7 +754,7 @@ export class CeilingCrawler extends Horror {
         if (host.hostile && this.def.aggro > 0 && d2 < this.def.aggro && los && py < 1.5) {
           this.state = 'chase';
           this.glowEyes = true;
-          sfx.skitter(1);
+          sfx.at(this.x, this.z, () => sfx.skitter(1));
         }
         return;
       }
@@ -771,7 +771,7 @@ export class CeilingCrawler extends Horror {
         this.attackPose = true;
         this.aimX = p.x;
         this.aimZ = p.z;
-        sfx.ceilingShriek();
+        sfx.at(this.x, this.z, () => sfx.ceilingShriek());
         return;
       }
       this.frame = Math.floor(this.anim * 9) % 2;
@@ -783,7 +783,7 @@ export class CeilingCrawler extends Horror {
       this.soundT -= dt;
       if (this.soundT <= 0 && d2 < 10) {
         this.soundT = 0.16 + Math.random() * 0.12;
-        sfx.skitter(1 - d2 / 10);
+        sfx.at(this.x, this.z, () => sfx.skitter(1 - d2 / 10));
       }
       return;
     }
@@ -821,7 +821,7 @@ export class CeilingCrawler extends Horror {
         this.soundT -= dt;
         if (this.soundT <= 0 && dist < 9) {
           this.soundT = 0.18 + Math.random() * 0.15;
-          sfx.skitter(1 - dist / 9);
+          sfx.at(this.x, this.z, () => sfx.skitter(1 - dist / 9));
         }
     }
   }

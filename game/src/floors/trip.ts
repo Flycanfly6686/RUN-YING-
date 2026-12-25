@@ -25,6 +25,8 @@ export interface TripHost {
   sealed?(dest: number): void;
   /** 到站：換成下一層 */
   arrive(dest: number, pose: CarPose): void;
+  /** 在背景先蓋好要去的那一層 */
+  prepare?(dest: number): void;
 }
 
 type Phase = 'opening' | 'board' | 'closing' | 'ride' | 'arrive' | 'done';
@@ -145,6 +147,7 @@ export class ElevatorTrip {
       return;
     }
     this.dest = 7;
+    if (this.isSealed) this.host.prepare?.(7);
     sfx.blackout();
     this.host.ui.subtitle('「B1」亮了。燈閃了一下。', '小穎', 3);
     this.drawPanel();
@@ -240,6 +243,7 @@ export class ElevatorTrip {
           // 這棟樓撐不住了：去 4F、B1 一定會、其他三成機率，途中突然往下掉一段再緊急煞車
           this.dropAt = this.dest === 4 || this.dest === 7 || Math.random() < 0.3 ? 0.3 + Math.random() * 0.25 : -1;
           this.host.sealed?.(this.dest);
+          this.host.prepare?.(this.dest);
           this.updateObjective();
           sfx.liftStart();
           // 三成機率：搭到一半，車廂裡好像有人在你背後講悄悄話
