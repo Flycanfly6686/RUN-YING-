@@ -124,7 +124,7 @@ export class ElevatorCar {
   readonly frame: CarFrame;
   /** 車廂裡的螢幕、門旁的按鈕面板、維修面板（藏著 B1） */
   readonly screen = live(384, 216);
-  readonly panel = live(64, 128);
+  readonly panel = live(96, 192);
   readonly service = live(48, 48);
   /** 樓層顯示（門外、車廂裡共用） */
   readonly display = makeElevatorDisplay();

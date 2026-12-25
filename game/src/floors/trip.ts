@@ -341,33 +341,7 @@ export class ElevatorTrip {
 
   // ───────────────────── 畫面 ─────────────────────
   private drawPanel(): void {
-    const { g, tex } = this.car.panel;
-    g.fillStyle = '#2a2d33';
-    g.fillRect(0, 0, 64, 128);
-    g.fillStyle = '#1a1c20';
-    g.fillRect(4, 4, 56, 120);
-    [1, 2, 3, 4, 5, 6].forEach((f, i) => {
-      const x = i % 2 === 0 ? 10 : 34;
-      const y = 10 + Math.floor(i / 2) * 26;
-      const lit = f === this.dest;
-      g.fillStyle = lit ? '#ffcf6a' : '#5a5e66';
-      g.beginPath();
-      g.arc(x + 10, y + 10, 10, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = lit ? '#3a2400' : '#d8dce2';
-      g.font = 'bold 11px monospace';
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText(LABEL[f - 1], x + 10, y + 11);
-    });
-    g.fillStyle = '#4a4e56';
-    g.fillRect(10, 92, 20, 16);
-    g.fillRect(34, 92, 20, 16);
-    g.fillStyle = '#d8dce2';
-    g.fillText('◀▶', 20, 100);
-    g.fillText('▶◀', 44, 100);
-    g.textAlign = 'left';
-    tex.needsUpdate = true;
+    drawCarPanel(this.car, LABEL[this.dest - 1]);
   }
 
   private drawService(): void {
@@ -493,6 +467,49 @@ export class ElevatorTrip {
   }
 }
 
+/**
+ * 車廂裡的按鈕面板：12F 到 1F 每一層都有一顆（兩排、由上往下），最下面是開門／關門。
+ * lit＝亮起來的那一層（要去的地方）；B1 不在這裡（藏在維修面板裡）
+ */
+export function drawCarPanel(car: ElevatorCar, lit: string | null): void {
+  const { g, tex } = car.panel;
+  const W = 96;
+  const H = 192;
+  g.fillStyle = '#2a2d33';
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = '#1a1c20';
+  g.fillRect(6, 6, W - 12, H - 12);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  for (let f = 12; f >= 1; f--) {
+    const i = 12 - f;
+    const x = i % 2 === 0 ? 31 : 65;
+    const y = 24 + Math.floor(i / 2) * 26;
+    const on = lit === String(f);
+    g.fillStyle = on ? '#ffcf6a' : '#5a5e66';
+    g.beginPath();
+    g.arc(x, y, 11, 0, Math.PI * 2);
+    g.fill();
+    if (on) {
+      g.strokeStyle = '#fff0b0';
+      g.lineWidth = 1.5;
+      g.stroke();
+    }
+    g.fillStyle = on ? '#3a2400' : '#d8dce2';
+    g.font = 'bold 12px monospace';
+    g.fillText(String(f), x, y + 1);
+  }
+  g.fillStyle = '#4a4e56';
+  g.fillRect(16, 170, 30, 14);
+  g.fillRect(50, 170, 30, 14);
+  g.fillStyle = '#d8dce2';
+  g.font = 'bold 10px monospace';
+  g.fillText('◀▶', 31, 177);
+  g.fillText('▶◀', 65, 177);
+  g.textAlign = 'left';
+  tex.needsUpdate = true;
+}
+
 /** 還沒搭過的電梯：螢幕顯示待機畫面（到站的車廂顯示「這一層」） */
 export function idleScreen(car: ElevatorCar, floor: number, arrived: boolean, setDisplay = true): void {
   const { g, tex } = car.screen;
@@ -517,4 +534,5 @@ export function idleScreen(car: ElevatorCar, floor: number, arrived: boolean, se
   g.fillText(arrived ? '到了。祝您工作愉快。' : '本層電梯目前停用中（需主管簽核）', 16, 140);
   tex.needsUpdate = true;
   if (setDisplay) car.display.set(LABEL[floor - 1] ?? '', 0);
+  drawCarPanel(car, null);
 }
