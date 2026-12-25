@@ -41,7 +41,7 @@ export const CHAR = {
   hr: 102, // 人資長
   lin: 103, // 林經理
   ceo: 104, // 執行長
-  azhe: 105, // IT 阿哲
+  azhe: 105, // IT 阿昱
   filer: 106, // 歸檔者
   clone: 107, // AI 分身
   matron: 108, // 宿舍管理員

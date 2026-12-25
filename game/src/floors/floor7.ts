@@ -1,4 +1,4 @@
-// 7F 檔案室／機房：沒有燈、歸檔者、IT 阿哲（真相＋釘槍）、門禁卡（劇情文件 §3.3）
+// 7F 檔案室／機房：沒有燈、歸檔者、IT 阿昱（真相＋釘槍）、門禁卡（劇情文件 §3.3）
 import * as THREE from 'three';
 import { Game, type GameCallbacks, type Checkpoint, wait } from '../game';
 import { Level7, UP_Y, CATWALK_MID, type CabinetFace } from '../levels/level7';
@@ -26,7 +26,7 @@ const CHECKPOINTS: Record<string, Checkpoint> = {
 export class Floor7 extends Game {
   readonly floor = 3;
   readonly floorName = '7F 檔案室';
-  readonly signatureName = '阿哲（IT 帳號停用）';
+  readonly signatureName = '阿昱（IT 帳號停用）';
   protected readonly checkpoints = CHECKPOINTS;
   protected readonly noteIds = ['07', '08', '09'];
   protected readonly startCheckpoint = 'l3_start';
@@ -112,7 +112,7 @@ export class Floor7 extends Game {
       this.swarmIds.push(id);
       this.addCustomEnemy(new Filer({ id, seatX: x, seatZ: z, aggro: 0 }));
     });
-    // IT 阿哲：坐在機房的桌子前打字
+    // IT 阿昱：坐在機房的桌子前打字
     const [zx, zz] = lv.mark('z');
     this.azhe = this.addEnemy({ id: 'npc_azhe', seatX: zx, seatZ: zz, dir: 1, outfit: CHAR.azhe, aggro: 0, leash: false });
     this.azhe.hittable = false;
@@ -180,7 +180,7 @@ export class Floor7 extends Game {
     });
     this.add({
       id: 'azhe', x: 31.5, z: 17.4, r: 1.8,
-      label: () => (this.talking ? null : '和 阿哲 說話'),
+      label: () => (this.talking ? null : '和 阿昱 說話'),
       act: () => void this.talk(),
     });
     this.add({
@@ -196,8 +196,8 @@ export class Floor7 extends Game {
     });
     this.add({
       id: 'note_08', ...this.at('r'), r: 1.4,
-      label: () => (this.flags.note_found_08 ? null : '閱讀 阿哲桌上的便條'),
-      act: () => this.collectNote('note_08', '阿哲的便條', 'IT 阿哲',
+      label: () => (this.flags.note_found_08 ? null : '閱讀 阿昱桌上的便條'),
+      act: () => this.collectNote('note_08', '阿昱的便條', 'IT 阿昱',
         '小創的訓練資料：<br>・全體員工的聊天紀錄<br>・全體員工的工作紀錄<br>・<b>全體離職員工的「離職面談」錄音</b><br><br>它知道每個人想走的理由。<br>所以它知道怎麼讓每個人留下來。'),
     });
     this.add({
@@ -247,30 +247,30 @@ export class Floor7 extends Game {
     this.talking = true;
     if (!t.has('l3_met')) {
       const lines: Array<[string, number]> = [
-        ['我是 IT 的阿哲。你是 12 樓的……小穎？你居然走到 7 樓了。', 3500],
+        ['我是 IT 的阿昱。你是 12 樓的……小穎？你居然走到 7 樓了。', 3500],
         ['聽好，我只說一次。「小創」是用員工的資料訓練出來的。', 3500],
         ['每個想離職的人，都會被它學起來。學完了，人就不用走了——', 3500],
         ['外面那些「永久員工」，就是學完的樣子。', 3200],
         ['拿去。釘槍。比訂書機好用。', 2600],
       ];
       for (const [l, ms] of lines) {
-        this.ui.subtitle(l, '阿哲', ms / 1000);
+        this.ui.subtitle(l, '阿昱', ms / 1000);
         await wait(ms);
       }
       this.giveWeapon('nailgun', 60, isTouch ? '取得：釘槍（按住連射）' : '取得：釘槍（按住左鍵連射）　數字鍵 4');
       t.add('l3_met');
       this.updateObjective();
       await wait(1500);
-      this.ui.subtitle('電梯要「帳號停用」才搭得了。檔案室最深處有我的門禁卡，拿來給我。', '阿哲', 4.5);
+      this.ui.subtitle('電梯要「帳號停用」才搭得了。檔案室最深處有我的門禁卡，拿來給我。', '阿昱', 4.5);
       await wait(4500);
-      this.ui.subtitle('……小心櫃子。它們在裡面。', '阿哲', 3);
+      this.ui.subtitle('……小心櫃子。它們在裡面。', '阿昱', 3);
       await wait(3200);
-      this.ui.subtitle('還有，別上樓。控制室的小林……三天沒下來了。', '阿哲', 4);
+      this.ui.subtitle('還有，別上樓。控制室的小林……三天沒下來了。', '阿昱', 4);
     } else if (t.has('l3_card') && !t.has('l3_sig')) {
-      this.ui.subtitle('拿到了？好。', '阿哲', 2);
+      this.ui.subtitle('拿到了？好。', '阿昱', 2);
       await wait(1800);
       sfx.beep();
-      this.ui.subtitle('帳號「小穎」：停用。……小創現在認不出你了。暫時。', '阿哲', 4);
+      this.ui.subtitle('帳號「小穎」：停用。……小創現在認不出你了。暫時。', '阿昱', 4);
       await wait(2500);
       this.signatures = Math.max(this.signatures, 3);
       this.ui.stampFx('離職單：簽名 3／5');
@@ -278,14 +278,14 @@ export class Floor7 extends Game {
       this.level.setDoorLocked('toStairs', false);
       sfx.doorUnlock();
       await wait(1800);
-      this.ui.subtitle('4 樓是人資部。人資長在那裡。他打不死的——躲起來，別讓他看到你。', '阿哲', 5);
+      this.ui.subtitle('4 樓是人資部。人資長在那裡。他打不死的——躲起來，別讓他看到你。', '阿昱', 5);
       await wait(5000);
-      this.ui.subtitle('我？我留下來。總要有人關掉這些伺服器。……之後。', '阿哲', 4);
+      this.ui.subtitle('我？我留下來。總要有人關掉這些伺服器。……之後。', '阿昱', 4);
       this.saveCheckpoint('l3_sig', true);
     } else if (t.has('l3_sig')) {
-      this.ui.subtitle('快走。電梯在檔案室東南邊。', '阿哲', 3);
+      this.ui.subtitle('快走。電梯在檔案室東南邊。', '阿昱', 3);
     } else {
-      this.ui.subtitle('門禁卡在檔案室最深處（西南角）。', '阿哲', 3);
+      this.ui.subtitle('門禁卡在檔案室最深處（西南角）。', '阿昱', 3);
     }
     this.talking = false;
     this.updateObjective();
@@ -295,7 +295,7 @@ export class Floor7 extends Game {
     this.triggers.add('l3_card');
     this.cardProp.visible = false;
     sfx.pickup();
-    this.ui.hint('取得：阿哲的門禁卡', 2.5);
+    this.ui.hint('取得：阿昱的門禁卡', 2.5);
     // 伏擊：緊急照明也熄了
     setTimeout(() => {
       sfx.blackout();
@@ -315,7 +315,7 @@ export class Floor7 extends Game {
     else if (!t.has('l3_door')) this.ui.objective('機房裡好像有人。敲門');
     else if (!t.has('l3_met')) this.ui.objective('和機房裡的人說話');
     else if (!t.has('l3_card')) this.ui.objective('到檔案室最深處（西南角）拿門禁卡');
-    else if (!t.has('l3_sig')) this.ui.objective('把門禁卡拿給阿哲');
+    else if (!t.has('l3_sig')) this.ui.objective('把門禁卡拿給阿昱');
     else this.ui.objective('到檔案室東南邊搭電梯下樓');
   }
 
