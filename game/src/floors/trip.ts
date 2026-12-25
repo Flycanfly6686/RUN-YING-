@@ -49,7 +49,7 @@ export class ElevatorTrip {
   dest: number;
   private serviceOpen = false;
   private b1Flash = 0;
-  private rumble = 0;
+  private whisperAt = -1;
   private shown = '';
   private dropAt = -1;
   private dropT = -1;
@@ -241,6 +241,9 @@ export class ElevatorTrip {
           this.dropAt = this.dest === 4 || this.dest === 7 || Math.random() < 0.3 ? 0.3 + Math.random() * 0.25 : -1;
           this.host.sealed?.(this.dest);
           this.updateObjective();
+          sfx.liftStart();
+          // 三成機率：搭到一半，車廂裡好像有人在你背後講悄悄話
+          this.whisperAt = Math.random() < 0.35 ? 0.25 + Math.random() * 0.5 : -1;
         }
         break;
       }
@@ -254,10 +257,10 @@ export class ElevatorTrip {
         const seq = this.floorSequence(this.from, this.dest);
         const k = Math.min(seq.length - 1, Math.floor(u * seq.length));
         car.display.set(seq[k], u < 1 ? this.dir() : 0);
-        this.rumble -= dt;
-        if (this.rumble <= 0) {
-          sfx.elevatorHum();
-          this.rumble = 2.2;
+        if (this.whisperAt >= 0 && u >= this.whisperAt) {
+          this.whisperAt = -1;
+          // 從背後（鏡頭的反方向）傳來
+          sfx.whisperVoice(0.7, (Math.random() < 0.5 ? -1 : 1) * (0.4 + Math.random() * 0.4), false);
         }
         const sh = u < 0.08 ? (0.08 - u) * 0.25 : u > 0.92 ? (u - 0.92) * 0.25 : 0.003;
         this.camDy = (Math.random() - 0.5) * sh;
@@ -265,6 +268,7 @@ export class ElevatorTrip {
         if (u >= 1) {
           this.phase = 'arrive';
           this.t = 0;
+          sfx.liftStop();
           sfx.elevatorDing();
           this.host.closeModal();
           p.frozen = true;
@@ -309,6 +313,8 @@ export class ElevatorTrip {
   private updateDrop(dt: number): void {
     const t = (this.dropT += dt);
     const calm = settings.reduceFlicker ? 0.3 : 1;
+    // 往下掉：風聲一下子變大，煞車之後慢慢回來
+    sfx.liftRush(t < 0.95 ? Math.min(1, t / 0.2) : Math.max(0, 1 - (t - 0.95) / 0.8));
     if (t < 0.95) {
       this.camDy = (0.07 * Math.min(1, t / 0.15) + (Math.random() - 0.5) * 0.03) * calm * 3;
       if (Math.random() < 0.3) this.car.display.set(String(1 + Math.floor(Math.random() * 12)), this.dir());
