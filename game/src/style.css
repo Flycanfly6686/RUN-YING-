@@ -880,9 +880,9 @@ body.touch-mode .tracker {
   right: calc(max(10px, env(safe-area-inset-right)) + 48px);
   bottom: auto;
   top: calc(max(8px, env(safe-area-inset-top)) + 62px);
-  width: 74px;
-  height: 74px;
-  opacity: 0.85;
+  width: 104px;
+  height: 104px;
+  opacity: 0.88;
 }
 body.touch-mode .tracker .trk-range { display: none; }
 /* 手機：左上的面板縮小、半透明一點 */
@@ -1608,3 +1608,74 @@ body.touch-mode .win-x { width: 38px; height: 38px; top: 2px; right: 2px; }
 .win > .win-title { padding-right: 46px; }
 .win-title .ver { margin-left: 10px; font-size: 0.6em; opacity: 0.5; letter-spacing: 0; }
 body.menu-open .ammo { visibility: hidden; }
+
+/* ───────── 電腦版：跟手機版同一套配置 ─────────
+   左上：狀態欄　右上：武器面板 → 雷達（放大）　最右邊一排：暫停、手電筒、背包（標按鍵） */
+body:not(.touch-mode) .hud-tl {
+  transform: scale(0.85);
+  transform-origin: top left;
+}
+body:not(.touch-mode) .ammo {
+  bottom: auto;
+  top: max(14px, env(safe-area-inset-top));
+  right: calc(max(14px, env(safe-area-inset-right)) + 58px);
+  transform: scale(0.85);
+  transform-origin: top right;
+}
+body:not(.touch-mode) .tracker {
+  left: auto;
+  bottom: auto;
+  right: calc(max(14px, env(safe-area-inset-right)) + 58px);
+  top: calc(max(14px, env(safe-area-inset-top)) + 112px);
+  width: 210px;
+  height: 210px;
+  opacity: 0.92;
+}
+/* 通知：放在雷達下面，從右邊滑進來（收起來時整張在畫面外） */
+body:not(.touch-mode) .toast {
+  top: calc(max(14px, env(safe-area-inset-top)) + 336px);
+  right: calc(max(14px, env(safe-area-inset-right)) + 58px);
+  transform: translateX(calc(100% + 90px));
+}
+body:not(.touch-mode) .toast.on { transform: none; }
+.pc-keys {
+  position: absolute;
+  top: max(14px, env(safe-area-inset-top));
+  right: max(14px, env(safe-area-inset-right));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: auto;
+}
+body.touch-mode .pc-keys { display: none; }
+.pc-keys button {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  font: inherit;
+  font-size: 0.8em;
+  color: rgba(240, 246, 250, 0.9);
+  background: rgba(8, 12, 18, 0.32);
+  border: 1.5px solid rgba(255, 255, 255, 0.26);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.pc-keys button:hover { border-color: #5fe0ff; color: #bff3ff; }
+.pc-keys button svg { width: 20px; height: 20px; }
+.pc-keys button i {
+  position: absolute;
+  right: -6px;
+  bottom: -5px;
+  min-width: 16px;
+  padding: 0 3px;
+  font-style: normal;
+  font-size: 10px;
+  line-height: 15px;
+  color: #0a1218;
+  background: var(--hc, #5fe0ff);
+  border-radius: 3px;
+}
