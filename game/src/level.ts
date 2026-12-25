@@ -1471,10 +1471,14 @@ export class Level {
 
   /** 天花板吊牌（兩面都看得到） */
   protected hangingSign(t: THREE.Texture, x: number, z: number, rotY = 0, w = 1.6): void {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, w / 4), new THREE.MeshLambertMaterial({ map: t, side: THREE.DoubleSide }));
-    m.position.set(x, WALL_H - 0.6, z);
-    m.rotation.y = rotY;
-    this.group.add(m);
+    // 正反兩面各貼一張（單面的雙面材質從背面看，字會左右相反）
+    const mat = new THREE.MeshLambertMaterial({ map: t });
+    for (const flip of [0, Math.PI]) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, w / 4), mat);
+      m.position.set(x, WALL_H - 0.6, z);
+      m.rotation.y = rotY + flip;
+      this.group.add(m);
+    }
     const wire = new THREE.MeshLambertMaterial({ color: 0x777777 });
     for (const k of [-0.4, 0.4]) {
       const c = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.4, 0.015), wire);

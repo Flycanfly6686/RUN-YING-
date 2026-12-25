@@ -84,6 +84,22 @@ export class Floor4 extends Game {
       this.ui.subtitle('找到你了，小穎。', '人資長', 2.5);
     };
     this.hr.onLose = () => this.ui.subtitle('……跑去哪了呢？', '人資長', 2.5);
+    // 打不死，但打夠多下會暈倒十幾秒
+    let hurtSaid = 0;
+    this.hr.onHurt = (left) => {
+      if (this.playTime - hurtSaid < 6) return;
+      hurtSaid = this.playTime;
+      this.ui.hint(left > 0.5 ? '人資長打不死……但他晃了一下' : '再幾下——他快站不穩了', 2.2);
+    };
+    this.hr.onDown = () => {
+      this.player.shake = Math.max(this.player.shake, 0.3);
+      this.ui.subtitle('……這、這不符合程序……', '人資長', 2.5);
+      this.ui.hint('人資長暈倒了！趁現在快走（他十幾秒後就會爬起來）', 4);
+    };
+    this.hr.onUp = () => {
+      sfx.scare();
+      this.ui.subtitle('……我們剛剛談到哪了？', '人資長', 3);
+    };
     // 腳步聲：分左右、隔牆變悶，16 公尺外聽不到
     this.hr.onStep = (running) => {
       const p = this.player;

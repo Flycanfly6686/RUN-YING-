@@ -358,11 +358,22 @@ export class AsciiLevel extends Level {
   clockAt(x: number, z: number): void {
     const cx = Math.floor(x);
     const cz = Math.floor(z);
-    for (const [dx, dz, f] of [[0, -1, 's'], [0, 1, 'n'], [-1, 0, 'e'], [1, 0, 'w']] as const) {
-      if (this.cells[this.idx(cx + dx, cz + dz)] !== 1) continue;
-      this.clockMesh(cx + 0.5 + dx * 0.4, cz + 0.5 + dz * 0.4, f);
-      return;
-    }
+    // 旁邊沒有牆（地圖上標在房間中間）：往四個方向找最近的牆掛上去，
+    // 標記也一起搬過去（打卡的互動位置跟著鐘走，不會出現「看不到鐘卻能打卡」）
+    for (let r = 1; r <= 4; r++)
+      for (const [dx, dz, f] of [[0, -1, 's'], [0, 1, 'n'], [-1, 0, 'e'], [1, 0, 'w']] as const) {
+        let clear = true;
+        for (let k = 1; k < r; k++) if (this.cells[this.idx(cx + dx * k, cz + dz * k)] !== 0) clear = false;
+        if (!clear || this.cells[this.idx(cx + dx * r, cz + dz * r)] !== 1) continue;
+        const ax = cx + dx * (r - 1);
+        const az = cz + dz * (r - 1);
+        this.clockMesh(ax + 0.5 + dx * 0.4, az + 0.5 + dz * 0.4, f);
+        if (r > 1)
+          for (const list of Object.values(this.marks))
+            for (const m of list) if (m[0] === x && m[1] === z) [m[0], m[1]] = [ax + 0.5, az + 0.5];
+        return;
+      }
+    console.warn(`clockAt: (${x}, ${z}) 附近沒有牆可以掛打卡鐘`);
   }
 
   /** 牆上的平面（自動找靠牆方向）：白板、海報、投影 */

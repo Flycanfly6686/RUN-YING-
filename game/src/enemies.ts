@@ -154,9 +154,16 @@ export class Filer extends Enemy {
   }
 }
 
-type HRMode = 'idle' | 'watch' | 'patrol' | 'chase' | 'search' | 'blind';
+type HRMode = 'idle' | 'watch' | 'patrol' | 'chase' | 'search' | 'blind' | 'down';
 
-/** 人資長：打不死。看到（或聽到）玩家就追，抓到＝被慰留。手電筒會讓他更容易看到你；躲起來或在黑煙裡他就看不到 */
+/** 人資長要挨多少傷害才會暈倒（還是殺不死）；暈多久 */
+const HR_STAGGER = 160;
+const HR_DOWN_T = 14;
+
+/**
+ * 人資長：打不死。看到（或聽到）玩家就追，抓到＝被慰留。手電筒會讓他更容易看到你；躲起來或在黑煙裡他就看不到。
+ * 打他會累積「暈眩值」，打夠多下會暈倒十幾秒（可以趁機逃走），爬起來之後到你最後的位置找人。不能處決。
+ */
 export class HRChief extends Enemy {
   hrMode: HRMode = 'idle';
   waypoints: Array<[number, number]> = [];
@@ -187,11 +194,28 @@ export class HRChief extends Enemy {
   private lastX = NaN;
   private lastZ = NaN;
   private stepAcc = 0;
+  /** 還要挨多少才會暈倒、暈倒剩幾秒 */
+  private staggerLeft = HR_STAGGER;
+  private downT = 0;
+  /** 被打暈、爬起來 */
+  onDown: (() => void) | null = null;
+  onUp: (() => void) | null = null;
+  /** 被打到但還沒暈（剩多少比例） */
+  onHurt: ((left: number) => void) | null = null;
+
+  /** 暈倒了也不能處決 */
+  override get stunned(): boolean {
+    return false;
+  }
+
+  get isDown(): boolean {
+    return this.hrMode === 'down';
+  }
 
   constructor(id: string, x: number, z: number) {
     super({ id, seatX: x, seatZ: z, dir: 1, outfit: CHAR.hr, aggro: 0, leash: false }, 1.12);
     this.canGait = false;
-    this.hittable = false;
+    this.hittable = true;
     this.types = false;
     this.glowEyes = true;
     this.state = 'recover';
@@ -241,8 +265,20 @@ export class HRChief extends Enemy {
     return dx * this.faceX + dz * this.faceZ > 0.55 || !!host.playerLit;
   }
 
-  override damage(): boolean {
+  override damage(n: number): boolean {
     this.flash = 0.1;
+    // 還沒出場（在玻璃後面看著你）或已經倒了：打不到
+    if (this.hrMode === 'idle' || this.hrMode === 'watch' || this.hrMode === 'down' || !this.mesh.visible) return false;
+    this.staggerLeft -= n;
+    if (this.staggerLeft > 0) {
+      this.onHurt?.(this.staggerLeft / HR_STAGGER);
+      return false;
+    }
+    this.hrMode = 'down';
+    this.downT = HR_DOWN_T;
+    this.state = 'stunned';
+    sfx.glitch();
+    this.onDown?.();
     return false;
   }
 
@@ -299,6 +335,16 @@ export class HRChief extends Enemy {
         this.state = 'stunned';
         this.blindT -= dt;
         if (this.blindT <= 0) this.goSearch(p.x, p.z, 3);
+        return;
+      case 'down':
+        // 暈倒：不看、不追。爬起來之後到你現在的位置附近找
+        this.state = 'stunned';
+        this.downT -= dt;
+        if (this.downT <= 0) {
+          this.staggerLeft = HR_STAGGER;
+          this.goSearch(p.x, p.z, 4);
+          this.onUp?.();
+        }
         return;
       case 'patrol': {
         this.state = 'chase';
