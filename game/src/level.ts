@@ -36,6 +36,8 @@ export const TALL_H = 6;
 export const DECK_T = 0.25;
 /** 腳高過這個就算「在樓上」：欄杆、樓上房間的牆才擋得到 */
 export const UPPER_Y = 1.2;
+/** 樓上的扶手：玩家身體離扶手多近才算撞到（比玩家半徑小，身體可以貼著扶手） */
+const RAIL_R = 0.1;
 /** 樓梯格（cells＝4）往上的方向：0 +x、1 −x、2 +z、3 −z */
 export type RampDir = 0 | 1 | 2 | 3;
 const RAMP_VEC: Array<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -223,7 +225,7 @@ export class Level {
   // 敵人只走平面（cells）；玩家多了高度：能站上桌子、箱子，蹲著能鑽通風管和低矮通道。
 
   /** 玩家（腳在 feet、身高 h）進不進得了這一格；(px,pz)＝身體碰到這格最近的點（樓梯用） */
-  playerBlockedCell(x: number, z: number, feet: number, h: number, px = x + 0.5, pz = z + 0.5): boolean {
+  playerBlockedCell(x: number, z: number, feet: number, h: number, px = x + 0.5, pz = z + 0.5, graze = false): boolean {
     if (!this.inside(x, z)) return true;
     const i = this.idx(x, z);
     const c = this.cells[i];
@@ -231,7 +233,8 @@ export class Level {
     for (const id of this.lockedDoors) if (this.doors[id].cells.some(([dx, dz]) => dx === x && dz === z)) return true;
     const dk = this.deck[i];
     // 樓上：欄杆、樓上房間的牆
-    if (this.upperBlock[i] && feet > UPPER_Y && (dk === 0 || feet >= dk - STEP_UP)) return true;
+    // （扶手是一條細線：身體只是擦到旁邊那格不算，不然樓梯、走道上能走的寬度只剩一點點）
+    if (this.upperBlock[i] && !graze && feet > UPPER_Y && (dk === 0 || feet >= dk - STEP_UP)) return true;
     // 站在樓中樓上
     if (dk > 0 && feet >= dk - STEP_UP) return this.ceil[i] - Math.max(dk, feet) < h - 0.01;
     // 樓板底下：頭頂是樓板
@@ -262,8 +265,9 @@ export class Level {
       for (let cx = x0; cx <= x1; cx++) {
         const nx = Math.max(cx, Math.min(x, cx + 1));
         const nz = Math.max(cz, Math.min(z, cz + 1));
-        if ((nx - x) ** 2 + (nz - z) ** 2 >= r * r) continue;
-        if (this.playerBlockedCell(cx, cz, feet, h, nx, nz)) return true;
+        const d2 = (nx - x) ** 2 + (nz - z) ** 2;
+        if (d2 >= r * r) continue;
+        if (this.playerBlockedCell(cx, cz, feet, h, nx, nz, d2 >= RAIL_R * RAIL_R)) return true;
       }
     return false;
   }
