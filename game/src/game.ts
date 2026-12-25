@@ -6,7 +6,7 @@ import { Player, PLAYER, MAX_MELEE, MAX_RANGED, type WeaponId } from './player';
 import { Enemy, type EnemyDef, type EnemyHost, type ProjKind } from './enemy';
 import { type Input, isTouch } from './input';
 import type { UI, ShopItem } from './ui';
-import { sfx } from './audio';
+import { sfx, type Room, type Surface } from './audio';
 import { settings } from './settings';
 import { tex, animateServerGlow } from './textures';
 import { type SaveData, SAVE_VERSION, writeSave, readSave, profile, saveProfile, activeSlot } from './save';
@@ -1828,15 +1828,43 @@ export abstract class Game {
 
   private carsReady = false;
 
+  /** 腳下的材質：樓梯是木頭、樓中樓／電梯是鐵板，其他看樓層（1F 大廳石材、B1 水泥、其他辦公室地毯） */
+  protected surfaceUnder(): Surface {
+    const p = this.player;
+    const lv = this.level;
+    for (const c of lv.cars) if (c.inside(p.x, p.z, -0.3)) return 'metal';
+    const cx = Math.floor(p.x);
+    const cz = Math.floor(p.z);
+    if (lv.inside(cx, cz)) {
+      const i = lv.idx(cx, cz);
+      if (lv.cells[i] === 4) return 'wood';
+      if (lv.deck[i] > 0 && p.y >= lv.deck[i] - 0.35) return this.floor === 6 ? 'wood' : 'metal';
+    }
+    if (this.floor === 6) return 'tile';
+    if (this.floor === 7) return 'concrete';
+    return 'carpet';
+  }
+
+  /** 聲音的空間：電梯裡很小、1F 大廳很空、B1 是水泥 */
+  private updateSoundSpace(): void {
+    const p = this.player;
+    let room: Room = this.floor === 6 ? 'hall' : this.floor === 7 ? 'concrete' : 'office';
+    for (const c of this.level.cars) if (c.inside(p.x, p.z, -0.2)) room = 'small';
+    sfx.setRoom(room);
+  }
+
   update(rawDt: number): void {
     if (!this.murals) {
       const cp = this.checkpoints[this.startCheckpoint];
       const [lo, hi] = this.muralDread();
       this.murals = this.level.placeMurals(cp.x, cp.z, lo, hi, this.floor * 31 + 7, 10);
     }
+    this.updateSoundSpace();
     if (!this.carsReady) {
       this.carsReady = true;
       this.summonLightPool();
+      // 主角的腳步聲：跟著鏡頭的晃動，一步一聲；腳下是什麼就是什麼聲音
+      this.player.surface = () => this.surfaceUnder();
       // 1F 大廳那台的樓層顯示由劇情控制
       for (const c of this.level.cars) if (c !== this.arriving?.car) idleScreen(c, this.floor, false, !(this.floor === 6 && c === this.level.liftCar));
     }
@@ -2484,7 +2512,7 @@ export abstract class Game {
     if (dmg <= 0) return;
     this.fxHurt = Math.min(1, 0.45 + dmg / 40);
     if (dmg >= 20) jolt(Math.min(1, dmg / 50));
-    sfx.hurt();
+    sfx.hurt(dmg >= 25);
     this.ui.damageFlash();
     this.deathCause = cause;
     if (this.player.hp <= 0) this.die();

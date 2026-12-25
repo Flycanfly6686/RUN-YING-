@@ -1,14 +1,43 @@
 // 程式產生的音效（原型階段不使用音檔）
+// 混音：世界的聲音 → 乾聲＋房間殘響（依樓層／電梯換）；介面的聲音不加殘響；
+//       全部 → 主音量 →「耳朵」（受傷時悶一下）→ 限幅（很多聲音疊在一起也不會爆）
 import { settings, onSettingsChange } from './settings';
 import { jolt } from './postfx';
 
 type Wave = OscillatorType;
 
+/** 空間（決定殘響長短、明暗、多濕） */
+export type Room = 'office' | 'hall' | 'concrete' | 'small' | 'none';
+const ROOMS: Record<Room, { len: number; damp: number; wet: number; pre: number }> = {
+  office: { len: 1.1, damp: 0.55, wet: 0.16, pre: 0.012 }, // 天花板低、地毯：短、悶
+  hall: { len: 2.6, damp: 0.35, wet: 0.24, pre: 0.03 }, // 1F 挑高大廳、石材：長、亮
+  concrete: { len: 1.8, damp: 0.25, wet: 0.22, pre: 0.018 }, // B1 水泥：硬、亮
+  small: { len: 0.35, damp: 0.5, wet: 0.1, pre: 0.003 }, // 電梯車廂
+  none: { len: 0.3, damp: 0.6, wet: 0, pre: 0.005 },
+};
+/** 環境底噪的總音量（底噪要在腳步聲、喘氣聲底下，不能蓋過去） */
+const BED = 0.3;
+/** 腳下的材質 */
+export type Surface = 'carpet' | 'tile' | 'concrete' | 'metal' | 'wood';
+
 class Sfx {
   ctx: AudioContext | null = null;
+  /** 音量總開關（設定的主音量） */
   private master: GainNode | null = null;
+  /** 世界的聲音都從這裡進：一份乾的、一份送進房間殘響 */
+  private world: GainNode | null = null;
+  /** 介面的聲音（選單、打卡機嗶、通知）：乾乾淨淨，不加殘響 */
+  private uiBus: GainNode | null = null;
+  private roomVerb: ConvolverNode | null = null;
+  private roomWet: GainNode | null = null;
+  private room: Room = 'office';
+  private irCache = new Map<Room, AudioBuffer>();
+  /** 「耳朵」：受傷時整個世界悶一下 */
+  private hearing: BiquadFilterNode | null = null;
+  /** 比較長、偏低頻的雜訊（環境音用，1 秒的雜訊一直循環聽得出來） */
+  private brownBuf: AudioBuffer | null = null;
   private noiseBuf: AudioBuffer | null = null;
-  private hum: { osc: OscillatorNode; osc2: OscillatorNode; gain: GainNode } | null = null;
+  private hum: { nodes: AudioScheduledSourceNode[]; gain: GainNode; buzz: GainNode; timer: number } | null = null;
   private muted = false;
 
   constructor() {
@@ -19,13 +48,45 @@ class Sfx {
   unlock(): void {
     if (!this.ctx) {
       const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.ctx = new Ctor();
-      this.master = this.ctx.createGain();
-      this.master.connect(this.ctx.destination);
-      const len = this.ctx.sampleRate * 1;
-      this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const ctx = (this.ctx = new Ctor());
+      // 世界 ─┬─ 乾 ──────────────┐
+      //       └─ 房間殘響 ─ 濕 ──┤
+      // 介面 ────────────────────┤
+      //                          主音量 ─ 耳朵（低通）─ 限幅 ─ 喇叭
+      this.master = ctx.createGain();
+      this.hearing = ctx.createBiquadFilter();
+      this.hearing.type = 'lowpass';
+      this.hearing.frequency.value = 20000;
+      this.hearing.Q.value = 0.5;
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -6;
+      limiter.knee.value = 4;
+      limiter.ratio.value = 12;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.12;
+      this.master.connect(this.hearing).connect(limiter).connect(ctx.destination);
+      this.world = ctx.createGain();
+      this.world.connect(this.master);
+      this.roomVerb = ctx.createConvolver();
+      this.roomWet = ctx.createGain();
+      this.roomWet.gain.value = 0;
+      this.world.connect(this.roomVerb).connect(this.roomWet).connect(this.master);
+      this.uiBus = ctx.createGain();
+      this.uiBus.connect(this.master);
+      const len = ctx.sampleRate * 1;
+      this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
       const data = this.noiseBuf.getChannelData(0);
       for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      // 4 秒的「棕色」雜訊（積分過的白雜訊：低沉、像空調）
+      const blen = ctx.sampleRate * 4;
+      this.brownBuf = ctx.createBuffer(1, blen, ctx.sampleRate);
+      const bd = this.brownBuf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < blen; i++) {
+        last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02;
+        bd[i] = last * 3.5;
+      }
+      this.setRoom(this.room, true);
       this.applyVolume();
     }
     if (this.ctx.state !== 'running') void this.ctx.resume();
@@ -40,6 +101,83 @@ class Sfx {
     if (this.master) this.master.gain.value = this.muted ? 0 : settings.master / 100;
   }
 
+  // ───────────────────── 空間殘響 ─────────────────────
+  /** 程式產生的房間脈衝響應：前面一小段空白（預延遲）＋越來越悶、越來越小的雜訊 */
+  private makeIR(kind: Room): AudioBuffer {
+    const hit = this.irCache.get(kind);
+    if (hit) return hit;
+    const ctx = this.ctx!;
+    const R = ROOMS[kind];
+    const rate = ctx.sampleRate;
+    const len = Math.floor(rate * R.len);
+    const ir = ctx.createBuffer(2, len, rate);
+    const pre = Math.floor(rate * R.pre);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      let lp = 0;
+      for (let i = pre; i < len; i++) {
+        const t = (i - pre) / (len - pre);
+        // 越後面高頻掉得越快（牆、地毯吸音）
+        const damp = R.damp + (1 - R.damp) * t * 0.9;
+        lp += (Math.random() * 2 - 1 - lp) * (1 - damp);
+        // 早期反射：前 60ms 幾個比較明顯的回彈
+        const early = t < 0.06 && Math.random() < 0.004 ? (Math.random() - 0.5) * 3 : 0;
+        d[i] = (lp + early) * Math.pow(1 - t, 2.2);
+      }
+    }
+    this.irCache.set(kind, ir);
+    return ir;
+  }
+
+  /** 換空間（樓層、走進電梯）：殘響換掉，濕度慢慢過去 */
+  setRoom(kind: Room, force = false): void {
+    if (!force && kind === this.room) return;
+    this.room = kind;
+    const ctx = this.ctx;
+    if (!ctx || !this.roomVerb || !this.roomWet) return;
+    const wet = this.roomWet.gain;
+    const t = ctx.currentTime;
+    wet.cancelScheduledValues(t);
+    wet.setValueAtTime(wet.value, t);
+    wet.linearRampToValueAtTime(0, t + 0.08);
+    const next = this.makeIR(kind);
+    setTimeout(() => {
+      if (!this.roomVerb || this.room !== kind) return;
+      // ConvolverNode 的 buffer 只能設一次：換一顆新的
+      const old = this.roomVerb;
+      const v = ctx.createConvolver();
+      v.buffer = next;
+      this.world!.connect(v).connect(this.roomWet!);
+      old.disconnect();
+      this.roomVerb = v;
+      const tt = ctx.currentTime;
+      this.roomWet!.gain.setTargetAtTime(ROOMS[kind].wet, tt, 0.15);
+    }, 90);
+  }
+
+  /** 受傷：世界悶一下（重擊再加一點耳鳴） */
+  private earDip(depth: number, ring: boolean): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.hearing) return;
+    const f = this.hearing.frequency;
+    const t = ctx.currentTime;
+    f.cancelScheduledValues(t);
+    f.setValueAtTime(Math.min(f.value, 20000), t);
+    f.exponentialRampToValueAtTime(Math.max(500, 2600 - depth * 1800), t + 0.04);
+    f.exponentialRampToValueAtTime(20000, t + 0.5 + depth * 0.9);
+    if (ring) {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.frequency.value = 3700 + Math.random() * 400;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.018 * depth, t + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
+      o.connect(g).connect(this.uiBus ?? this.master!);
+      o.start(t);
+      o.stop(t + 1.7);
+    }
+  }
+
   private tone(freq: number, dur: number, type: Wave = 'square', vol = 0.2, slideTo?: number, delay = 0, dest?: AudioNode): void {
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
@@ -51,7 +189,7 @@ class Sfx {
     if (slideTo !== undefined) osc.frequency.exponentialRampToValueAtTime(Math.max(1, slideTo), t + dur);
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    osc.connect(g).connect(dest ?? this.master);
+    osc.connect(g).connect(dest ?? this.world ?? this.master);
     osc.start(t);
     osc.stop(t + dur + 0.02);
   }
@@ -70,7 +208,7 @@ class Sfx {
     const g = ctx.createGain();
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(f).connect(g).connect(dest ?? this.master);
+    src.connect(f).connect(g).connect(dest ?? this.world ?? this.master);
     src.start(t, Math.random() * 0.5);
     src.stop(t + dur + 0.02);
   }
@@ -150,7 +288,7 @@ class Sfx {
 
   // ── UI ──
   menuMove(): void {
-    this.noise(0.03, 0.25, 3200, 2);
+    this.noise(0.03, 0.25, 3200, 2, 0, 'bandpass', this.uiBus ?? undefined);
   }
   /** 打卡機「嗶」 */
   beep(): void {
@@ -158,7 +296,7 @@ class Sfx {
     this.tone(1250, 0.16, 'square', 0.12, undefined, 0.11);
   }
   back(): void {
-    this.noise(0.18, 0.3, 500, 0.7);
+    this.noise(0.18, 0.3, 500, 0.7, 0, 'bandpass', this.uiBus ?? undefined);
   }
   pickup(): void {
     this.tone(660, 0.07, 'square', 0.1);
@@ -168,8 +306,9 @@ class Sfx {
     this.noise(0.25, 0.25, 2500, 0.5);
   }
   notify(): void {
-    this.tone(880, 0.08, 'sine', 0.18);
-    this.tone(1320, 0.14, 'sine', 0.18, undefined, 0.1);
+    const ui = this.uiBus ?? undefined;
+    this.tone(880, 0.08, 'sine', 0.18, undefined, 0, ui);
+    this.tone(1320, 0.14, 'sine', 0.18, undefined, 0.1, ui);
   }
 
   /** 召喚陣：低頻往上爬＋嘶嘶聲 */
@@ -219,10 +358,47 @@ class Sfx {
   jump(): void {
     this.noise(0.08, 0.18, 1400, 0.6);
   }
-  /** 落地：地毯悶響 */
-  land(): void {
+  /** 落地：一聲悶響，再依地板材質加一層 */
+  land(surface: Surface = 'carpet'): void {
     this.tone(110, 0.08, 'sine', 0.3, 60);
     this.noise(0.06, 0.2, 500, 0.8);
+    this.step(surface, 1.4);
+  }
+
+  // ───────────────────── 主角的腳步聲 ─────────────────────
+  /**
+   * 一步：腳跟落地的悶響（大家都有）＋地板材質那一層。
+   * vol：走路 1、跑步 1.5、蹲著 0.4。每一步音高、音量都略有不同
+   */
+  step(surface: Surface, vol = 1): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.world) return;
+    const r = 0.9 + Math.random() * 0.2;
+    const v = vol * (0.85 + Math.random() * 0.3) * 2;
+    // 腳跟：低頻的「咚」
+    this.tone(85 * r, 0.07, 'sine', 0.09 * v, 55);
+    switch (surface) {
+      case 'carpet':
+        this.noise(0.09, 0.07 * v, 380 * r, 0.7, 0, 'lowpass');
+        this.noise(0.06, 0.018 * v, 2600 * r, 0.8, 0.03, 'bandpass'); // 鞋底擦過地毯
+        break;
+      case 'tile':
+        this.noise(0.035, 0.32 * v, 2400 * r, 1.6, 0, 'bandpass'); // 鞋跟「喀」
+        this.noise(0.08, 0.1 * v, 600 * r, 0.8, 0.005, 'lowpass');
+        break;
+      case 'concrete':
+        this.noise(0.05, 0.14 * v, 1500 * r, 1.2, 0, 'bandpass');
+        this.noise(0.12, 0.04 * v, 4200 * r, 0.7, 0.01, 'highpass'); // 沙沙的碎石
+        break;
+      case 'metal':
+        this.noise(0.04, 0.09 * v, 1800 * r, 3, 0, 'bandpass');
+        for (const [f, d] of [[620, 0.16], [1270, 0.11], [1960, 0.08]] as const) this.tone(f * r, d, 'sine', 0.012 * v, f * r * 0.98);
+        break;
+      case 'wood':
+        this.noise(0.07, 0.08 * v, 700 * r, 1.4, 0, 'bandpass');
+        if (Math.random() < 0.3) this.tone(180 * r, 0.25, 'sawtooth', 0.008 * v, 150 * r, 0.03); // 偶爾嘎吱
+        break;
+    }
   }
 
   /** 拆下通風口的鐵網蓋：金屬刮一下、哐啷掉地 */
@@ -260,9 +436,12 @@ class Sfx {
     this.noise(0.06, 0.4, 2400, 1.5);
     this.tone(320, 0.08, 'square', 0.1, 180);
   }
-  hurt(): void {
-    this.tone(95, 0.3, 'sawtooth', 0.3, 45);
-    this.noise(0.15, 0.25, 400, 0.8);
+  /** 受傷：悶哼＋身體被撞的低頻；heavy＝重擊（耳朵嗡一聲） */
+  hurt(heavy = false): void {
+    this.tone(95, 0.3, 'sawtooth', 0.26, 45);
+    this.tone(62, 0.22, 'sine', 0.3, 38);
+    this.noise(0.15, 0.22, 400, 0.8);
+    this.earDip(heavy ? 1 : 0.45, heavy);
   }
   rise(): void {
     this.tone(320, 0.7, 'sawtooth', 0.08, 80);
@@ -302,7 +481,7 @@ class Sfx {
     if (!ctx || !this.master || vol <= 0.02) return;
     const pn = ctx.createStereoPanner();
     pn.pan.value = Math.max(-1, Math.min(1, pan));
-    pn.connect(this.master);
+    pn.connect(this.world ?? this.master);
     const v = Math.min(1, vol) * (running ? 1.15 : 1);
     if (!muffled) this.noise(0.025, 0.3 * v, 3000, 4, 0, 'bandpass', pn); // 鞋跟
     this.noise(0.06, 0.32 * v, muffled ? 500 : 1100, 2, 0.005, 'bandpass', pn);
@@ -365,7 +544,7 @@ class Sfx {
     const life = n * (inT + outT + gap) + 0.2;
     const bus = this.voiceBus(pan, muffled, life);
     if (!bus) return;
-    const v = Math.min(1, vol) * (muffled ? 0.7 : 1);
+    const v = Math.min(1, vol) * (muffled ? 0.7 : 1) * 1.6;
     let t = this.ctx.currentTime + 0.01;
     for (let i = 0; i < n; i++) {
       this.breathPuff(bus, t, inT, 0.16 * v, fast ? 1500 : 1100, 0.9);
@@ -563,7 +742,7 @@ class Sfx {
   humLevel(mul: number): void {
     if (!this.hum || !this.ctx || Math.abs(mul - this.humMul) < 0.05) return;
     this.humMul = mul;
-    this.hum.gain.gain.setTargetAtTime(0.05 * mul, this.ctx.currentTime, 0.4);
+    this.hum.gain.gain.setTargetAtTime(BED * mul, this.ctx.currentTime, 0.4);
   }
   lampBuzz(): void {
     this.tone(120, 0.06, 'sawtooth', 0.025);
@@ -698,29 +877,147 @@ class Sfx {
     this.tone(50, 0.14, 'sine', 0.4, 38, 0.22);
   }
 
-  /** 停電後的日光燈／機器嗡嗡聲 */
+  /**
+   * 停電後的「這棟樓的聲音」：好幾層疊在一起
+   *   空調低鳴（棕色雜訊，慢慢一起一伏，像建築在呼吸）
+   *   日光燈的電流聲（偶爾閃一下、斷一下）
+   *   機器嗡嗡（原本那層）
+   *   很低的兩個音，差一點點，會「哇—哇—」地拍（戴耳機才聽得到，讓人不安）
+   *   再加上隨機的遠處聲響：樓板嘎吱、水管、遠處關門、有人走路、電線劈啪、通風口一陣風
+   */
   startHum(): void {
     const ctx = this.ctx;
-    if (!ctx || !this.master || this.hum) return;
-    const osc = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.value = 55;
-    osc2.type = 'sine';
-    osc2.frequency.value = 110.7;
-    const f = ctx.createBiquadFilter();
-    f.type = 'lowpass';
-    f.frequency.value = 220;
+    if (!ctx || !this.world || this.hum || !this.brownBuf) return;
+    const t = ctx.currentTime;
     const gain = ctx.createGain();
     gain.gain.value = 0;
-    gain.gain.linearRampToValueAtTime(0.05, ctx.currentTime + 2);
-    osc.connect(f);
-    osc2.connect(f);
-    f.connect(gain).connect(this.master);
-    osc.start();
-    osc2.start();
-    this.hum = { osc, osc2, gain };
+    gain.gain.linearRampToValueAtTime(BED, t + 2.5);
+    gain.connect(this.world);
+    const nodes: AudioScheduledSourceNode[] = [];
+    // 空調
+    const air = ctx.createBufferSource();
+    air.buffer = this.brownBuf;
+    air.loop = true;
+    const airF = ctx.createBiquadFilter();
+    airF.type = 'lowpass';
+    airF.frequency.value = 420;
+    const airG = ctx.createGain();
+    airG.gain.value = 0.075;
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 0.06;
+    const lfoG = ctx.createGain();
+    lfoG.gain.value = 0.025;
+    lfo.connect(lfoG).connect(airG.gain);
+    air.connect(airF).connect(airG).connect(gain);
+    nodes.push(air, lfo);
+    // 機器嗡嗡（55 Hz ＋泛音）
+    const o1 = ctx.createOscillator();
+    o1.type = 'sawtooth';
+    o1.frequency.value = 55;
+    const o2 = ctx.createOscillator();
+    o2.frequency.value = 110.7;
+    const hf = ctx.createBiquadFilter();
+    hf.type = 'lowpass';
+    hf.frequency.value = 220;
+    const hg = ctx.createGain();
+    hg.gain.value = 0.035;
+    o1.connect(hf);
+    o2.connect(hf);
+    hf.connect(hg).connect(gain);
+    nodes.push(o1, o2);
+    // 日光燈電流聲：120 Hz 的高次泛音
+    const b = ctx.createOscillator();
+    b.type = 'sawtooth';
+    b.frequency.value = 120;
+    const bf = ctx.createBiquadFilter();
+    bf.type = 'bandpass';
+    bf.frequency.value = 2400;
+    bf.Q.value = 6;
+    const buzz = ctx.createGain();
+    buzz.gain.value = 0.012;
+    b.connect(bf).connect(buzz).connect(gain);
+    nodes.push(b);
+    // 很低、會拍的兩個音
+    for (const f of [41.2, 41.75]) {
+      const d = ctx.createOscillator();
+      d.frequency.value = f;
+      const dg = ctx.createGain();
+      dg.gain.value = 0.022;
+      d.connect(dg).connect(gain);
+      nodes.push(d);
+    }
+    for (const n of nodes) n.start(t);
+    this.hum = { nodes, gain, buzz, timer: 0 };
     this.humMul = 1;
+    this.scheduleDistant();
+  }
+
+  /** 遠處的聲響：每 6～18 秒一個，方向隨機、隔著牆（悶）、帶殘響 */
+  private scheduleDistant(): void {
+    const h = this.hum;
+    if (!h) return;
+    h.timer = window.setTimeout(() => {
+      if (this.hum !== h) return;
+      this.distantEvent();
+      // 日光燈偶爾閃一下
+      if (Math.random() < 0.35) this.buzzFlicker();
+      this.scheduleDistant();
+    }, 6000 + Math.random() * 12000);
+  }
+
+  private buzzFlicker(): void {
+    const ctx = this.ctx;
+    const h = this.hum;
+    if (!ctx || !h) return;
+    const g = h.buzz.gain;
+    let t = ctx.currentTime;
+    for (let i = 0; i < 3 + Math.floor(Math.random() * 4); i++) {
+      g.setValueAtTime(0.0005, t);
+      t += 0.03 + Math.random() * 0.06;
+      g.setValueAtTime(0.012 + Math.random() * 0.01, t);
+      t += 0.02 + Math.random() * 0.08;
+    }
+    g.setValueAtTime(0.012, t);
+  }
+
+  private distantEvent(): void {
+    const pan = Math.random() * 1.8 - 0.9;
+    const v = (0.5 + Math.random() * 0.5) * 1.6;
+    const bus = this.voiceBus(pan, true, 3);
+    if (!bus) return;
+    const k = Math.random();
+    if (k < 0.2) {
+      // 樓板嘎吱：低沉、慢慢往下滑
+      this.tone(140 + Math.random() * 60, 0.9, 'sawtooth', 0.02 * v, 90, 0, bus);
+      this.noise(0.8, 0.03 * v, 300, 4, 0.05, 'bandpass', bus);
+    } else if (k < 0.38) {
+      // 水管：兩三下「咚、咚」
+      for (let i = 0; i < 2 + Math.floor(Math.random() * 2); i++) {
+        this.tone(180 + Math.random() * 30, 0.25, 'sine', 0.05 * v, 120, i * (0.18 + Math.random() * 0.1), bus);
+        this.noise(0.05, 0.04 * v, 900, 3, i * 0.2, 'bandpass', bus);
+      }
+    } else if (k < 0.52) {
+      // 遠處關門
+      this.tone(70, 0.35, 'sine', 0.09 * v, 40, 0, bus);
+      this.noise(0.25, 0.06 * v, 500, 0.8, 0, 'lowpass', bus);
+      this.noise(0.04, 0.03 * v, 2200, 2, 0.02, 'bandpass', bus);
+    } else if (k < 0.7) {
+      // 有人在走路（四、五步，越來越小）
+      const n = 4 + Math.floor(Math.random() * 3);
+      const gap = 0.45 + Math.random() * 0.2;
+      for (let i = 0; i < n; i++) {
+        const fade = 1 - i / (n + 1);
+        this.tone(80, 0.08, 'sine', 0.06 * v * fade, 50, i * gap, bus);
+        this.noise(0.06, 0.04 * v * fade, 1400, 1.5, i * gap, 'bandpass', bus);
+      }
+    } else if (k < 0.84) {
+      // 電線劈啪
+      for (let i = 0; i < 4 + Math.floor(Math.random() * 5); i++) this.noise(0.012, 0.06 * v, 3000 + Math.random() * 3000, 1, i * 0.03 + Math.random() * 0.05, 'bandpass', bus);
+    } else {
+      // 通風口一陣風
+      this.noise(1.6, 0.05 * v, 900, 0.6, 0, 'bandpass', bus);
+      this.tone(320, 1.4, 'sine', 0.008 * v, 260, 0.2, bus);
+    }
   }
 
   // ── 1F：雨聲、大廳音樂 ──
@@ -777,13 +1074,14 @@ class Sfx {
   stopHum(): void {
     this.stopRain();
     if (!this.hum || !this.ctx) return;
-    const { osc, osc2, gain } = this.hum;
+    const { nodes, gain, timer } = this.hum;
+    clearTimeout(timer);
     const t = this.ctx.currentTime;
     gain.gain.cancelScheduledValues(t);
     gain.gain.setValueAtTime(gain.gain.value, t);
     gain.gain.linearRampToValueAtTime(0, t + 0.3);
-    osc.stop(t + 0.35);
-    osc2.stop(t + 0.35);
+    for (const n of nodes) n.stop(t + 0.35);
+    setTimeout(() => gain.disconnect(), 500);
     this.hum = null;
   }
 }

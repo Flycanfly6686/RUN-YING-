@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { BODY_H, type Level } from './level';
 import type { Input } from './input';
 import { settings } from './settings';
-import { sfx } from './audio';
+import { sfx, type Surface } from './audio';
 import { WEAPONS, WEAPON_ORDER, isMelee, type WeaponId } from './weapons';
 import { isTouch } from './input';
 
@@ -169,6 +169,9 @@ export class Player {
   y = 0;
   private vy = 0;
   private grounded = true;
+  /** 腳下的材質（遊戲設定）；腳步聲用 */
+  surface: (() => Surface) | null = null;
+  private stepPh = 0;
   /** 落地時鏡頭往下沉一下 */
   private landDip = 0;
   get airborne(): boolean {
@@ -325,7 +328,7 @@ export class Player {
         this.y = g2;
         if (this.vy < -2) {
           this.landDip = 0.08;
-          sfx.land();
+          sfx.land(this.surface?.() ?? 'carpet');
         }
         this.vy = 0;
         this.grounded = true;
@@ -337,6 +340,12 @@ export class Player {
     // 鏡頭（空中不晃）
     const grounded = !this.airborne;
     this.bob += dt * (this.moving && grounded ? 9 : 0);
+    // 腳步聲：鏡頭晃到最低點（腳踩下去）的時候一步
+    const ph = Math.floor((this.bob + Math.PI / 2) / Math.PI);
+    if (ph !== this.stepPh) {
+      this.stepPh = ph;
+      if (this.moving && grounded && !this.frozen) sfx.step(this.surface?.() ?? 'carpet', this.crouching ? 0.4 : 1);
+    }
     const bobY = this.moving && grounded ? Math.sin(this.bob) * 0.035 : 0;
     const sh = settings.reduceFlicker ? 0 : this.shake;
     this.camera.position.set(
