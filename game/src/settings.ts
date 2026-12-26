@@ -18,6 +18,8 @@ export interface Settings {
   autoAttack: boolean;
   /** 詭異濾鏡（顆粒、色差、暗角、畫面撕裂） */
   eerieFx: boolean;
+  /** 省電模式：畫面最多每秒 30 張（手機比較不燙、比較省電） */
+  batterySaver: boolean;
 }
 
 const KEY = 'xyk_settings';
@@ -37,6 +39,7 @@ export const DEFAULT_SETTINGS: Settings = {
   guideArrow: true,
   autoAttack: true,
   eerieFx: true,
+  batterySaver: false,
 };
 
 function load(): Settings {

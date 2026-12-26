@@ -69,14 +69,14 @@ npm run preview    # 預覽 dist/
 | `src/main.ts` | 進入點、狀態機、樓層切換、結局 |
 | `src/viewmodel.ts` | 第一人稱武器的立體方塊模型與動畫（疊在遊戲畫面上畫） |
 | `src/game.ts` | 所有樓層共用的核心：戰鬥、處決、打卡、存讀檔、躲藏、投擲 |
-| `src/floors/floorNN.ts` | 每層樓的劇情、敵人、物件與觸發事件（`index.ts` 是樓層順序） |
+| `src/floors/floorNN.ts` | 每層樓的劇情、敵人、物件與觸發事件（`index.ts` 是樓層順序，每層分開打包、用到才下載） |
 | `src/level.ts` | 地圖共用：格子、碰撞、建模小工具、隔板座位、桌面擺設（`dressDesks`） |
 | `src/levels/` | 地圖：12F 用 `level12.ts`，其他樓層用 `ascii.ts` 的文字地圖 |
 | `src/enemy.ts` / `src/enemies.ts` / `src/boss.ts` | 一般員工、業務、歸檔者、人資長；三位頭目 |
 | `src/weapons.ts` / `src/player.ts` | 武器數值、玩家移動與狀態 |
 | `src/upgrades.ts` | 員工福利販賣機（各樓層的品項） |
 | `src/ui.ts` / `src/style.css` | 介面與 HUD（面罩風格、動態追蹤器） |
-| `src/save.ts` / `src/settings.ts` | 存檔、玩家檔案、設定 |
+| `src/save.ts` / `src/settings.ts` | 存檔、玩家檔案、設定（含省電模式） |
 | `src/textures.ts` / `src/sprites.ts` | 程式繪製的像素貼圖與角色 |
 | `src/elevatorCar.ts` | 蓋在牆裡的電梯車廂（模型、門、碰撞） |
 | `src/floors/trip.ts` | 在地圖上搭電梯（開門、關門、下降、到站換樓層） |

@@ -303,6 +303,19 @@ export class UI {
     tick();
   }
 
+  /** 真的在下載東西時的等待畫面（樓層檔案還沒載好） */
+  showBusy(text: string): void {
+    const s = this.open('loading', `
+      <div class="win">
+        <div class="win-title">檔案同步 — 創AI 雲端</div>
+        <div class="win-body">
+          <div class="load-text"></div>
+          <div class="load-track"><div class="load-fill busy"></div></div>
+        </div>
+      </div>`);
+    s.querySelector<HTMLElement>('.load-text')!.textContent = text;
+  }
+
   showTapStart(onTap: () => void): void {
     const s = this.open('tap', `
       <div class="title-block">
@@ -490,6 +503,7 @@ export class UI {
         <label>亮度 <input type="range" min="0" max="100" data-k="brightness"><span></span></label>
         <label class="chk"><input type="checkbox" data-k="reduceFlicker"> 減少畫面閃爍與晃動</label>
         <label class="chk"><input type="checkbox" data-k="eerieFx"> 詭異濾鏡（雜訊、色偏、畫面撕裂）</label>
+        <label class="chk"><input type="checkbox" data-k="batterySaver"> 省電模式（每秒 30 張畫面，手機比較不燙）</label>
         <label class="chk"><input type="checkbox" data-k="officeWording"> 辦公室用語</label>
         <label class="chk"><input type="checkbox" data-k="guideArrow"> 目標箭頭</label>
         ${isTouch ? '<label class="chk"><input type="checkbox" data-k="autoAttack"> 自動攻擊（準星對到敵人時）</label>' : ''}

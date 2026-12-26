@@ -1679,3 +1679,13 @@ body.touch-mode .pc-keys { display: none; }
   background: var(--hc, #5fe0ff);
   border-radius: 3px;
 }
+
+/* 真的在下載：來回跑的進度條 */
+.load-fill.busy {
+  width: 35%;
+  animation: load-busy 1.1s ease-in-out infinite alternate;
+}
+@keyframes load-busy {
+  from { transform: translateX(0); }
+  to { transform: translateX(186%); }
+}

@@ -3,17 +3,18 @@
 import { muralMaterial, MURAL_SUBJECTS, MURAL_W, MURAL_H } from './murals';
 import './style.css';
 // 封面圖（素材放在 game/素材庫/）
-import coverUrl from '../素材庫/Gemini_Generated_Image_b9b329b161d9b29e.jpeg';
+import coverUrl from '../素材庫/cover.webp';
 import * as THREE from 'three';
 import { UI, type SlotInfo } from './ui';
 import { Input, isTouch, type Action } from './input';
 import type { Game, FloorClearInfo, GameCallbacks } from './game';
-import { makeFloor, FLOOR_COUNT } from './floors';
+import { makeFloor, FLOOR_COUNT, loadFloor, floorReady, preloadFloors } from './floors';
 import { ElevatorRide } from './floors/elevator';
 import type { CarPose } from './elevatorCar';
 import type { Floor12 } from './floors/floor12';
 import { type SaveData, SAVE_VERSION } from './save';
 import { sfx } from './audio';
+import { settings } from './settings';
 import { PostFx } from './postfx';
 import { readSave, hasSave, deleteSave, writeSave, profile, saveProfile, clearAllData, SLOT_COUNT, activeSlot, setActiveSlot, latestSlot } from './save';
 
@@ -71,6 +72,15 @@ window.addEventListener('resize', resize);
 resize();
 
 // ───────────────────── 流程 ─────────────────────
+// 開場動畫的時候就先偷偷下載「等一下會用到的那一層」（有存檔就是存檔那層，不然是 12F）
+const bootFloor = (() => {
+  const r = readSave(latestSlot() || undefined);
+  return r.ok && r.data.level >= 1 && r.data.level <= FLOOR_COUNT ? r.data.level : 1;
+})();
+void loadFloor(bootFloor).catch(() => {});
+if (bootFloor !== 1) void loadFloor(1).catch(() => {});
+let preloading = false;
+
 ui.showLoading(() =>
   ui.showTapStart(() => {
     sfx.unlock();
@@ -79,7 +89,27 @@ ui.showLoading(() =>
   }),
 );
 
+/**
+ * 某一層載好了才做 fn（通常早就載好了，直接做）。
+ * 還沒載好就顯示等待畫面；網路有問題就讓玩家重試或回主選單
+ */
+function withFloor(n: number, fn: () => void): void {
+  if (floorReady(n)) {
+    fn();
+    return;
+  }
+  ui.showBusy('正在下載樓層資料……');
+  loadFloor(n).then(fn, () => {
+    ui.showConfirm('樓層資料下載失敗，請確認網路連線。', () => withFloor(n, fn), goMenu, '重試', '回主選單');
+  });
+}
+
 function goMenu(): void {
+  // 主選單出來了：其他樓層趁空檔慢慢載
+  if (!preloading) {
+    preloading = true;
+    preloadFloors(bootFloor);
+  }
   disposeGame();
   setState('menu');
   input.enabled = false;
@@ -168,6 +198,7 @@ function startNew(): void {
   const qs = new URLSearchParams(location.search);
   const at = qs.get('at');
   if (at) {
+    if (!floorReady(1)) return withFloor(1, startNew);
     deleteSave();
     createGame(1);
     (game as Floor12).warpTo(at);
@@ -176,6 +207,7 @@ function startNew(): void {
   }
   const fl = Number(qs.get('floor'));
   if (fl >= 2 && fl <= FLOOR_COUNT) {
+    if (!floorReady(fl)) return withFloor(fl, startNew);
     deleteSave();
     createGame(fl);
     game!.startFloor(testCarry(fl));
@@ -189,6 +221,7 @@ function startNew(): void {
     ui.showGuide(startNew, '開始上班');
     return;
   }
+  if (!floorReady(1)) return withFloor(1, startNew);
   deleteSave();
   createGame(1);
   (game as Floor12).startPrologue();
@@ -204,6 +237,7 @@ function continueGame(): void {
   }
   // 舊存檔沒有樓層或樓層超出範圍時，從 12F 開始
   const n = r.data.level >= 1 && r.data.level <= FLOOR_COUNT ? r.data.level : 1;
+  if (!floorReady(n)) return withFloor(n, continueGame);
   createGame(n);
   if (r.data.checkpoint === 'next') {
     // 搭電梯搭到一半離開的：從這層的電梯裡出來
@@ -237,6 +271,11 @@ function onPrepare(floor: number): void {
   // 晚一點點再蓋：不要跟關門那一幀擠在一起
   setTimeout(() => {
     if (prebuilt?.floor === floor || !game) return;
+    if (!floorReady(floor)) {
+      // 還沒載好（網路很慢）：載好再蓋
+      loadFloor(floor).then(() => onPrepare(floor), () => {});
+      return;
+    }
     const g = makeFloor(floor, ui, input, gameCallbacks());
     g.prepareOffscreen();
     g.camera.aspect = game.camera.aspect;
@@ -307,6 +346,14 @@ function onFloorClear(info: FloorClearInfo, carry: SaveData): void {
  */
 function swapWarm(floor: number, setup: (g: Game) => void): void {
   input.clear();
+  if (!floorReady(floor)) {
+    // 搭電梯的這段時間還沒載好（網路很慢）：停在電梯裡等，載好再換
+    loadFloor(floor).then(
+      () => swapWarm(floor, setup),
+      () => ui.showConfirm('樓層資料下載失敗，請確認網路連線。', () => swapWarm(floor, setup), goMenu, '重試', '回主選單'),
+    );
+    return;
+  }
   queueMicrotask(() => {
     const ready = prebuilt && prebuilt.floor === floor ? prebuilt.game : null;
     if (prebuilt && !ready) prebuilt.game.dispose(false);
@@ -591,7 +638,21 @@ if (new URLSearchParams(location.search).has('debug')) {
 
 // ───────────────────── 主迴圈 ─────────────────────
 let last = performance.now();
+/**
+ * 每秒最多畫幾張：
+ *   省電模式 30；手機 60（120Hz 的手機不用畫兩倍，省電又不燙）；電腦不限（高更新率螢幕照樣順）
+ *   暫停、選單這些畫面不會動太多，最多 30
+ */
+function frameGap(): number {
+  if (settings.batterySaver || state !== 'playing') return 1000 / 30;
+  return isTouch ? 1000 / 60 : 0;
+}
 function frame(now: number): void {
+  // 還沒到下一張的時間：這次 vsync 跳過（留 2ms 誤差，不然 60Hz 螢幕會掉到 30）
+  if (now - last < frameGap() - 2) {
+    requestAnimationFrame(frame);
+    return;
+  }
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   if (game) {
