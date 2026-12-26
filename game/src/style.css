@@ -1517,6 +1517,12 @@ body.ingame .vend-item .cur {
 .vend-group.it {
   color: #6fdcff;
 }
+.vend-group.ammo {
+  color: #f0c060;
+}
+.vend-item.full {
+  opacity: 0.55;
+}
 
 /* 存檔欄位 */
 .slots .menu .item b { color: #f0d890; font-weight: normal; }

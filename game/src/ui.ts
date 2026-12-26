@@ -32,7 +32,7 @@ export interface ShopItem {
   name: string;
   desc: string;
   price: number;
-  state: 'buy' | 'owned' | 'poor' | 'soldout';
+  state: 'buy' | 'owned' | 'poor' | 'soldout' | 'full';
   /** 分區標題（換區時插一行） */
   group?: string;
 }
@@ -1008,12 +1008,12 @@ export class UI {
       </div>`);
     const list = s.querySelector<HTMLElement>('.vend-list')!;
     let sel = Math.min(start, items.length - 1);
-    const tag = { buy: '', owned: '已購買', poor: '餘額不足', soldout: '已售完' } as const;
+    const tag = { buy: '', owned: '已購買', poor: '餘額不足', soldout: '已售完', full: '已滿' } as const;
     let lastGroup = '';
     const rows = items.map((it, i) => {
       if (it.group && it.group !== lastGroup) {
         lastGroup = it.group;
-        list.appendChild(el('div', `vend-group${it.group.startsWith('IT') ? ' it' : ''}`, it.group));
+        list.appendChild(el('div', `vend-group${it.group.startsWith('IT') ? ' it' : it.group.startsWith('彈藥') ? ' ammo' : ''}`, it.group));
       }
       const r = el('button', `vend-item ${it.state}`, `
         <span class="cur">▶</span>

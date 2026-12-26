@@ -10,7 +10,7 @@ import { sfx, type Room, type Surface } from './audio';
 import { settings } from './settings';
 import { tex, animateServerGlow } from './textures';
 import { type SaveData, SAVE_VERSION, writeSave, readSave, profile, saveProfile, activeSlot } from './save';
-import { PAY, type Upgrade } from './upgrades';
+import { PAY, AMMO_SHOP, type Upgrade } from './upgrades';
 import { WEAPONS, WEAPON_ORDER, MELEE, MODS, gunStats, isMelee, usesClip, type WeaponSpec } from './weapons';
 import { buildWeaponModel, type ViewInfo } from './viewmodel';
 import { HRChief, Filer } from './enemies';
@@ -1415,14 +1415,30 @@ export abstract class Game {
     if (sel === 0) sfx.menuMove();
     this.input.clear();
     const p = this.player;
-    const items: ShopItem[] = this.shopItems.map((u) => ({
+    const items: ShopItem[] = [];
+    // 彈藥補給：身上有的槍才會列出來，可以一直買（備彈滿了就不行）
+    for (const a of AMMO_SHOP) {
+      if (!p.weapons.includes(a.weapon)) continue;
+      const w = WEAPONS[a.weapon];
+      const have = p.ammo[a.weapon].reserve;
+      items.push({
+        id: `ammo_${a.weapon}`,
+        name: a.name,
+        desc: `+${w.boxAmmo}　（備彈 ${have}／${w.maxReserve}）`,
+        price: a.price,
+        state: have >= w.maxReserve ? 'full' : p.overtimePay < a.price ? 'poor' : 'buy',
+        group: '彈藥補給（可重複購買）',
+      });
+    }
+    for (const it of this.shopItems.map((u) => ({
       id: u.id,
       name: u.name,
       desc: u.desc,
       price: u.price,
       state: (u.soldOut ? 'soldout' : p.upgrades.has(u.id) ? 'owned' : p.overtimePay < u.price ? 'poor' : 'buy') as ShopState,
       group: '員工福利',
-    }));
+    })))
+      items.push(it);
     // IT 部設備改裝：身上有的槍才會列出來
     for (const m of MODS) {
       if (!p.weapons.includes(m.weapon)) continue;
@@ -1444,6 +1460,24 @@ export abstract class Game {
 
   protected buy(id: string, idx: number): void {
     const p = this.player;
+    const ammo = AMMO_SHOP.find((a) => `ammo_${a.weapon}` === id);
+    if (ammo) {
+      const w = WEAPONS[ammo.weapon];
+      if (p.ammo[ammo.weapon].reserve >= w.maxReserve) {
+        sfx.empty();
+        this.ui.subtitle(`${w.ammoName}已經帶滿了。`, '販賣機');
+      } else if (p.overtimePay < ammo.price) {
+        sfx.empty();
+        this.ui.subtitle('加班費不足。處決可以拿到比較多。', '販賣機');
+      } else {
+        p.overtimePay -= ammo.price;
+        const n = p.addAmmo(ammo.weapon, w.boxAmmo);
+        sfx.pickup();
+        this.ui.subtitle(`已購買：${w.ammoName} +${n}`, '販賣機', 2);
+      }
+      this.openShop(idx);
+      return;
+    }
     const mod = MODS.find((m) => m.id === id);
     if (mod) {
       if (p.upgrades.has(id)) sfx.empty();

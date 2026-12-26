@@ -16,6 +16,17 @@ export const PAY = {
   kill: 50,
 };
 
+/**
+ * 彈藥補給（每台販賣機都有，可以重複買）：身上有那把槍才會列出來
+ * 一次買一盒（數量跟地上撿到的一樣）；備彈滿了就不能買
+ */
+export const AMMO_SHOP: { weapon: 'stapler' | 'shredder' | 'nailgun' | 'toner'; name: string; price: number }[] = [
+  { weapon: 'stapler', name: '訂書針（一盒）', price: 60 },
+  { weapon: 'shredder', name: '廢紙捆（一綑）', price: 80 },
+  { weapon: 'nailgun', name: '釘子（一盒）', price: 80 },
+  { weapon: 'toner', name: '碳粉匣（一個）', price: 150 },
+];
+
 /** 12F 茶水間的販賣機 */
 export const SHOP_12F: Upgrade[] = [
   { id: 'raise', name: '年度調薪 1%', desc: '訂書機彈匣 12 → 16', price: 400 },
