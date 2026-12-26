@@ -10,6 +10,8 @@ import { sfx } from '../audio';
 import { tex } from '../textures';
 import { SHOP_4F } from '../upgrades';
 import { isTouch } from '../input';
+import type { ElevatorCar } from '../elevatorCar';
+import type { TripJam } from './trip';
 
 const CHECKPOINTS: Record<string, Checkpoint> = {
   l4_start: { x: 2.5, z: 2.5, yaw: Math.PI },
@@ -42,6 +44,8 @@ export class Floor4 extends Game {
   private searchLine = 0;
   private alertOn = false;
   private heartT = 0;
+  /** 最後電梯卡住：人資長衝過來的演出 */
+  private jam: { t: number; car: ElevatorCar; tx: number; tz: number; go: boolean; ready: boolean; said: number } | null = null;
   /** 香氛機冒出來的霧 */
   private mist: Array<{ s: THREE.Sprite; x: number; z: number; y0: number; t: number; life: number }> = [];
 
@@ -247,6 +251,79 @@ export class Floor4 extends Game {
     });
   }
 
+  /**
+   * 最後的電梯：門關到一半卡住 → 人資長從走廊另一頭衝過來 →
+   * 他快碰到門的那一刻，門「砰」地關上（純粹嚇人，不會被抓）
+   */
+  protected override tripJam(car: ElevatorCar): TripJam {
+    return {
+      start: () => this.startJam(car),
+      ready: () => !!this.jam?.ready,
+      closed: () => {
+        this.jam = null;
+        this.ui.alert(null);
+        sfx.doorBang(4);
+        setTimeout(() => this.ui.subtitle('……沒關係。我們在 1 樓見。', '人資長（門外）', 3.5), 900);
+      },
+      maxT: 9,
+    };
+  }
+
+  private startJam(car: ElevatorCar): void {
+    const hr = this.hr;
+    const lv = this.level;
+    // 門口外面一步
+    const door = car.frame.toWorld(0, 0.75);
+    const field = lv.distanceField(door.x, door.z);
+    const steps = (x: number, z: number) => (lv.inside(Math.floor(x), Math.floor(z)) ? field[lv.idx(Math.floor(x), Math.floor(z))] : -1);
+    // 人資長從哪裡衝過來：本來就在附近（20 步內）就從原地；不然找一個 9～15 步遠的地方
+    const cur = steps(hr.x, hr.z);
+    if (!(hr.mesh.visible && cur >= 0 && cur <= 20)) {
+      // 優先找門口看不到的地方（轉角後面）：他會從轉角衝出來；找不到才用看得到的
+      let best: [number, number] | null = null;
+      let bestScore = -Infinity;
+      for (let z = 0; z < lv.CELLS / lv.W; z++)
+        for (let x = 0; x < lv.W; x++) {
+          const d = field[lv.idx(x, z)];
+          if (d < 9 || d > 15) continue;
+          const cx = x + 0.5;
+          const cz = z + 0.5;
+          const seen = lv.lineOfSight(cx, cz, door.x, door.z);
+          const score = (seen ? -100 : 0) - Math.abs(d - 12);
+          if (score > bestScore) {
+            bestScore = score;
+            best = [cx, cz];
+          }
+        }
+      if (best) {
+        hr.x = best[0];
+        hr.z = best[1];
+      }
+    }
+    hr.mesh.visible = true;
+    hr.hrMode = 'watch';
+    this.jam = { t: 0, car, tx: door.x, tz: door.z, go: false, ready: false, said: 0 };
+    this.ui.subtitle('……卡住了？', '小穎', 1.6);
+  }
+
+  private updateJam(dt: number): void {
+    const j = this.jam;
+    if (!j) return;
+    j.t += dt;
+    const hr = this.hr;
+    if (!j.go && j.t > 0.9) {
+      j.go = true;
+      const len = Math.max(4, Math.hypot(hr.x - j.tx, hr.z - j.tz));
+      hr.rushSpeed = Math.min(5.5, Math.max(3.8, len / 3.4));
+      hr.rushTo(j.tx, j.tz, this.level);
+      sfx.heartbeat();
+      this.ui.alert('人資長正在追你');
+      this.ui.subtitle('小穎——等一下——！我們還沒談完——', '人資長', 2.6);
+    }
+    // 快碰到門的那一刻（或保險：跑太久）：放行，門砰地關上
+    if (j.go && !j.ready && (Math.hypot(hr.x - j.tx, hr.z - j.tz) < 1.7 || j.t > 7.5)) j.ready = true;
+  }
+
   protected override onFloorStart(): void {
     this.ui.floorCard('4F', '人資部');
     setTimeout(() => this.ui.subtitle('……4 樓。人資部。有香氛的味道。', '小穎', 4), 1500);
@@ -331,6 +408,7 @@ export class Floor4 extends Game {
   }
 
   protected override updateFloor(dt: number): void {
+    this.updateJam(dt);
     const p = this.player;
     const t = this.triggers;
     // 人資長越近，心跳越快越大聲
@@ -344,7 +422,7 @@ export class Floor4 extends Game {
     }
     if (!t.has('l4_hunt') && t.has('l4_toner') && (p.z > 9.5 || p.x > 22)) this.startHunt();
     // 被追的時候畫面邊緣變紅
-    const chased = this.hr.hrMode === 'chase';
+    const chased = this.hr.hrMode === 'chase' || this.hr.hrMode === 'rush';
     if (chased !== this.alertOn) {
       this.alertOn = chased;
       this.ui.alert(chased ? '人資長正在追你' : null);

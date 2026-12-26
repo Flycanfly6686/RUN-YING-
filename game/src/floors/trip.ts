@@ -29,7 +29,7 @@ export interface TripHost {
   prepare?(dest: number): void;
 }
 
-type Phase = 'opening' | 'board' | 'closing' | 'ride' | 'arrive' | 'done';
+type Phase = 'opening' | 'board' | 'closing' | 'jammed' | 'slam' | 'ride' | 'arrive' | 'done';
 const DOOR_T = 1.1;
 const ARRIVE_T = 0.9;
 
@@ -42,7 +42,23 @@ export interface TripOpts {
   /** 搭多久（秒） */
   rideT?: number;
   noteMax?: number;
+  /**
+   * 演出：門關到一半卡住（4F 人資長衝過來）。
+   * start：卡住的那一刻；ready：可以「砰」地關上了；closed：門關好了
+   */
+  jam?: TripJam;
 }
+
+export interface TripJam {
+  start(): void;
+  ready(): boolean;
+  closed?(): void;
+  /** 最多卡幾秒（保險） */
+  maxT?: number;
+}
+
+const JAM_AT = 0.45;
+const SLAM_T = 0.2;
 
 export class ElevatorTrip {
   phase: Phase = 'opening';
@@ -58,6 +74,11 @@ export class ElevatorTrip {
   private braked = false;
   private dropSaid = false;
   private pose0: { x: number; z: number; yaw: number; pitch: number } | null = null;
+  private jammed = false;
+  private jamPress = 0;
+  private shudderT = 0;
+  private twitchT = 0;
+  private jamOpt: TripJam | undefined;
   /** 這一幀要加在鏡頭高度上的晃動 */
   camDy = 0;
 
@@ -78,6 +99,7 @@ export class ElevatorTrip {
     this.noteMax = opts.noteMax ?? 3;
     this.rideT = opts.rideT ?? 15;
     this.dest = opts.next;
+    this.jamOpt = opts.jam;
     car.display.set(LABEL[this.from - 1], 0);
     sfx.elevatorDing();
     this.drawPanel();
@@ -100,8 +122,8 @@ export class ElevatorTrip {
     const h = this.host;
     h.add({
       id: 'car_btn', ...this.at(CAR_IN.half - 0.3, CAR_IN.front - 0.44), r: 1.1,
-      label: () => (this.phase === 'board' && this.inCar() ? `按下「${LABEL[this.dest - 1]}」關門` : null),
-      act: () => this.close(),
+      label: () => (this.phase === 'board' && this.inCar() ? `按下「${LABEL[this.dest - 1]}」關門` : this.phase === 'jammed' ? '狂按關門鈕' : null),
+      act: () => (this.phase === 'jammed' ? this.pressJammed() : this.close()),
     });
     h.add({
       id: 'car_b1', ...this.at(-CAR_IN.half + 0.3, CAR_IN.front - 0.55), r: 1.0,
@@ -130,6 +152,27 @@ export class ElevatorTrip {
     this.car.display.set(LABEL[this.from - 1], this.dir());
     this.drawPanel();
     this.updateObjective();
+  }
+
+  /** 卡住時按關門鈕：沒反應 */
+  private pressJammed(): void {
+    sfx.empty();
+    this.jamPress++;
+    const lines = ['按了沒反應。', '……快啊。', '快關起來——'];
+    this.host.ui.subtitle(lines[Math.min(lines.length - 1, this.jamPress - 1)], '小穎', 1.6);
+    this.car.display.set('--', this.dir());
+  }
+
+  /** 人站在門口：推進車廂裡（關門、卡住、砰的時候） */
+  private pushIn(): void {
+    const p = this.host.player;
+    const l = this.car.frame.toLocal(p.x, p.z);
+    const lim = CAR_IN.front - 0.32;
+    if (l.lz > lim) {
+      const w = this.car.frame.toWorld(Math.max(-0.4, Math.min(0.4, l.lx)), lim);
+      p.x = w.x;
+      p.z = w.z;
+    }
   }
 
   private pressB1(): void {
@@ -228,12 +271,16 @@ export class ElevatorTrip {
       case 'closing': {
         const u = Math.min(1, this.t / DOOR_T);
         // 人還站在門口：先推進來
-        const l = car.frame.toLocal(p.x, p.z);
-        const lim = CAR_IN.front - 0.32;
-        if (l.lz > lim) {
-          const w = car.frame.toWorld(Math.max(-0.4, Math.min(0.4, l.lx)), lim);
-          p.x = w.x;
-          p.z = w.z;
+        this.pushIn();
+        // 演出：關到一半卡住
+        if (this.jamOpt && !this.jammed && u >= JAM_AT) {
+          this.jammed = true;
+          this.phase = 'jammed';
+          this.t = 0;
+          this.shudderT = 0.9;
+          sfx.elevatorJam();
+          this.jamOpt.start();
+          break;
         }
         car.setDoors(Math.min(car.open, 1 - u));
         this.drawScreen();
@@ -248,6 +295,43 @@ export class ElevatorTrip {
           sfx.liftStart();
           // 三成機率：搭到一半，車廂裡好像有人在你背後講悄悄話
           this.whisperAt = Math.random() < 0.35 ? 0.25 + Math.random() * 0.5 : -1;
+        }
+        break;
+      }
+      case 'jammed': {
+        // 門卡在一半：剛卡住時彈回來一點，之後偶爾抖一下、想關又關不上
+        this.pushIn();
+        const open0 = 1 - JAM_AT;
+        const bounce = this.t < 0.35 ? Math.sin((this.t / 0.35) * Math.PI) * 0.08 : 0;
+        this.shudderT -= dt;
+        if (this.shudderT <= 0) {
+          this.shudderT = 0.7 + Math.random() * 0.8;
+          this.twitchT = 0.14;
+          sfx.elevatorShudder();
+        }
+        this.twitchT = Math.max(0, this.twitchT - dt);
+        const twitch = this.twitchT > 0 ? -0.035 * Math.sin((this.twitchT / 0.14) * Math.PI) : 0;
+        car.setDoors(open0 + bounce + twitch);
+        this.drawScreen();
+        const jam = this.jamOpt!;
+        if (jam.ready() || this.t > (jam.maxT ?? 9)) {
+          this.phase = 'slam';
+          this.t = 0;
+        }
+        break;
+      }
+      case 'slam': {
+        // 最後一刻：「砰」地關上
+        this.pushIn();
+        const u = Math.min(1, this.t / SLAM_T);
+        car.setDoors((1 - JAM_AT) * (1 - u * u));
+        if (u >= 1) {
+          sfx.elevatorSlam();
+          car.display.set(LABEL[this.from - 1], this.dir());
+          this.jamOpt?.closed?.();
+          // 接回原本的流程：關好門 → 開始往下
+          this.phase = 'closing';
+          this.t = DOOR_T;
         }
         break;
       }
