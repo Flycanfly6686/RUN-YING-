@@ -154,7 +154,7 @@ export class Filer extends Enemy {
   }
 }
 
-type HRMode = 'idle' | 'watch' | 'patrol' | 'chase' | 'search' | 'blind' | 'down';
+type HRMode = 'idle' | 'watch' | 'patrol' | 'chase' | 'search' | 'blind' | 'down' | 'rush';
 
 /** 人資長要挨多少傷害才會暈倒（還是殺不死）；暈多久 */
 const HR_STAGGER = 160;
@@ -224,6 +224,23 @@ export class HRChief extends Enemy {
     this.standIdle = true;
   }
 
+  private rushTarget: [number, number] | null = null;
+  private rushField: Int16Array | null = null;
+  private rushDone: (() => void) | null = null;
+  rushSpeed = 4.3;
+
+  /**
+   * 演出用：直直衝到某一點（不會抓人、不看、不能打暈），到了就停下來看著玩家
+   * （4F 最後電梯卡住時，衝到電梯門口）
+   */
+  rushTo(x: number, z: number, level: { distanceField(x: number, z: number): Int16Array }, onArrive?: () => void): void {
+    this.hrMode = 'rush';
+    this.rushTarget = [x, z];
+    this.rushField = level.distanceField(x, z);
+    this.rushDone = onArrive ?? null;
+    this.mesh.visible = true;
+  }
+
   /** 聽到聲音（開槍、碳粉匣爆炸） */
   hear(x: number, z: number, range: number): void {
     if (this.hrMode !== 'patrol' && this.hrMode !== 'search' && this.hrMode !== 'idle') return;
@@ -268,7 +285,7 @@ export class HRChief extends Enemy {
   override damage(n: number): boolean {
     this.flash = 0.1;
     // 還沒出場（在玻璃後面看著你）或已經倒了：打不到
-    if (this.hrMode === 'idle' || this.hrMode === 'watch' || this.hrMode === 'down' || !this.mesh.visible) return false;
+    if (this.hrMode === 'idle' || this.hrMode === 'watch' || this.hrMode === 'down' || this.hrMode === 'rush' || !this.mesh.visible) return false;
     this.staggerLeft -= n;
     if (this.staggerLeft > 0) {
       this.onHurt?.(this.staggerLeft / HR_STAGGER);
@@ -326,6 +343,19 @@ export class HRChief extends Enemy {
       case 'idle':
         this.state = 'recover';
         return;
+      case 'rush': {
+        this.state = 'chase';
+        const [rx, rz] = this.rushTarget ?? [this.x, this.z];
+        if (Math.hypot(rx - this.x, rz - this.z) < 0.35 || !this.rushField) {
+          this.hrMode = 'watch';
+          const cb = this.rushDone;
+          this.rushDone = null;
+          cb?.();
+          return;
+        }
+        this.stepToward(dt, this.rushSpeed, host.level, this.rushField, { x: rx, z: rz });
+        return;
+      }
       case 'watch':
         // 隔著玻璃看著你
         this.state = 'recover';

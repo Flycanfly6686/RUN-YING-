@@ -18,7 +18,7 @@ import { jolt, type FxState } from './postfx';
 import { Collapses } from './collapse';
 import type { Gait } from './sprites';
 import { CAR_STAND, type CarPose, type ElevatorCar } from './elevatorCar';
-import { ElevatorTrip, idleScreen, type TripOpts } from './floors/trip';
+import { ElevatorTrip, idleScreen, type TripOpts, type TripJam } from './floors/trip';
 
 type ShopState = 'buy' | 'owned' | 'poor' | 'soldout';
 
@@ -1659,7 +1659,7 @@ export abstract class Game {
     // 地圖上有過關用的電梯：門直接打開，走進去搭（不換場景）
     const car = this.level.exitCar;
     if (car && this.cb.onRideEnd) {
-      this.trip = new ElevatorTrip(this.tripHost(), car, { from: this.floor, next: this.floor + 1, info: this.clearInfo() });
+      this.trip = new ElevatorTrip(this.tripHost(), car, { from: this.floor, next: this.floor + 1, info: this.clearInfo(), jam: this.tripJam(car) });
       return;
     }
     this.cutscene = true;
@@ -1668,6 +1668,11 @@ export abstract class Game {
     const carry = this.buildSave('next');
     if (this.cb.onFloorClear) this.cb.onFloorClear(info, carry);
     else this.cb.onEnd({ time: fmtTime(this.playTime), kills: this.stats.kills, executions: this.stats.executions, deaths: this.stats.deaths, notes: this.notesTotal() });
+  }
+
+  /** 過關電梯的演出（門關到一半卡住）：樓層要的話自己覆寫 */
+  protected tripJam(_car: ElevatorCar): TripJam | undefined {
+    return undefined;
   }
 
   /** 這層的結算（星等：通過、3 張筆記、沒被慰留） */

@@ -79,7 +79,7 @@ npm run preview    # 預覽 dist/
 | `src/save.ts` / `src/settings.ts` | 存檔、玩家檔案、設定（含省電模式） |
 | `src/textures.ts` / `src/sprites.ts` | 程式繪製的像素貼圖與角色 |
 | `src/elevatorCar.ts` | 蓋在牆裡的電梯車廂（模型、門、碰撞） |
-| `src/floors/trip.ts` | 在地圖上搭電梯（開門、關門、下降、到站換樓層） |
+| `src/floors/trip.ts` | 在地圖上搭電梯（開門、關門、門卡住的演出、下降、到站換樓層） |
 | `src/audio.ts` | 程式產生的音效：房間殘響、環境聲、腳步聲、怪物的聲音（分方向、隔牆變悶）、音量分三類 |
 
 設計文件在上一層資料夾，進度表是 `../ROADMAP.md`，更新紀錄是 `CHANGELOG.md`。

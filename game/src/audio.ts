@@ -929,6 +929,33 @@ class Sfx {
     this.noise(1.0, 0.12, 600, 0.8, 0, 'bandpass');
     this.tone(90, 0.9, 'triangle', 0.08, 70);
   }
+  /** 電梯門卡住：門撞到什麼停住、彈回來一點，馬達「嗡——」使力 */
+  elevatorJam(): void {
+    this.noise(0.08, 0.7, 700, 1.4, 0, 'bandpass');
+    this.tone(120, 0.18, 'square', 0.25, 55);
+    this.tone(55, 1.4, 'sawtooth', 0.22, 48, 0.1);
+    this.noise(1.3, 0.12, 380, 2.5, 0.12, 'bandpass');
+  }
+  /** 門又抖了一下（卡住時） */
+  elevatorShudder(): void {
+    this.noise(0.12, 0.25, 520, 2, 0, 'bandpass');
+    this.tone(70, 0.15, 'square', 0.12, 50);
+  }
+  /** 卡住的門突然「砰」地關上 */
+  elevatorSlam(): void {
+    jolt(0.6);
+    this.noise(0.18, 0.9, 900, 1.0, 0, 'bandpass');
+    this.tone(95, 0.35, 'square', 0.35, 40);
+    this.tone(48, 0.6, 'sine', 0.5, 30);
+  }
+  /** 門外有人用手掌拍門（悶悶的，連拍幾下） */
+  doorBang(n = 3): void {
+    for (let i = 0; i < n; i++) {
+      const d = i * (0.28 + Math.random() * 0.08);
+      this.noise(0.09, 0.7 - i * 0.1, 260, 0.9, d, 'lowpass');
+      this.tone(62, 0.16, 'sine', 0.45 - i * 0.06, 42, d);
+    }
+  }
   /** 電梯運轉的低鳴（每兩秒補一次） */
   // ───────────────────── 搭電梯：纜線、井道 ─────────────────────
   private lift: { nodes: AudioScheduledSourceNode[]; gain: GainNode; wind: GainNode; windF: BiquadFilterNode; timer: number; tick: number } | null = null;
