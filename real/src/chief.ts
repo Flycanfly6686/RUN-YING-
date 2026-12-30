@@ -1,3 +1,4 @@
+import { stick as stickTo } from './audio';
 // 桓組長：三段對戰。
 // 1 坐椅子：直線衝，撞上柱子會卡住才打得到；同一根柱子第二次就會煞車
 // 2 站起來：躲在柱子、隔板後面，丟資料夾和釘書機；被瞄準會閃，舉手要丟的時候不會閃；你裝釘子他就衝過來
@@ -166,7 +167,7 @@ export class Chief {
     if (this.free && this.mode !== 'done') slide(this, this.rig, dt, 0.27);
     if (this.free && this.fighting && d < 0.46 && this.mode !== 'dash') { this.x -= (dx / (d || 1)) * (0.46 - d); this.z -= (dz / (d || 1)) * (0.46 - d); push(this as { x: number; z: number }, 0.27); }
     // 腳步
-    if (this.free && this.sp > 0.25 && this.mode !== 'fall') { const o = this.ph, fast = this.sp > 2.2; this.ph += this.sp * dt * (fast ? 2.35 : 3.0); if (Math.sign(Math.sin(o)) !== Math.sign(Math.sin(this.ph))) this.au.play('step' + Math.floor(rnd(0, 5)), { ref: 3.4, at: { x: this.x, y: 0.1, z: this.z }, v: this.mode === 'dash' ? 1.7 : fast ? 1.2 : 0.8, r: 0.74 }), this.stage === 3 && this.fighting && this.play('dspur', this.mode === 'dash' ? 0.75 : 0.5, rnd(0.94, 1.08), 0.1); }
+    if (this.free && this.sp > 0.25 && this.mode !== 'fall') { const o = this.ph, fast = this.sp > 2.2; this.ph += this.sp * dt * (fast ? 2.35 : 3.0); if (Math.sign(Math.sin(o)) !== Math.sign(Math.sin(this.ph))) this.au.play('step' + Math.floor(rnd(0, 5)), { ref: 3.4, at: stickTo(this, 0.1), v: this.mode === 'dash' ? 1.7 : fast ? 1.2 : 0.8, r: 0.74 }), this.stage === 3 && this.fighting && this.play('dspur', this.mode === 'dash' ? 0.75 : 0.5, rnd(0.94, 1.08), 0.1); }
     this.roll(dt); this.score();
     this.tilt += ((this.mode === 'stuck' ? (this.t < 0.3 ? -0.16 : -0.05) : this.mode === 'charge' ? -0.06 : this.mode === 'brake' ? 0.10 : 0) - this.tilt) * (1 - Math.exp(-dt * 9)); const shake = this.lastHit > 0 ? Math.sin(this.lastHit * 90) * 0.05 : 0;
     this.cur = mix(this.cur, tgt, 1 - Math.exp(-dt * (this.mode === 'charge' ? 14 : k))); this.rig.apply(this.cur, this.mode === 'done' ? this.t * 2.2 : 0);
@@ -261,7 +262,7 @@ export class Chief {
       if (this.noLane > 12) { this.noLane = 4; this.set('dash'); this.weave = 0; }
     }
     if (m === 'watch') {   // 看錶。滴答聲停了，就衝過來
-      const T = this.wait; this.turnTo(fp, 4 * dt); r = this.t < T - 0.35 ? WATCH : SET; this.rate = this.t < T - 0.35 ? 7 : 13; if (this.t < T && (this.tickT -= dt) <= 0) { this.tickT = clamp(0.62 - this.t * 0.11, 0.24, 0.62); this.au.play('tick', { at: { x: this.x, y: 1.2, z: this.z }, v: 2.4, r: 1.25 }); }
+      const T = this.wait; this.turnTo(fp, 4 * dt); r = this.t < T - 0.35 ? WATCH : SET; this.rate = this.t < T - 0.35 ? 7 : 13; if (this.t < T && (this.tickT -= dt) <= 0) { this.tickT = clamp(0.62 - this.t * 0.11, 0.24, 0.62); this.au.play('tick', { at: stickTo(this, 1.2), v: 2.4, r: 1.25 }); }
       if (F.shots > this.seenShot) { this.seenShot = F.shots; if (this.aimT > 0.02 && this.t < T) { const sx = Math.cos(fp), sz = -Math.sin(fp), q = this.clear2(this.x + sx * 0.5, this.z + sz * 0.5) ? 1 : -1; this.rig.push.set(sx * q * 3.2, 0, sz * q * 3.2); this.q = q; this.lost = 1; this.play('shoe1', 1.4, 1.3, 0.1); if (this.first(256)) { this.say('c13', '太慢。'); this.tip('他還沒動。等滴答聲停，他衝過來再開槍。'); } } }
       if (this.lost > 0.55 && this.t < T - 0.35) { r = LEAN(this.q); this.rate = 18; }
       if (!this.lane && this.t < T) { this.noLane += dt; if (this.noLane > 0.8) { this.spot = null; this.set('post'); } } else if (this.lane) this.noLane = 0;
