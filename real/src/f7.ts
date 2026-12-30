@@ -1,3 +1,4 @@
+import { stick } from './audio';
 // 7F 檔案室與機房：全黑、自己彈出來的抽屜、真的阿昱、撐到備用電力恢復
 import { cardMesh } from './cards';
 import { aim, slide } from './shot';
@@ -55,15 +56,15 @@ export class Filer {
   /** 還在螢幕裡，打不到 */
   get inside(): boolean { return this.mode === 'climb' && this.s < -0.35; }
   off(): void { this.mode = 'off'; this.rig.root.visible = false; }
-  hurt(k: number): void { this.hp -= k; const up = this.mode === 'climb'; const at = { x: this.x, y: 1.2, z: this.z }; this.h.au.play('soft' + Math.floor(rnd(0, 3)), { at }); this.h.au.play('groan' + (3 + Math.floor(rnd(0, 3))), { at, v: 0.7, r: 0.85 }); if (!up || this.hp <= 0) this.t = 0; if (this.hp <= 0) { this.mode = 'dead'; this.h.au.play('soft0', { at, v: 1.2, r: 0.7, delay: 0.55 }); } else if (!up) this.mode = 'hit'; }
+  hurt(k: number): void { this.hp -= k; const up = this.mode === 'climb'; const at = stick(this, 1.2); this.h.au.play('soft' + Math.floor(rnd(0, 3)), { at }); this.h.au.play('groan' + (3 + Math.floor(rnd(0, 3))), { at, v: 0.7, r: 0.85 }); if (!up || this.hp <= 0) this.t = 0; if (this.hp <= 0) { this.mode = 'dead'; this.h.au.play('soft0', { at, v: 1.2, r: 0.7, delay: 0.55 }); } else if (!up) this.mode = 'hit'; }
   update(dt: number, peers: Filer[], on: boolean): void {
     if (this.mode === 'off') return; this.t += dt; const { h } = this, p = h.player.p, dx = p.x - this.x, dz = p.z - this.z, d = Math.hypot(dx, dz) || 1; let tgt: Pose = step(this.ph, 0.45), sp = 0;
     const lit = shine(h, this.x, 1.3, this.z, 7, 0.92) && sees(h.cam.position, { x: this.x, y: 1.4, z: this.z }); this.shy = lerp(this.shy, lit ? 1 : 0, 1 - Math.exp(-dt * 6));
     if (this.mode === 'climb') {
-      const T = this.t, was = T - dt, au = (n: string, v: number, r: number) => h.au.play(n, { at: { x: this.wall.x, y: 1.2, z: this.wall.z }, v, r });
+      const T = this.t, was = T - dt, au = (n: string, v: number, r: number) => h.au.play(n, { at: { x: this.wall.x + this.wall.nx * 0.35, y: 1.2, z: this.wall.z + this.wall.nz * 0.35, who: true } as { x: number; y: number; z: number }, v, r });
       // 一下一下往外拉，不是等速
       const pull = T < 0.5 ? T * 0.9 : 0.45 + (T - 0.5) * 0.82 + Math.sin((T - 0.5) * 7.5) * 0.06; if (T < 1.75) this.s = -1.4 + pull; else this.s = lerp(this.s, 0.95, 1 - Math.exp(-dt * 7)); if (was < 0.5 && T >= 0.5) au('creak1', 0.8, 0.8); if (was < 1.1 && T >= 1.1) au('cloth', 1, 0.6);
-      if (T > 1.75) { this.y = Math.max(0, this.y - dt * (T - 1.7) * 5); tgt = P({ ...TUCK, hip: [0, -0.5, 0], handL: [0.24, 0.30, 0.42], handR: [-0.24, 0.30, 0.42] }); if (this.y === 0 && was < 2.12 && T >= 2.12) { h.au.play('thud', { at: { x: this.x, y: 0.1, z: this.z }, v: 1.2, r: 0.9 }); if (d < 6) h.shake = Math.max(h.shake, 0.12); } } else tgt = OUT(clamp(T / 1.5, 0, 1), Math.sin(T * 7.5)); this.at_(); if (T > 2.45) { this.mode = 'rise'; this.t = 0.35; this.s = 9; this.y = 0; }
+      if (T > 1.75) { this.y = Math.max(0, this.y - dt * (T - 1.7) * 5); tgt = P({ ...TUCK, hip: [0, -0.5, 0], handL: [0.24, 0.30, 0.42], handR: [-0.24, 0.30, 0.42] }); if (this.y === 0 && was < 2.12 && T >= 2.12) { h.au.play('thud', { at: stick(this, 0.1), v: 1.2, r: 0.9 }); if (d < 6) h.shake = Math.max(h.shake, 0.12); } } else tgt = OUT(clamp(T / 1.5, 0, 1), Math.sin(T * 7.5)); this.at_(); if (T > 2.45) { this.mode = 'rise'; this.t = 0.35; this.s = 9; this.y = 0; }
     }
     if (this.mode === 'dead' && this.s < 0.95) { this.s = Math.min(0.95, this.s + dt * 2.6); this.y = Math.max(0, this.y - dt * (0.4 + this.t * 5)); this.at_(); }   // 爬到一半被打死：整個人掉出來
     if (this.mode === 'rise') { tgt = this.t < 0.8 ? P({ ...TUCK, hip: [0, -0.5, 0] }) : step(this.ph, 0.3); if (this.t > 1.3) this.mode = 'walk'; }
@@ -72,8 +73,8 @@ export class Filer {
     if (this.mode === 'walk') {
       this.cool -= dt; sp = this.cool > 0 ? 0 : lerp(d < 2.2 ? 2.3 : 1.75, 0.5, this.shy) * this.rate; if ((this.nav -= dt) < 0) { this.nav = 0.2; const q = d < 1.4 ? new V(dx, 0, dz).normalize() : route(this, p); if (q) this.dir.copy(q); } if (d < 0.8 && this.cool <= 0 && !h.gone) { this.cool = 1.8; h.hurt(this.x, this.z); }
       if (!h.gone) { this.x += this.dir.x * sp * dt; this.z += this.dir.z * sp * dt; for (const q of peers) if (q !== this && (q.mode === 'walk' || q.mode === 'rise')) { const ex = this.x - q.x, ez = this.z - q.z, l = Math.hypot(ex, ez) || 1; if (l < 0.66) { this.x += (ex / l) * Math.min(0.66 - l, 2.5 * dt) - (ez / l) * dt * 0.8; this.z += (ez / l) * Math.min(0.66 - l, 2.5 * dt) + (ex / l) * dt * 0.8; } } push(this as { x: number; z: number }, 0.22); }
-      this.face += clamp(ang(Math.atan2(sp ? this.dir.x : dx, sp ? this.dir.z : dz) - this.face), -5 * dt, 5 * dt); const o = this.ph; this.ph += sp * dt * 2.9; if (Math.sign(Math.sin(o)) !== Math.sign(Math.sin(this.ph))) h.au.play('step' + Math.floor(rnd(0, 5)), { ref: 3.2, at: { x: this.x, y: 0.1, z: this.z }, v: 0.8, r: 0.8 });
-      tgt = mix(step(this.ph, clamp(1.7 - d * 0.35, 0.3, 1)), P({ ...step(this.ph, 0.2), torso: [0.35, 0.3, 0], head: [0.35, 0.4, 0.1], handL: [0.06, 1.52, 0.30], handR: [-0.16, 1.44, 0.28] }), this.shy); if ((this.g -= dt) < 0) { this.g = rnd(3, 6); h.au.play(Math.random() < 0.5 ? 'breath3' : 'groan2', { at: { x: this.x, y: 1.5, z: this.z }, v: 0.6, r: 0.8 }); }
+      this.face += clamp(ang(Math.atan2(sp ? this.dir.x : dx, sp ? this.dir.z : dz) - this.face), -5 * dt, 5 * dt); const o = this.ph; this.ph += sp * dt * 2.9; if (Math.sign(Math.sin(o)) !== Math.sign(Math.sin(this.ph))) h.au.play('step' + Math.floor(rnd(0, 5)), { ref: 3.2, at: stick(this, 0.1), v: 0.8, r: 0.8 });
+      tgt = mix(step(this.ph, clamp(1.7 - d * 0.35, 0.3, 1)), P({ ...step(this.ph, 0.2), torso: [0.35, 0.3, 0], head: [0.35, 0.4, 0.1], handL: [0.06, 1.52, 0.30], handR: [-0.16, 1.44, 0.28] }), this.shy); if ((this.g -= dt) < 0) { this.g = rnd(3, 6); h.au.play(Math.random() < 0.5 ? 'breath3' : 'groan2', { at: stick(this, 1.5), v: 0.6, r: 0.8 }); }
     }
     if (this.s >= 0.95) slide(this, this.rig, dt); this.cur = mix(this.cur, tgt, 1 - Math.exp(-dt * (sp ? 11 : this.mode === 'climb' ? 9 : this.mode === 'dead' && this.rig.back ? 7.5 : 6))); this.rig.root.visible = on; if (on) { this.rig.apply(this.cur, this.mode === 'dead' && this.t > 1.4 ? this.t * 2.2 : 0);   /* 身體打不死：倒下以後手指還在打字 */ this.rig.root.position.set(this.x, this.y, this.z); this.rig.root.rotation.y = this.face; }
   }

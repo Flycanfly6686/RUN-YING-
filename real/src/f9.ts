@@ -8,6 +8,7 @@ import { Lead, thru } from './lead';
 import { push, sees, route, doors9, SEATS9, type Level, under, ammo, riding } from './level';
 import { Hall, REST, TIRED } from './hall';
 import type { Sound } from './audio';
+import { stick } from './audio';
 import { show, FORM, CARD2 } from './docs';
 import type { Extra } from './save';
 
@@ -46,7 +47,7 @@ class Guest {
   /** 坐著的人站起來：退到椅子後面 */
   rise(): void { if (this.mode !== 'sit') return; const x = this.x - Math.sin(this.face) * 0.55, z = this.z - Math.cos(this.face) * 0.55, o = { x, z }; for (let i = 0; i < 6; i++) { push(o, 0.22); for (const q of this.peers()) { const ex = o.x - q.x, ez = o.z - q.z, l = Math.hypot(ex, ez) || 1; if (l < 0.68) { o.x += (ex / l) * (0.7 - l); o.z += (ez / l) * (0.7 - l); } } } push(o, 0.22); this.stand(o.x, o.z, this.face); this.h.au.play('creak1', { at: { x, y: 0.8, z }, v: 1.1 }); }
   off(): void { this.mode = 'off'; this.rig.root.visible = false; }
-  hurt(k: number): void { this.hp -= k; const at = { x: this.x, y: 1.2, z: this.z }; this.h.au.play('soft' + Math.floor(rnd(0, 3)), { at }); if (this.hp <= 0) { this.mode = 'dead'; this.h.au.play('soft0', { at, v: 1.2, r: 0.7, delay: 0.5 }); this.h.au.play('groan4', { at, v: 0.6, r: 0.7 }); } }
+  hurt(k: number): void { this.hp -= k; const at = stick(this, 1.2); this.h.au.play('soft' + Math.floor(rnd(0, 3)), { at }); if (this.hp <= 0) { this.mode = 'dead'; this.h.au.play('soft0', { at, v: 1.2, r: 0.7, delay: 0.5 }); this.h.au.play('groan4', { at, v: 0.6, r: 0.7 }); } }
   /** 附近還有誰（其他與會者、蘇經理） */
   peers: () => { x: number; z: number }[] = () => [];
   /** 不跟別人疊在一起：保持距離，往旁邊繞；繞不過去就先停著 */
@@ -66,7 +67,7 @@ class Guest {
     if (this.cool > 0) return; if (d < 0.8) { this.cool = 5; this.h.hurt(this.x, this.z); return; }
     if ((this.nav -= dt) < 0) { this.nav = 0.2; const r = d < 1.6 && sees({ x: this.x, y: 1, z: this.z }, { x: p.x, y: 1, z: p.z }) ? new V(dx, 0, dz).normalize() : route(this, p); if (r) this.dir.copy(r); }
     const sp = d < 3 ? 1.8 : 2.43, o = this.ph, px = this.x, pz = this.z; this.x += this.dir.x * sp * dt; this.z += this.dir.z * sp * dt; push(this as { x: number; z: number }, 0.21); this.apart(px, pz, sp * dt); this.face += clamp(ang(Math.atan2(this.dir.x, this.dir.z) - this.face), -9 * dt, 9 * dt); this.ph += sp * dt * 2.6;
-    if (Math.sign(Math.sin(o)) !== Math.sign(Math.sin(this.ph))) this.h.au.play('step' + Math.floor(rnd(0, 5)), { ref: 3.2, at: { x: this.x, y: 0.1, z: this.z }, v: 1.0, r: 0.85 });
+    if (Math.sign(Math.sin(o)) !== Math.sign(Math.sin(this.ph))) this.h.au.play('step' + Math.floor(rnd(0, 5)), { ref: 3.2, at: stick(this, 0.1), v: 1.0, r: 0.85 });
     this.cur = step(this.ph, clamp(1.6 - d * 0.35, 0, 1)); this.rig.apply(this.cur); this.rig.root.position.set(this.x, 0, this.z); this.rig.root.rotation.y = this.face;
   }
 }
@@ -80,7 +81,7 @@ export class Door {
     this.base = ax === 'x' ? 0 : Math.PI / 2; this.g.position.set(ax === 'x' ? x - 0.465 : x, 0, ax === 'x' ? z : z + 0.465); this.g.rotation.y = this.base; h.scene.add(this.g); this.box = ax === 'x' ? [x - 0.48, z - 0.05, x + 0.48, z + 0.05, 3, 0] : [x - 0.05, z - 0.48, x + 0.05, z + 0.48, 3, 0];
   }
   private base: number;
-  set(o: boolean, quiet = false): void { if (o === this.open) return; this.open = o; if (!quiet) this.au.play(o ? 'dopen' : 'dclose', { at: { x: this.x, y: 1.1, z: this.z }, v: 0.9, r: o ? 0.8 : 0.9 }); }
+  set(o: boolean, quiet = false): void { if (o === this.open) return; this.open = o; if (!quiet) this.au.play(o ? 'dopen' : 'dclose', { at: stick(this, 1.1), v: 0.9, r: o ? 0.8 : 0.9 }); }
   snap(o: boolean): void { this.open = o; this.k = o ? 1 : 0; }
   update(dt: number): void { this.k = clamp(this.k + (this.open ? dt / 0.75 : -dt / 0.28), 0, 1); const e = this.k * this.k * (3 - 2 * this.k); this.g.rotation.y = this.base + e * this.max * this.dir; }
   get shut(): boolean { return this.k < 0.02; }

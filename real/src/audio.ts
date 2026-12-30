@@ -1,4 +1,6 @@
 // 聲音：全部是真實錄音（CC0），加上空間定位、殘響，被牆擋住會變悶
+/** 聲音黏在會走動的人身上：人走到哪，聲音跟到哪（回音也比較少，聽得出方向） */
+export const stick = (who: { x: number; z: number }, y: number): { x: number; y: number; z: number; who: true } => ({ y, who: true, get x() { return who.x; }, get z() { return who.z; } });
 export class Sound {
   ctx!: AudioContext;
   private buf = new Map<string, AudioBuffer>();
@@ -30,7 +32,7 @@ export class Sound {
       g.connect(lp); lp.connect(p); out = p; entry = { src: o.at, pan: p, lp, dull: o.ref ? 1300 : 750 }; this.live.push(entry);
     }
     if (o.pan) { const sp = c.createStereoPanner(); sp.pan.value = o.pan; out.connect(sp); out = sp; }
-    out.connect(this.master); const w = c.createGain(); w.gain.value = o.wet ?? 0.5; out.connect(w); w.connect(this.cv);
+    out.connect(this.master); const w = c.createGain(); w.gain.value = o.wet ?? (o.at && 'who' in o.at ? 0.16 : 0.5); out.connect(w); w.connect(this.cv);
     s.start(c.currentTime + (o.delay ?? 0), o.offset ?? 0);
     s.onended = () => { if (entry) this.live.splice(this.live.indexOf(entry), 1); setTimeout(() => out.disconnect(), 1500); };
     return { gain: g, rate: s.playbackRate, stop: (t = 0.05) => { g.gain.setTargetAtTime(0, c.currentTime, Math.max(0.01, t / 3)); try { s.stop(c.currentTime + t * 2); } catch { /* 已停 */ } } };
