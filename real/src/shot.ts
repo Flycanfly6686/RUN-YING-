@@ -11,6 +11,9 @@ export interface Hit { k: number; t: number; /** 真的算打中時才呼叫：�
 export const onHit: { f: ((r: Rig, at: THREE.Vector3, d: THREE.Vector3, part: Part, wide: boolean) => void) | null } = { f: null };
 /** 被打退：把速度用掉，不會穿牆 */
 export function slide(e: { x: number; z: number }, r: Rig, dt: number, rad = 0.22): void { const v = r.push; if (v.lengthSq() < 0.004) { v.set(0, 0, 0); return; } const n = Math.ceil((v.length() * dt) / 0.06) || 1; for (let i = 0; i < n; i++) { e.x += (v.x * dt) / n; e.z += (v.z * dt) / n; push(e, rad); } v.multiplyScalar(Math.exp(-dt * 6)); }
+/** 頭的正中間。桓組長的頭骨在脖子上，要順著頭的方向往上算（r.crown），低頭、坐著的時候才不會偏到脖子 */
+const hq = new THREE.Quaternion();
+export function headAt(r: Rig, out: THREE.Vector3): THREE.Vector3 { const b = r.bone('Head'), c = r.crown; b.getWorldPosition(out); if (!c) { out.y += 0.09; return out; } return out.add(new V(c[0], c[1], c[2]).applyQuaternion(b.getWorldQuaternion(hq))); }
 export interface Aim { body(r: Rig): Hit; point(c: THREE.Vector3, rad: number, slack?: number): { k: number; t: number } }
 export function aim(o: THREE.Vector3, d: THREE.Vector3, wd: number, wide: boolean): Aim {
   const ray = new THREE.Ray(o, d), pt = new V();
@@ -19,7 +22,7 @@ export function aim(o: THREE.Vector3, d: THREE.Vector3, wd: number, wide: boolea
   return {
     body(r) {
       const hd = r.bone('Head').getWorldPosition(new V()), hip = r.bone('Hips').getWorldPosition(new V()); hd.y += 0.07; const top = hd.clone().setY(hd.y - 0.2);
-      const H = q(hd, hd.clone().setY(hd.y + 0.04)), B = q(top, hip), G = q(hip, new V(hip.x, 0.1, hip.z));
+      const hc = headAt(r, new V()), H = q(hc.clone().setY(hc.y - 0.02), hc.clone().setY(hc.y + 0.02)), B = q(top, hip), G = q(hip, new V(hip.x, 0.1, hip.z));
       const right = new V(-d.z, 0, d.x).normalize(), mk = (k: number, m: { ds: number; t: number; at: THREE.Vector3 }, part: Part): Hit => ({ k, t: m.t, hit: () => {
         const fc = new V(0, 0, 1).applyQuaternion(r.root.getWorldQuaternion(new THREE.Quaternion())), off = m.at.clone().sub(hip).setY(0).dot(right) * (fc.dot(d) < 0 ? 1 : -1);   // 正＝打在他的左半邊
         r.strike(d, part, Math.max(-0.2, Math.min(0.2, off)), wide ? 2.6 * Math.min(1, k) : 1); onHit.f?.(r, m.at, d, part, wide); } });

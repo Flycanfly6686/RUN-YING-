@@ -100,6 +100,8 @@ export class Rig {
   }
   private rootInv: THREE.Quaternion;
   private rootM: THREE.Matrix4;
+  /** 頭的中心離頭骨多遠（順著頭的方向）。沒有就是骨頭上面 9 公分 */
+  crown: [number, number, number] | null = null;
   bone(n: string): THREE.Bone { return this.m.get(n)!.b; }
 
   /** 設定骨頭在角色空間的朝向（delta＝相對原始姿勢轉多少） */

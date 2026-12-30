@@ -95,7 +95,7 @@ export class Boss {
   }
   // ───────── 打牠 ─────────
   /** 打得到的地方（輔助瞄準用） */
-  spots(): THREE.Vector3[] { return !this.on ? [] : [...this.arms.filter((q) => q.live && q.mode !== 'rise').map((q) => q.neck), ...(this.hp > 0 ? this.core.spots().map((e) => e.p) : [])]; }
+  spots(soft = false): THREE.Vector3[] { return !this.on ? [] : [...this.arms.filter((q) => q.live && q.mode !== 'rise').map((q) => q.neck), ...(this.hp > 0 && (!soft || this.stun > 0) /* 沒低頭的時候眼睛打不動 */ ? this.core.spots().map((e) => e.p) : [])]; }
   shot(a: Aim, pow: number, wide: boolean): { t: number; hit(): void } | null {
     if (!this.on) return null; let b: { t: number; hit(): void } | null = null; const dmg = (k: number) => k * (wide ? 3.4 : pow), take = (t: number, hit: () => void) => { if (!b || t < b.t) b = { t, hit }; };
     for (const q of this.arms) { if (!q.live || q.mode === 'rise') continue; const s = a.point(q.neck, 0.44, 0.6); if (s.k) take(s.t, () => this.hurtArm(q, dmg(s.k))); else { const e = a.point(q.tip, 0.5, 0.4); if (e.k) take(e.t, () => { this.play('metal', q.tip.x, q.tip.y, q.tip.z, 0.4, rnd(1.4, 1.8)); }); } }

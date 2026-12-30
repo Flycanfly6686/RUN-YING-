@@ -4,7 +4,7 @@ type Act = 'fire' | 'aim' | 'use' | 'reload' | 'crouch' | 'run' | 'torch' | 'nex
 /** 主程式要給的東西 */
 export interface Ctl {
   hit: Set<string>; key: Record<string, boolean>; jx: { x: number; y: number }; look(dx: number, dy: number): void; /** 現在看多快（弧度／像素），瞄準時比較慢 */ rate(): number;
-  playing(): boolean; paused(): boolean; pause(): void; crouch(on?: boolean): void; fire(on: boolean): void; ads(): number; /** 手機正在瞄準：左搖桿改成控制視角 */ aiming(): boolean;
+  playing(): boolean; paused(): boolean; pause(): void; crouch(on?: boolean): void; fire(on: boolean): void; ads(): number; /** 手機的自動開槍：按一下開、再按一下關 */ auto(): void; /** 手機正在瞄準：左搖桿改成控制視角 */ aiming(): boolean;
   /** 文件打開了沒：0 沒有、1 一般、2 密碼鎖、3 要選同意 */ paper(): 0 | 1 | 2 | 3; /** 人資長正在問是或否 */ asked(): boolean; opt(): { psens: number; rumble: boolean };
 }
 const $ = (i: string) => document.getElementById(i)!;
@@ -113,7 +113,7 @@ function touchUi(cv: HTMLElement): void {
   addEventListener('blur', () => { mv = lk = -1; sk.x = sk.y = C.jx.x = C.jx.y = 0; home(); held.forEach(let0); held.clear(); });
   document.querySelectorAll<HTMLElement>('.tb').forEach((b) => b.addEventListener('pointerdown', (e) => {
     e.preventDefault(); if (!C.playing() || C.paused()) return; const k = b.dataset.k!; if (k === 'pause') { C.pause(); return; } b.classList.add('dn'); held.set(e.pointerId, b); eye(e);   // 按著按鈕也能拖曳轉頭，才能邊開槍邊瞄
-    if (k === 'fire') { C.hit.add('fire'); C.fire(true); } else if (k === 'use') { C.hit.add('KeyE'); C.key.KeyE = true; } else if (k === 'crouch') C.crouch(); else if (k === 'aim') C.key.ads = !C.key.ads; else C.hit.add(k);
+    if (k === 'fire') { C.hit.add('fire'); C.fire(true); } else if (k === 'use') { C.hit.add('KeyE'); C.key.KeyE = true; } else if (k === 'crouch') C.crouch(); else if (k === 'aim') C.key.ads = !C.key.ads; else if (k === 'auto') C.auto(); else C.hit.add(k);
   }));
   $('act').addEventListener('pointerdown', () => { if (inp.dev === 'touch') C.hit.add('KeyE'); });
   { // 右上角的武器：往上滑下一把、往下滑上一把，點一下照順序換

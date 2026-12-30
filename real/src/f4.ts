@@ -148,6 +148,8 @@ export class Floor4 implements Floor {
   private way = new Lead();
   targets(): THREE.Vector3[] { const { h } = this, o: THREE.Vector3[] = []; if (this.third.ask) return [new V(20.2, 1.55, -2.36)]; if (h.phase === 302) for (const s of [...SPOTS].sort((a, b) => Math.hypot(a.x - h.player.p.x, a.z - h.player.p.z) - Math.hypot(b.x - h.player.p.x, b.z - h.player.p.z)).slice(0, 3)) o.push(new V(s.x, s.y + 0.42, s.z)); if (h.phase === 303) o.push(this.h.player.p.z < -13.1 ? new V(9.15, 1.15, -15.5) : new V(8.5, 1.95, -12.95)); if (h.phase === 304) o.push(this.way.pick('304', h.cam.position, this.T, [new V(8.5, 1.95, -12.95), new V(14.9, 1.95, -11.9), new V(14.9, 1.95, -4.6), new V(19.75, 2.02, -3.2)])); for (const b of this.boxes) if (b.on && b.m.position.distanceTo(h.player.p) < 4) o.push(ammo(b.m.position)); return o; }
   hp(): number | null { return null; }
+  /** 他還沒發現你的時候開槍，等於告訴他你在哪裡：追過來了才自動開槍 */
+  autos(): (Rig | THREE.Vector3)[] { return this.foes().filter((f) => f !== this.hr || this.B.mode === 'chase'); }
   foes(): (Rig | THREE.Vector3)[] { return [...(['off', 'down', 'dash', 'give'].includes(this.B.mode) ? [] : [this.hr]), ...this.guides.filter((g) => !g.dead).map((g) => g.rig)]; }
   shot(o: THREE.Vector3, d: THREE.Vector3, wd: number, pow = 1): boolean {
     const A = aim(o, d, wd, pow > 1), body = (r: Rig): number => { const b = A.body(r); if (b.k) b.hit(); return b.k; };
