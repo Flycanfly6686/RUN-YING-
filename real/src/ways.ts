@@ -168,7 +168,8 @@ export class Ask extends Way {
 }
 
 // ───────── 執行長：拉桿卡住了。按著慢慢拉，邊拉邊回頭打 ─────────
-const PULLT = 18, MIX: Kind[][] = [['tv', 'tv', 'arms'], ['tv', 'arms', 'mini', 'arms', 'tv'], ['arms', 'tv', 'tv', 'mini']];
+/** 拉桿分幾格：每拉過一格就卡住，放手也不會再退回去 */
+const PULLT = 18, STEPS = 6, MIX: Kind[][] = [['tv', 'tv', 'arms'], ['tv', 'arms', 'mini', 'arms', 'tv'], ['arms', 'tv', 'tv', 'mini']];
 export class Pull extends Way {
   p = 0; private boss: Mob | null = null; private nt = 0; private gap = 0; private cool = 0; private big = 0; private snd: { stop(t?: number): void } | null = null; private G: Grip = { r: new V(), rf: new V(), rn: new V(), rc: 1.2, l: new V(), lf: new V(), ln: new V(), lc: 0.25, lean: 0.12 }; pulling = false; private wasE = false; private slack = 0;
   reset(done: boolean, u: number): void { super.reset(done, u); this.p = done ? 1 : 0; this.nt = 0; this.big = 0; this.boss = null; this.stop(); }
@@ -180,14 +181,14 @@ export class Pull extends Way {
     // 拉：要看著拉桿、按住 E
     const want = h.eHeld && !h.gone && !h.busy && (h.aim === 'clk' + this.k || (this.pulling && h.aim === null)); if (want && !this.pulling) { this.pulling = true; this.snd = h.au.play('creak3', { at: this.d.w(this.E - 0.7, -0.37, 1.4), v: 1.3, r: 0.45, loop: true }); } else if (!want && this.pulling) { this.stop(); h.au.play('creak2', { v: 0.8, r: 1.3 }); }
     if (this.pulling) {
-      this.p += dt / PULLT; h.shake = Math.max(h.shake, 0.05); this.pose(dt); const s = Math.floor(this.p * 3 + 1e-6);
-      if (s > this.nt && s < 3) { this.nt = s; h.au.play('latch', { v: 1.6, r: 0.6 }); h.au.play('metal', { v: 1.0, r: 0.6 }); h.shake = 0.4; h.goal(`按住 {use} 拉下拉桿（${s}／3）`, false); this.wave(s === 2 ? 1 : 3, s === 2 ? 0 : s); h.rapid = Math.min(400, (h.rapid ?? 0) + 40); h.say('', '拉桿裡掉出釘子（＋40）', 1.6); if (s === 2 && !this.big) { this.big = 1; this.boss = this.o.drop('blob', this.k, 35.5, 0); } this.gap = 4; }
+      this.p += dt / PULLT; h.shake = Math.max(h.shake, 0.05); this.pose(dt); const s = Math.floor(this.p * STEPS + 1e-6);
+      if (s > this.nt && s < STEPS) { this.nt = s; h.au.play('latch', { v: 1.6, r: 0.6 }); h.au.play('metal', { v: 1.0, r: 0.6 }); h.shake = 0.4; h.goal(`按住 {use} 拉下拉桿（${s}／${STEPS}）`, false); if (s === 2) this.wave(3, 1); if (s === 4) this.wave(1, 0); h.rapid = Math.min(400, (h.rapid ?? 0) + 20); h.say('', '卡住了，不會再退回去。釘子 ＋20', 1.6); if (s === 4 && !this.big) { this.big = 1; this.boss = this.o.drop('blob', this.k, 35.5, 0); } this.gap = 4; }
       // 背後有人
       const p = h.player.p, f = new V(0, 0, -1).applyQuaternion(h.cam.quaternion); if (this.cool < 0 && this.near(p, f)) { this.cool = 8; this.o.voice('r29', A, '後面！小心！', new V(p.x - f.x * 2, 1.5, p.z - f.z * 2)); }
-    } else this.p = Math.max(this.nt / 3, this.p - dt * 0.035);
+    } else this.p = Math.max(this.nt / STEPS, this.p - dt * 0.035);
     this.o.pull(this.k, Math.min(1, this.p)); this.o.dial(this.k, Math.min(0.97, this.p)); if (this.p >= 1) { this.stop(); this.run = false; this.o.finish(this.k); return; }
     if (this.boss?.alive) this.gap = Math.max(this.gap, 2.5);   // 大隻的還在，先不放小的
-    if ((this.gap -= dt) < 0 && this.o.left() < (this.nt > 1 ? 3 : 4)) { this.gap = rnd(2.8, 4.0) - this.nt * 0.3; this.wave(1, this.nt); }
+    const st = this.nt >> 1; if ((this.gap -= dt) < 0 && this.o.left() < (st > 1 ? 3 : 4)) { this.gap = rnd(2.8, 4.0) - st * 0.3; this.wave(1, st); }
   }
   near: (p: THREE.Vector3, f: THREE.Vector3) => boolean = () => false;
   /** 右手握著拉桿，左手撐在鐘上 */
@@ -195,7 +196,7 @@ export class Pull extends Way {
     const { h } = this.o, me = h.player.p, D = this.d, to = D.w(this.E - 1.16, -0.16), k = 1 - Math.exp(-dt * 9), fw = new V(D.c, 0, -D.s), lf = new V(-D.s, 0, -D.c), up = new V(0, 1, 0), a = this.p * 1.25 * 0.5, G = this.G, j = Math.sin(this.t * 37) * 0.004; me.x = lerp(me.x, to.x, k); me.z = lerp(me.z, to.z, k); h.player.v.set(0, 0, 0);
     G.r.copy(this.o.ball(this.k)).addScaledVector(up, j); G.rf.copy(fw).multiplyScalar(Math.cos(a)).addScaledVector(up, Math.sin(a) * 0.6).normalize(); G.rn.copy(lf).addScaledVector(up, -0.3 * this.p).normalize(); G.l.copy(D.w(this.E - 0.62, 0.30, 1.22)); G.lf.copy(up).addScaledVector(lf, -0.25).addScaledVector(fw, 0.2).normalize(); G.ln.copy(fw); G.lean = 0.10 - this.p * 0.18; h.grip = G;
   }
-  insert(): void { this.run = true; this.p = 0; this.nt = 0; this.gap = 5; this.t = 0; this.o.h.goal('按住 {use} 拉下拉桿（0／3）', false); this.say('r28', A, '拉桿卡住了。按著，不要放！', this.E - 3); this.wave(3, 0); }
+  insert(): void { this.run = true; this.p = 0; this.nt = 0; this.gap = 5; this.t = 0; this.o.h.goal('按住 {use} 拉下拉桿（0／6）', false); this.say('r28', A, '拉桿卡住了。按著，不要放！', this.E - 3); this.wave(3, 0); }
   hp(): number | null { return this.run ? 1 - this.p : null; }
   leave(): void { super.leave(); this.stop(); }
   end(): void { super.end(); this.stop(); }

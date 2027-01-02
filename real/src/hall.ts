@@ -58,7 +58,7 @@ export class Hall {
   get ratio(): number { return this.pj.reduce((a, q) => a + Math.max(0, q.hp), 0) / (NPJ * 2); }
   get goal(): string { return `打壞投影機（${NPJ - this.left}／${NPJ}）`; }
   /** 開打前擺好；mask＝已經打壞的 */
-  start(mask: number): void {
+  start(mask: number): void { this.next5 = 0;
     const { L } = this; L.x = STAGE.x; L.z = STAGE.z; L.face = -Math.PI / 2; L.mode = 'talk'; L.t = 0; L.cur = P({}); L.say = 7; L.im = 0; L.w = 0; L.wait = 0; this.lin.clean(); this.lin.root.visible = true; this.hot = 0; this.lost = 99; this.grace = 99; this.point = 0; this.tab = this.was = -1; this.saw = this.busted = false; this.slump = 0; this.fear = 0; this.hint = 0; this.here = false; this.light(0);
     this.pj.forEach((q, i) => { q.hp = mask & (1 << i) ? 0 : 2; q.k = q.hp ? 1 : 0; q.a = PJ[i].a; this.dress(q); }); for (const s of this.sit) { s.k = 0; s.cur = SIT; s.dead = 0; s.dn = false; s.r.clean(); s.r.root.visible = true; } this.lv.room.value = 1; if (this.slide) this.slide.emissiveIntensity = this.slideI;
   }
@@ -70,16 +70,20 @@ export class Hall {
   near(x: number, y: number, z: number): boolean { return (this.L.mode !== 'off' && y < 1.75 && Math.hypot(x - this.L.x, z - this.L.z) < 0.35) || (y < 1.35 && this.sit.some((s) => s.r.root.visible && Math.hypot(x - s.x, z - s.z) < 0.32)); }
   targets(p: THREE.Vector3): THREE.Vector3[] { return this.pj.map((q, i) => ({ q, c: PJ[i] })).filter((o) => o.q.hp > 0).sort((a, b) => Math.hypot(a.c.x - p.x, a.c.z - p.z) - Math.hypot(b.c.x - p.x, b.c.z - p.z)).slice(0, 3).map((o) => new V(o.c.x, o.c.y + (o.c.y > 2 ? -0.42 : 0.42), o.c.z)); }
   /** 聽到聲音、或看到你：記住位置 */
-  private hear(seen: boolean): void { const { L, h } = this, p = h.player.p; this.K.x = p.x; this.K.z = p.z; this.lost = 0; if (['stun', 'grab', 'halt', 'back', 'out', 'off'].includes(L.mode)) return; const calm = L.mode === 'talk' || L.mode === 'patrol' || L.mode === 'look'; if (seen ? L.mode !== 'hunt' && !(L.mode === 'peek' && L.t > 0.2) : calm) { L.mode = seen ? 'hunt' : 'seek'; L.t = 0; L.nav = 0; const at = stickTo(L, 1.5); h.au.play(seen ? 'groan1' : 'groan3', { at, v: seen ? 1.5 : 0.8, r: seen ? 0.95 : 0.75, ref: 4 }); if (!seen && Math.random() < 0.6) h.line('m8', M, '誰……在講話？'); } }
+  private hear(seen: boolean, mute = false): void { const { L, h } = this, p = h.player.p; this.K.x = p.x; this.K.z = p.z; this.lost = 0; if (['stun', 'grab', 'halt', 'back', 'out', 'off'].includes(L.mode)) return; const calm = L.mode === 'talk' || L.mode === 'patrol' || L.mode === 'look'; if (seen ? L.mode !== 'hunt' && !(L.mode === 'peek' && L.t > 0.2) : calm) { L.mode = seen ? 'hunt' : 'seek'; L.t = 0; L.nav = 0; if (mute) return; /* 打到投影機的那一下：只聽得到機器壞掉，他照樣會走過來 */ const at = stickTo(L, 1.5); h.au.play(seen ? 'groan1' : 'groan3', { at, v: seen ? 1.5 : 0.8, r: seen ? 0.95 : 0.75, ref: 4 }); if (!seen && Math.random() < 0.6) h.line('m8', M, '誰……在講話？'); } }
   /** 子彈；回傳有沒有打到東西 */
   foes(): THREE.Vector3[] { return this.pj.flatMap((q, i) => (q.hp > 0 ? [new V(PJ[i].x, PJ[i].y, PJ[i].z)] : [])); }
   shot(A: Aim): boolean {
-    this.hear(false); for (const [i, q] of this.pj.entries()) { const c = PJ[i]; if (q.hp > 0 && A.point(new V(c.x, c.y, c.z), 0.26, 0.35).k) { q.hp--; const at = { x: c.x, y: c.y, z: c.z }; this.h.au.play('hit', { at, v: 1.2 }); this.h.au.play('spark', { at, v: 0.9 }).stop(0.5); q.k = 0.4; if (q.hp <= 0) this.broke(q, at); return true; } }
-    const { L } = this; if (L.mode !== 'off' && L.mode !== 'out' && L.mode !== 'halt' && L.mode !== 'back') { const b = A.body(this.lin); if (b.k) { b.hit(); const at = stickTo(L, 1.3); this.h.au.play('soft' + Math.floor(rnd(0, 3)), { at }); this.h.au.play('groan' + (3 + Math.floor(rnd(0, 3))), { at, v: 0.8, r: 0.8 }); if (L.im <= 0) { L.mode = 'stun'; L.t = 0; L.im = 4.2; } if (!this.busted) { this.busted = true; this.h.say('', '他停了一下。打不倒，趁現在換位置。', 3); } return true; } }
+    for (const [i, q] of this.pj.entries()) { const c = PJ[i]; if (q.hp > 0 && A.point(new V(c.x, c.y, c.z), 0.26, 0.35).k) { this.hear(false, true); q.hp--; const at = { x: c.x, y: c.y, z: c.z }, { au } = this.h; au.play('hit', { at, v: 1.3, r: 1.25, ref: 2 }); au.play('metal', { at, v: 0.9, r: 1.7, ref: 2 }).stop(0.5); au.play('spark', { at, v: 0.9, r: 1.1, ref: 2, offset: rnd(0, 2) }).stop(0.45); if (q.hp > 0) { const f = au.play('gen', { at, v: 0.22, r: 2.3, ref: 2, offset: 1 }); f.rate?.linearRampToValueAtTime(1.7, au.ctx.currentTime + 0.25); f.rate?.linearRampToValueAtTime(2.2, au.ctx.currentTime + 0.6); f.stop(0.55); }   /* 風扇卡一下又轉起來 */ q.k = 0.4; if (q.hp <= 0) this.broke(q, at); return true; } }
+    this.hear(false); const { L } = this; if (L.mode !== 'off' && L.mode !== 'out' && L.mode !== 'halt' && L.mode !== 'back') { const b = A.body(this.lin); if (b.k) { b.hit(); const at = stickTo(L, 1.3); this.h.au.play('soft' + Math.floor(rnd(0, 3)), { at }); this.h.au.play('groan' + (3 + Math.floor(rnd(0, 3))), { at, v: 0.8, r: 0.8 }); if (L.im <= 0) { L.mode = 'stun'; L.t = 0; L.im = 4.2; } if (!this.busted) { this.busted = true; this.h.say('', '他停了一下。打不倒，趁現在換位置。', 3); } return true; } }
     for (const s of this.sit) { const b = A.body(s.r); if (b.k) { b.hit(); s.dead = 1.2; this.h.au.play('soft1', { at: { x: s.x, y: 1.1, z: s.z } }); return true; } } return false;
   }
+  private next5 = 0;
   private broke(q: Proj, at: { x: number; y: number; z: number }): void {
-    const { h } = this, n = this.left; this.dress(q); h.au.play('glass0', { at, v: 1.3, r: 1.2 }); h.au.play('pdown', { at, v: 1.1, r: 1.1 }); h.shake = 0.3; if (!n) { h.run(() => this.finish()); return; } h.goal(this.goal, false); h.line('m5', M, '……下一頁。'); if ((NPJ - n) % EVERY === 0) h.auto(); if (n === 1) h.banner('剩最後一台', '它掃得很快，算好時間');
+    const { h } = this, n = this.left; this.dress(q); h.shake = 0.3;
+    // 機器壞掉：燈泡爆開 → 電線冒火花 → 風扇越轉越慢，停下來
+    const { au } = h, now = au.ctx.currentTime, m = { at, ref: 2 }; au.play('boom', { ...m, v: 0.35, r: 2.4 }); au.play('glass0', { ...m, v: 1.3, r: 1.2 }); au.play('glass1', { ...m, v: 0.8, r: 0.9, delay: 0.09 }); au.play('spark', { ...m, v: 1.1, r: 0.9, offset: rnd(0, 2) }).stop(0.9); au.play('interf', { ...m, v: 0.7, r: 1.5, delay: 0.05 });
+    const fan = au.play('gen', { ...m, v: 0.45, r: 2.4, offset: 1 }); fan.rate?.setValueAtTime(2.4, now); fan.rate?.linearRampToValueAtTime(0.35, now + 1.7); fan.stop(1.7); au.play('latch', { ...m, v: 0.7, r: 0.7, delay: 1.75 }); if (!n) { h.run(() => this.finish()); return; } h.goal(this.goal, false); this.next5 = 1.9;   /* 等機器停了才講，不要蓋在一起 */ if ((NPJ - n) % EVERY === 0) h.auto(); if (n === 1) h.banner('剩最後一台', '它掃得很快，算好時間');
   }
   /** 過關：光全部滅了，他什麼都看不到 */
   private *finish(): Gen { const { h, L } = this; L.mode = 'halt'; L.t = 0; h.goal(this.goal, false); h.goal('跟著蘇經理'); h.hum(0.02); h.au.play('pdown', { v: 1, r: 0.8 }); if (this.slide) this.slide.emissiveIntensity = 0; this.hot = 0; yield 2.6; yield h.line('m6', M, '沒有……下一頁了。', 0.9);
@@ -111,6 +115,7 @@ export class Hall {
   /** 畫面被光照到的那種白 */
   get burn(): number { return this.hot > 0 ? 0.10 + 0.035 * Math.sin(this.T * 31) + this.flash * 0.12 : this.flash * 0.10; }
   tick(dt: number, fru: THREE.Frustum): void {
+    if (this.next5 > 0 && (this.next5 -= dt) <= 0 && !this.h.gone && this.h.phase === 104 && this.L.mode !== 'halt' && this.L.mode !== 'back' && this.L.mode !== 'out' && this.L.mode !== 'off') this.h.line('m5', M, '……下一頁。');
     const { h, L } = this, p = h.player.p; if (L.mode === 'off') { h.pl(5, 0); h.pl(6, 0); if (this.slump) this.crowd(dt, fru); return; } this.T += dt; L.t += dt; L.im -= dt; const live = L.mode !== 'halt' && L.mode !== 'back' && L.mode !== 'out'; if (live || L.mode === 'halt' || L.mode === 'back') this.lights(dt);
     const n = this.left; this.lv.room.value = lerp(this.lv.room.value, live && n ? 0.15 + n * 0.022 : 0.13, 1 - Math.exp(-dt * 5)); this.crowd(dt, fru);
     // 進出桌子底下

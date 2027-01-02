@@ -22,7 +22,7 @@ const LEV = 1.55;
 const V = THREE.Vector3, rnd = (a: number, b: number) => a + Math.random() * (b - a), clamp = THREE.MathUtils.clamp, lerp = THREE.MathUtils.lerp, pick = <T>(a: T[]): T => a[Math.floor(Math.random() * a.length)];
 type Gen = Generator<number>;
 const Y = '小穎', Q = '小創', NEED = 5;
-const WHO = ['菁姐', '曲立立', '阿昱', '人資長', '執行長老吳'], DEP = ['行政部', '業務部', '資訊部', '人事部', '廠長室'];
+const WHO = ['菁姐', '曲立立', '阿昱', '人資長', '執行長老吳'], DEP = ['行政部', '業務部', '資訊部', '人事部', '執行長室'];
 /** 菁姐那條的怪：前三個一開始就站在裡面 */
 const WAVE: Kind[] = ['tv', 'tv', 'tv', 'tv', 'mini', 'tv', 'tv', 'mini', 'tv', 'tv'];
 const POOL: [Kind, number][] = [['tv', 8], ['arms', 6], ['copier', 2], ['mini', 5], ['blob', 1]];
