@@ -119,10 +119,16 @@ const resume = () => { settle(); refit(true); paused = false; last = performance
 /** 鎖住滑鼠。剛按完 Esc 的一秒多瀏覽器會拒絕，所以失敗要再試；真的鎖不住就改用不鎖定的轉頭方式 */
 const lock = () => { if (NOLOCK) return; clearTimeout(lockTm); tries = 0; tryLock(); };
 const tryLock = () => { if (locked()) return; lockTm = window.setTimeout(lockFail, 600); try { const r = cv.requestPointerLock() as unknown as Promise<void> | undefined; r?.catch?.(() => {}); } catch { /* 等下一次 */ } };
-const lockFail = () => { if (locked()) return; if (++tries < 5) { tryLock(); return; } free = true; if (paused && document.hasFocus()) resume(); };
-document.addEventListener('pointerlockchange', () => { lockT = performance.now(); if (locked()) { clearTimeout(lockTm); free = padPlay = false; edge = 0; if (paused) resume(); document.body.style.cursor = 'none'; } else if (playing && !NOLOCK) pause(); });
+const lockFail = () => { if (locked()) return; if (++tries < 5) { tryLock(); return; } free = true; rounds.n++; if (paused && document.hasFocus()) resume(); };
+document.addEventListener('pointerlockchange', () => { lockT = performance.now(); if (locked()) { clearTimeout(lockTm); free = padPlay = false; rounds.n = 0; edge = 0; if (paused) resume(); document.body.style.cursor = 'none'; } else if (playing && !NOLOCK) pause(); });
 addEventListener('keydown', (e) => { if (e.code === 'Escape' && playing && !paused && (free || padPlay) && !locked()) pause(); });
 addEventListener('blur', () => { if (playing && !NOLOCK && !paused) pause(); });
+// 沒鎖到滑鼠（備用方式）的時候：講清楚，按任何按鍵也會再試一次；一直鎖不住就建議全螢幕
+let relock = 0, lkT = ''; addEventListener('keydown', (e) => { if (!free || !playing || paused || NOLOCK || e.code === 'Escape' || performance.now() - relock < 3200) return; relock = performance.now(); lock(); });
+const full = () => !!document.fullscreenElement, canFull = !touch && !!document.fullscreenEnabled, rounds = { n: 0 };
+const lockHint = () => { const t = !free || !playing || paused || locked() || NOLOCK || padPlay ? '' : rounds.n < 2 ? '滑鼠沒有鎖住，點一下畫面' : window !== window.top ? '這裡鎖不住滑鼠。請用 Chrome 或 Edge 直接開遊戲網址' : full() ? '' : canFull ? '這個瀏覽器鎖不住滑鼠。按 Esc 暫停，選「全螢幕」' : '這個瀏覽器鎖不住滑鼠。建議改用 Chrome 或 Edge'; if (t !== lkT) { lkT = t; $('lk').textContent = t; $('lk').style.display = t ? 'block' : 'none'; } }; setInterval(lockHint, 200);
+document.querySelectorAll<HTMLButtonElement>('.fsb').forEach((b) => { if (!canFull) return; b.style.display = ''; const name = () => { b.textContent = full() ? '離開全螢幕' : '全螢幕'; }; document.addEventListener('fullscreenchange', name); b.onclick = () => { void (full() ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' })).catch(() => { $('pmsg').textContent = '這個瀏覽器不能全螢幕。'; }); }; });
+document.addEventListener('fullscreenchange', () => { if (!full() && canFull && playing && !paused && free) pause(); });   // 沒鎖住時按 Esc 只會離開全螢幕，順便暫停
 $('pgo').onclick = () => { if (NOLOCK || inp.dev === 'pad') { padPlay = inp.dev === 'pad'; resume(); } else lock(); };
 { // 設定：馬上生效、馬上記住
   const use = () => { fin.uniforms.expo.value = 5.8 * (set.bright / 100); au.volume(set.vol / 100, set.voice / 100); saveSet(); };
