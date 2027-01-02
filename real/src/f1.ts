@@ -129,7 +129,7 @@ export class Floor1 implements Floor {
   }
   /** 結局 C：在樓下站了一會兒，像在等人。手機震了，自己拿出來，看著它變成「已讀」 */
   private *endC(): Gen {
-    const { h } = this; this.scene = 4; h.goal(''); yield 3.4; h.mail(1); while (!h.mailUp) yield 0.05; yield 3.0; h.mail(2); yield 3.4; { const b = { x: 2.6, y: 1, z: -4.5 }; h.au.play('slide', { at: b, v: 1.3, r: 0.8 }); yield 1.1; const c = h.cam.position, d = new V(b.x - c.x, 0, b.z - c.z), n = 7; for (let i = 0; i < n; i++) { const k = 0.05 + 0.80 * (i / (n - 1)); h.au.play('shoe' + (i % 5), { at: { x: b.x - d.x * k, y: 0.1, z: b.z - d.z * k }, v: 1.1 + i * 0.08, r: 0.95, ref: 2.4 }); if (i === 3) h.fade(1, 2.6); yield 0.55; } } yield 1.4; this.close('C', '最後一次打卡', '「我在樓下等你。」');
+    const { h } = this; this.scene = 4; h.goal(''); yield 0.5; h.mail(1); while (!h.mailUp) yield 0.05; yield 3.0; h.mail(2); yield 3.2; h.fade(1, 2.6); yield 2.8; this.close('C', '最後一次打卡', '「我在樓下等你。」');
   }
   private close(id: string, name: string, t: string): void { if (this.ended) return; this.ended = true; const save = (k: string, v: unknown) => { if (!this.h.trial) localStorage.setItem(k, JSON.stringify(v)); }; let g: string[] = []; try { g = JSON.parse(localStorage.getItem('xy_real_end') ?? '[]') as string[]; if (!g.includes(id)) g.push(id); save('xy_real_end', g); } catch { g = [id]; } const miss = this.h.missing(); try { save('xy_real_miss', miss); } catch { /* 存不了就算了 */ } this.h.finish(`<small>結局 ${id}</small><br><b>${name}</b><br>${t}<br><small>已看過 ${g.length}／3 個結局${miss.length ? `<br>打卡紙卡 ${this.h.cards}／5${miss.length === 5 - this.h.cards ? `，漏掉的在 ${miss.map((n) => n + 'F').join('、')}` : ''}。<br>拿過的紙卡會一直算數，重新玩只要補漏掉的。<br>漏掉的樓層，電梯按鈕旁會有紙條。` : id !== 'C' && !g.includes('C') ? '<br>五張紙卡都有了。去找擋在 B1 門口的人。' : ''}${id !== 'C' && !g.includes('C') ? '<br>還有人，在樓下等你。' : ''}</small>`, id === 'C'); }
   // ───────── 存檔 ─────────
@@ -169,7 +169,7 @@ export class Floor1 implements Floor {
     this.lever *= Math.exp(-dt * 5); { const m = this.step * 0.02 + 0; this.hands[1].rotation.x = -(m / 60) * Math.PI * 2; this.hands[0].rotation.x = Math.PI; } if (z1(p.z) > 0 && !this.down && (this.tickT -= dt) < 0) { this.tickT = 1; h.au.play('tick', { at: { x: 1.4, y: -1.5, z: -13.4 }, v: 0.9, r: 0.8 }); }
     if (this.scene === 1 || h.busy) { /* 演戲中 */ } else if (h.phase === 501) { if (!this.said && p.x < 17.4 && !this.scene) h.run(() => this.offer()); }
     if (h.phase === 502 && !this.came && p.z < -10.9 && !h.busy) { this.came = true; h.line('y30', Y, '阿昱……你那天，就是想來這裡。'); h.goal(this.got ? '打下自己的卡' : '拿下自己的紙卡'); }
-    if (h.phase === 503) h.bare(h.mailUp ? 3 : p.z > -9.2 && p.x < 11.6 ? 2 : Math.max(1, this.bareK)); if (h.phase === 503 && p.z > -9.2 && p.x < 11.6) this.bareK = 2; if (h.phase === 503 && !this.scene && p.x < 0.2) h.run(() => this.endC());
+    if (h.phase === 503) h.bare(h.mailUp ? 3 : p.z > -9.2 && p.x < 11.6 ? 2 : Math.max(1, this.bareK)); if (h.phase === 503 && p.z > -9.2 && p.x < 11.6) this.bareK = 2; if (h.phase === 503 && !this.scene && p.x < 1.3) h.run(() => this.endC());
     if (h.phase === 501 && h.doorGoal === 1 && p.x < 18.6) { h.doorGoal = 0; h.gateShut(true); h.au.play('slide', { at: { x: 19.9, y: 1.2, z: -3.2 }, v: 1, r: 0.65 }); }
   }
 }

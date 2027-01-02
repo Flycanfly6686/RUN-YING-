@@ -46,7 +46,10 @@ export abstract class Way {
 let shade: { t: THREE.Texture; f: THREE.Texture } | null = null;
 const shades = () => { if (!shade) { const q = (n: string) => { const t = new THREE.TextureLoader().load(`./m/${n}.webp`); t.colorSpace = THREE.SRGBColorSpace; return t; }; shade = { t: q('yushade'), f: q('armshade') }; } return shade; };
 interface Brk { g: THREE.Group; arm: THREE.Object3D; led: THREE.MeshBasicMaterial; at: THREE.Vector3; u: number; s: number; on: boolean; k: number; /** 剛推錯，正在彈回來 */ bad: number; sh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>; real: boolean; op: number; /** 影子走出來了，暫時不在牆上 */ out: number }
+/** 阿昱打字：每幾秒敲一下；別人是連著敲 */
+const BEAT = 0.72, FAST = Array.from({ length: 29 }, (_, i) => i * 0.083 + (i % 3) * 0.006).filter((_, i) => i % 14 !== 13);
 export class Dark extends Way {
+  private t0 = 0;
   private B: Brk[] = []; private slow: { stop(t?: number): void } | null = null; private fast: { stop(t?: number): void } | null = null; private fastAt: Brk | null = null; private src = { x: 0, y: 1.1, z: 0 }; private src2 = { x: 0, y: 1.1, z: 0 }; private dk = 0.02; private cut = 0; private wait = 0; private spawn = 0; private real = 0; private order: number[] = []; private trip = 0; private told = 0; private T = 0; n = 0;
   constructor(k: number, o: WayHost) {
     super(k, o); const iron = new THREE.MeshStandardMaterial({ color: 0x3d4244, roughness: 0.55, metalness: 0.4, envMapIntensity: 0.4 }), red = new THREE.MeshStandardMaterial({ color: 0x9c1c12, roughness: 0.4, envMapIntensity: 0.4 }), dkm = new THREE.MeshStandardMaterial({ color: 0x121416, roughness: 0.6, envMapIntensity: 0.3 }), yl = new THREE.MeshStandardMaterial({ color: 0xc79a1c, roughness: 0.7, envMapIntensity: 0.3 });
@@ -69,9 +72,11 @@ export class Dark extends Way {
   private face(b: Brk): void { b.real = this.B[this.real] === b; b.sh.material.map = b.real ? shades().t : shades().f; }
   /** 慢的打字聲在真的開關旁邊；快的在離你最近的假開關旁邊 */
   private type(): void {
-    const { h } = this.o, p = h.player.p, r = this.B[this.real]; if (!r) { this.quiet(); return; }
-    if (!this.slow || this.src.x !== r.at.x || this.src.z !== r.at.z) { this.slow?.stop(0.3); this.src = { x: r.at.x, y: 1.1, z: r.at.z }; this.slow = h.au.play('type2', { at: this.src, loop: true, v: 2.8, r: 0.70, ref: 2.6, wet: 0.35 }); }
-    let f: Brk | null = null, bd = 6.5; for (const b of this.B) if (!b.on && b !== r && b.out <= 0) { const d = Math.hypot(b.at.x - p.x, b.at.z - p.z); if (d < bd) { bd = d; f = b; } } if (f !== this.fastAt) { this.fast?.stop(0.25); this.fast = null; this.fastAt = f; if (f) { this.src2 = { x: f.at.x, y: 1.1, z: f.at.z }; this.fast = h.au.play('type1', { at: this.src2, loop: true, v: 2.0, r: 1.55, ref: 1.8, wet: 0.3 }); } }
+    const { h } = this.o, p = h.player.p, r = this.B[this.real]; if (!r) { this.quiet(); return; } h.au.keys('tslow', [0, 1, 2, 3].map((i) => i * BEAT), BEAT * 4, 0.72); h.au.keys('tfast', FAST, 2.41, 1.3);
+    if (!this.slow || this.src.x !== r.at.x || this.src.z !== r.at.z) { this.slow?.stop(0.3); this.src = { x: r.at.x, y: 1.1, z: r.at.z }; this.slow = h.au.play('tslow', { at: this.src, loop: true, v: 2.2, ref: 2.8, wet: 0.4 }); this.t0 = h.au.ctx.currentTime; }
+    let f: Brk | null = null, bd = 6.5; for (const b of this.B) if (!b.on && b !== r && b.out <= 0) { const d = Math.hypot(b.at.x - p.x, b.at.z - p.z); if (d < bd) { bd = d; f = b; } }
+    if (bd > Math.hypot(r.at.x - p.x, r.at.z - p.z) * (this.fastAt ? 1.05 : 0.85)) f = null;   // 離阿昱比較近的時候，快的不出聲，才聽得清楚慢的
+    if (f !== this.fastAt) { this.fast?.stop(0.25); this.fast = null; this.fastAt = f; if (f) { this.src2 = { x: f.at.x, y: 1.1, z: f.at.z }; this.fast = h.au.play('tfast', { at: this.src2, loop: true, v: 1.0, ref: 1.7, wet: 0.2 }); } }
   }
   private goal(): void { this.o.h.goal(`找出阿昱的開關（${this.n}／3）`, false); }
   private flip(i: number): void {
@@ -107,7 +112,7 @@ export class Dark extends Way {
     const T = this.T; this.B.forEach((b, i) => {
       b.bad = Math.max(0, b.bad - dt); b.out = Math.max(0, b.out - dt); b.k = lerp(b.k, b.on || b.bad > 0.55 ? 1 : 0, 1 - Math.exp(-dt * 12)); b.arm.rotation.x = lerp(0.75, -0.75, b.k); const real = this.B[this.real] === b;
       // 小燈跟著打字的節奏閃：慢的是阿昱
-      const q = real ? T * 1.5 + i : T * 6.5 + i * 1.7, z = real ? q % 1 < 0.42 : Math.sin(q * 3.1) + Math.sin(q * 5.3 + 1) > 0.1; if (b.on) b.led.color.setRGB(0.04, 1.1, 0.24); else if (this.trip > 0) b.led.color.setRGB(0, 0, 0); else if (z) b.led.color.setRGB(1.1, 0.03, 0.015); else b.led.color.setRGB(0.07, 0.004, 0.002);
+      const q = real ? (this.slow ? this.o.h.au.ctx.currentTime - this.t0 : T) / BEAT : T * 6.5 + i * 1.7, z = real ? q % 1 < 0.34 : Math.sin(q * 3.1) + Math.sin(q * 5.3 + 1) > 0.1; if (b.on) b.led.color.setRGB(0.04, 1.1, 0.24); else if (this.trip > 0) b.led.color.setRGB(0, 0, 0); else if (z) b.led.color.setRGB(real ? 1.9 : 1.1, 0.03, 0.015); else b.led.color.setRGB(0.07, 0.004, 0.002);
       // 影子：身分變了就先淡掉再換一個淡進來
       const show = this.live && this.n < 3 && !b.on && b.out <= 0 ? 0.84 : 0, same = b.real === real; b.op = lerp(b.op, same ? show : 0, 1 - Math.exp(-dt * (same ? 2.6 : 7))); if (!same && b.op < 0.03) this.face(b); const m = b.sh; m.visible = b.op > 0.01; m.material.opacity = b.op; if (!m.visible) return;
       if (b.real) { m.scale.set(1, 1 + Math.sin(T * 1.3) * 0.004, 1); m.position.x = -0.86 + Math.sin(T * 0.7) * 0.006; } else { const j = Math.sin(T * 23 + i) > 0.86 ? 0.05 : 0; m.scale.set(1 + Math.sin(T * 7 + i) * 0.025 + j, 1.02 + Math.sin(T * 5 + i * 2) * 0.012, 1); m.position.x = -0.86 + Math.sin(T * 9 + i) * 0.012 + j; }

@@ -42,6 +42,12 @@ export class Sound {
     if (!this.buf.has('roll')) { const c = this.ctx, n = c.sampleRate * 2, b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0); let y = 0, z = 0; for (let i = 0; i < n; i++) { y += ((Math.random() * 2 - 1) - y) * 0.09; z += (y - z) * 0.25; d[i] = z * 1.5; } for (let k = 0; k < 26; k++) { const o = Math.floor((k / 26 + (k % 3) * 0.006) * n), f = 210 + (k % 4) * 60, a = 0.28 + (k % 3) * 0.14; for (let i = 0; i < 2600 && o + i < n; i++) d[o + i] += Math.sin((i / c.sampleRate) * f * 6.283) * Math.exp(-i / 380) * a; } this.buf.set('roll', b); }
     return this.play('roll', { at, loop: true, v: 0, wet: 0.9 }) as { stop(t?: number): void; gain: GainNode; rate: AudioParam };
   }
+  /** 用錄音裡一下一下的按鍵聲，排成固定節奏的打字聲。at：每一下的秒數；len：一圈多長；r：音高 */
+  keys(name: string, at: number[], len: number, r: number): void {
+    const src = this.buf.get('type1'); if (!src || this.buf.has(name)) return; const c = this.ctx, sr = c.sampleRate, n = Math.floor(len * sr), b = c.createBuffer(1, n, sr), d = b.getChannelData(0), s = src.getChannelData(0), q = src.sampleRate;
+    at.forEach((t, k) => { const o = [0.305, 0.515, 0.725, 1.775, 1.965][k % 5] * q, L = Math.floor((0.17 * sr) / r); for (let i = 0; i < L; i++) { const e = Math.min(1, i / (0.002 * sr)) * Math.min(1, (L - i) / (0.05 * sr)); d[(Math.floor(t * sr) + i) % n] += (s[Math.floor(o + (i * r * q) / sr)] ?? 0) * e; } });
+    let m = 0; for (let i = 0; i < n; i++) m = Math.max(m, Math.abs(d[i])); for (let i = 0; i < n; i++) d[i] *= 0.5 / (m || 1); this.buf.set(name, b);
+  }
   len(n: string): number { return this.buf.get(n)?.duration ?? 0; }
   /** 底噪：空調低頻＋日光燈的 120Hz 嗡聲 */
   hum(): { set(v: number): void } {
