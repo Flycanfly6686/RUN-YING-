@@ -41,6 +41,8 @@ const WALK = (ph: number): Pose => { const s = Math.sin(ph), c = Math.cos(ph); r
 const RUN = (ph: number, lean = 0.30): Pose => { const s = Math.sin(ph), c = Math.cos(ph); return P({ hip: [s * 0.02, -0.06 + Math.abs(c) * 0.03, 0], pelvis: [0, s * 0.16, 0], torso: [lean, -s * 0.26, 0], head: [-lean * 0.75, 0, 0], open: [0.08, 0.08], thigh: [0.12 + s * 0.78, 0.12 - s * 0.78], knee: [0.35 + Math.max(0, c) * 1.05, 0.35 + Math.max(0, -c) * 1.05], foot: [0.1, 0.1], handL: [0.24, 1.06 - s * 0.10, 0.16 - s * 0.26], handR: [-0.24, 1.06 + s * 0.10, 0.16 + s * 0.26], curl: 1.1 }); };
 const LEAN = (q: number): Pose => P({ hip: [-q * 0.06, -0.20, 0], torso: [0.26, 0, q * 0.46], head: [-0.10, 0, -q * 0.22], open: q > 0 ? [0.50, 0.06] : [0.06, 0.50], thigh: [0.34, 0.34], knee: [0.72, 0.72], handL: [0.36, 0.98, 0.20], handR: [-0.36, 0.98, 0.20], curl: 0.8 });
 
+/** 對決時兩個人站的位置：走道兩頭 */
+export const HOME = { x: 2.4, z: -4.5 }, MARK = { x: 9.3, z: -4.5 };
 export type CM = 'off' | 'prowl' | 'turn' | 'roll' | 'aim' | 'charge' | 'brake' | 'stuck' | 'rise' | 'move' | 'hide' | 'peek' | 'wind' | 'toss' | 'dodge' | 'rush' | 'shove' | 'hit' | 'drop' | 'post' | 'watch' | 'dash' | 'miss' | 'fall' | 'out' | 'done';
 /** 玩家現在的樣子，每一格由 main.ts 更新 */
 export interface Foe { eye: THREE.Vector3; dir: THREE.Vector3; v: THREE.Vector3; /** 在裝釘子 */ load: boolean; /** 開過幾槍 */ shots: number }
@@ -78,9 +80,11 @@ export class Chief {
   private score(end = false): void { if (end) { this.gust?.stop(1.2); this.trem?.stop(0.04); this.tune?.stop(0.04); this.gust = this.trem = this.tune = null; return; } if (this.stage !== 3 || !this.fighting) return; this.gust ??= this.au.play('dwind', { v: 0.5, loop: true }); if (this.trem && (this.mode !== 'watch' || this.t >= this.wait)) { this.trem.stop(0.03); this.trem = null; this.tune?.stop(0.03); this.tune = null; } }
   /** 從哪一段開始 */
   place(x: number, z: number, f: number, m: CM, stage = 1): void {
-    this.x = x; this.z = z; this.face = f; this.stage = stage; this.hp = HP[stage - 1]; this.sp = 0; this.tilt = 0; this.free = stage > 1 || m === 'out'; this.cur = m === 'out' ? FLOOR : this.free ? STAND : REST; this.rig.clean(); this.clear(); this.g.visible = true; this.set(m); this.snd ??= this.au.roll(this.at); this.goal.set(x, 0, z); this.next = 2.4; this.last = -1; this.took = this.aimT = this.dcd = this.scd = this.fails = this.peeks = this.lane = this.noLane = this.lost = this.tuned = this.stare = 0; this.rcd = 3; this.spot = null; this.seenShot = this.foe.shots;
+    this.x = x; this.z = z; this.face = f; this.stage = stage; this.hp = HP[stage - 1]; this.sp = 0; this.tilt = 0; this.free = stage > 1 || m === 'out'; this.cur = m === 'out' ? FLOOR : this.free ? STAND : REST; this.rig.clean(); this.clear(); this.g.visible = true; this.home = false; this.set(m); this.snd ??= this.au.roll(this.at); this.goal.set(x, 0, z); this.next = 2.4; this.last = -1; this.took = this.aimT = this.dcd = this.scd = this.fails = this.peeks = this.lane = this.noLane = this.lost = this.tuned = this.stare = 0; this.rcd = 3; this.spot = null; this.seenShot = this.foe.shots;
     if (this.free) { const c = { x: m === 'out' ? x + Math.cos(f) * 0.9 : 8.2, z: m === 'out' ? z - Math.sin(f) * 0.9 : -5.3 }; push(c, 0.3); this.cx = c.x; this.cz = c.z; this.cf = f + 2; this.cv.set(0, 0, 0); this.cw = 0; }
   }
+  /** 對決就位：站到走道這一頭，椅子挪開；之後每次倒數都回到這裡 */ private home = false;
+  mark(x: number, z: number, f: number): void { this.x = x; this.z = z; this.face = f; this.sp = 0; this.home = true; this.spot = null; this.stare = this.noLane = 0; this.goal.set(x, 0, z); const c = { x: 1.4, z: -7.6 }; push(c, 0.3); this.cx = c.x; this.cz = c.z; this.cv.set(0, 0, 0); this.cw = 0; for (const o of this.items) if (o.st !== 'hand') { o.st = 'off'; o.m.visible = false; } }
   /** 說完話，開打 */
   begin(): void { if (this.stage === 1) this.set('turn'); else if (this.stage === 2) { this.spot = null; this.set('move'); } else this.set('post'); }
   private clear(): void { for (const i of this.items) { i.st = 'off'; i.m.visible = false; } for (const s of this.sheets) s.m.visible = false; this.hold = null; }
@@ -252,20 +256,21 @@ export class Chief {
   /** 第二段打完：單膝跪下，喘幾口，再站起來 */
   private fold(fp: number, dt: number): Pose { this.want = 0; this.rate = 6; const t = this.t; if (t > 1.8) this.turnTo(fp, 2 * dt); if (t > 0.35 && this.first(64)) { this.play('soft0', 1.3, 0.7, 0.2); this.play('breath3', 1.5, 0.6); } if (t > 3.4) { this.told &= ~64; this.stage = 3; this.hp = HP[2]; this.spot = null; this.laneT = this.noLane = 0; this.set('post'); } return t < 0.4 ? HURT : t < 2.4 ? { ...KNEEL, torso: [0.62 + Math.sin(t * 5) * 0.05, 0, 0.06] } : STAND; }
   // ───────── 第三段：對決 ─────────
+  /** 開始看錶倒數。一開始就一定數完，數完才會衝、才打得到；第一次要長到把話講完 */
+  private count(): void { this.set('watch'); const a = this.fails === 0 && this.first(512); this.wait = a ? rnd(3.3, 4.2) : rnd(2.1, 3.7); this.tickT = 0; this.noLane = 0; this.seenShot = this.foe.shots; if (a) this.say('c14', '六點……一直都是六點。'); }
   private duel(dt: number, p: THREE.Vector3, d: number, fp: number, vis: boolean, go: (x: number, z: number, s: number) => void): Pose | null {
     const F = this.foe, m = this.mode; let r: Pose | null = STAND; this.want = 0; this.rate = 8;
     if ((this.laneT -= dt) < 0) { this.laneT = 0.15; this.lane = this.open(this.x, this.z, p.x, p.z, 0.16, 0.5) ? 1 : 0; }
     if (m === 'post') {   // 走到對面去，站在一條直路的另一頭
-      this.stare += dt; if (!(this.lane && this.fails === 0 && this.stare < 5.5)) this.noLane += dt; if (!this.spot || (this.t > 0.7 && !this.open(this.spot.x, this.spot.z, p.x, p.z, 0.16, 0.5))) { this.t = 0; const s = this.station(p, this.noLane > 6 ? 3.0 : 5.0); const f = p.x > 5.5 ? 1.3 : 10.2; this.spot = s ?? { x: f, z: -4.5, px: f, pz: -4.5, low: false }; this.navT = 0; }
+      this.stare += dt; if (!(this.lane && this.fails === 0 && this.stare < 5.5)) this.noLane += dt; if (!this.spot || (this.t > 0.7 && !this.open(this.spot.x, this.spot.z, p.x, p.z, 0.16, 0.5))) { this.t = 0; const s: Spot | null = this.home ? { x: HOME.x, z: HOME.z, px: HOME.x, pz: HOME.z, low: false } : this.station(p, this.noLane > 6 ? 3.0 : 5.0); const f = p.x > 5.5 ? 1.3 : 10.2; this.spot = s ?? { x: f, z: -4.5, px: f, pz: -4.5, low: false }; this.navT = 0; }
       const s = this.spot, e = Math.hypot(s.x - this.x, s.z - this.z); if (e > 0.25) { go(s.x, s.z, 2.9); this.want = 2.9; this.turnTo(Math.atan2(this.dir.x, this.dir.z), 7 * dt); r = this.sp > 2.2 ? RUN(this.ph, 0.22) : WALK(this.ph); this.rate = 11; } else { this.turnTo(fp, 5 * dt); if (!this.lane && this.noLane > 5 && this.first(128)) this.tip('他在走道上等你。走過去，面對他。'); }
-      if (this.lane && vis && (e <= 0.25 || (d > 6 && this.t > 0.5)) && d > 3.0 && Math.abs(ang(fp - this.face)) < 0.5 && (this.fails > 0 || this.stare > 5.4)) { this.set('watch'); this.wait = rnd(2.1, 3.7); this.tickT = 0; this.noLane = 0; this.seenShot = F.shots; if (this.fails === 0) this.say('c14', '六點……一直都是六點。'); }
-      if (this.noLane > 12) { this.noLane = 4; this.set('dash'); this.weave = 0; }
+      if (this.lane && vis && (e <= 0.25 || (d > 6 && this.t > 0.5)) && d > 3.0 && Math.abs(ang(fp - this.face)) < 0.5 && (this.fails > 0 || this.stare > 5.4)) this.count();
+      if (m === this.mode && this.noLane > 9) this.count();   // 你一直躲著：他就站在原地倒數，數完過來找你
     }
     if (m === 'watch') {   // 看錶。滴答聲停了，就衝過來
       const T = this.wait; this.turnTo(fp, 4 * dt); r = this.t < T - 0.35 ? WATCH : SET; this.rate = this.t < T - 0.35 ? 7 : 13; if (this.t < T && (this.tickT -= dt) <= 0) { this.tickT = clamp(0.62 - this.t * 0.11, 0.24, 0.62); this.au.play('tick', { at: stickTo(this, 1.2), v: 2.4, r: 1.25 }); }
       if (F.shots > this.seenShot) { this.seenShot = F.shots; if (this.aimT > 0.02 && this.t < T) { const sx = Math.cos(fp), sz = -Math.sin(fp), q = this.clear2(this.x + sx * 0.5, this.z + sz * 0.5) ? 1 : -1; this.rig.push.set(sx * q * 3.2, 0, sz * q * 3.2); this.q = q; this.lost = 1; this.play('shoe1', 1.4, 1.3, 0.1); if (this.first(256)) { this.say('c13', '太慢。'); this.tip('他還沒動。等滴答聲停，他衝過來再開槍。'); } } }
       if (this.lost > 0.55 && this.t < T - 0.35) { r = LEAN(this.q); this.rate = 18; }
-      if (!this.lane && this.t < T) { this.noLane += dt; if (this.noLane > 0.8) { this.spot = null; this.set('post'); } } else if (this.lane) this.noLane = 0;
       if (this.t > T + 0.30) { this.weave = rnd(0, 6.28); this.dir.set(Math.sin(fp), 0, Math.cos(fp)); this.set('dash'); this.play('thud', 1.4, 0.9, 0.2); this.play('groan1', 1.5, 0.72, 1.5); }
     }
     if (m === 'dash') {

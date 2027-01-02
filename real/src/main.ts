@@ -17,7 +17,7 @@ import { ease, inp, keys, kt, onDev, poll, rumble, settle, setup, toast } from '
 import { tale } from './after';
 import { CarScreen } from './face';
 import { Glow } from './soul';
-import { Chief } from './chief';
+import { Chief, HOME, MARK } from './chief';
 import { doc, show, close as closeDoc, answer as answerDoc, keypad, digit, MEMORIAL, RECORD, CARD, FORM, NOTE } from './docs';
 import { read, saveAuto, panel, type Save } from './save';
 import scale from './scale.json';
@@ -386,7 +386,7 @@ function* rolling(): Generator<number> {
   phase = 24; goal(''); cp = 1; lockOffice(); yield 0.6; yield line('y6', Y, '阿昱……？', 0.8); ring(); while (!answered) yield 0.1; yield 0.7; yield line('a11', A, '別看那個。拿了就走。', 0.5); hang(); yield 0.9;
   au.play('spark', { v: 0.6 }).stop(0.4); roomGoal = 0.05; amb = 1; hum.set(0.03); yield 1.2; bossAt = 1; chief.place(2.4, -4.5, Math.PI / 2, 'prowl'); goal('離開組長辦公室'); auto(); yield* meet();
 }
-function* meet(): Generator<number> { let t = 0; while (player.p.x > 10.75) { if (chief.mode !== 'prowl') chief.set('prowl'); yield 0.1; } while (t < 7 && !(sees({ x: chief.x, y: 1.2, z: chief.z }, cam.position) && Math.hypot(chief.x - player.p.x, chief.z - player.p.z) < 6.5)) { t += 0.1; yield 0.1; } if (bossAt > 1) { goal(bossAt > 2 ? '和桓組長對決' : '打倒站起來的桓組長'); banner(...BANNER[bossAt]); yield 1.5; if (chief.mode === 'prowl') chief.begin(); return; } goal('打倒桓組長'); banner('打倒桓組長', '讓他撞上柱子，趁他卡住的時候開槍'); chief.begin(); au.play('creak1', { v: 1.3, r: 0.6, at: stickTo(chief, 1) }); yield 0.8; line('c1', '桓組長', '你走了……誰來做？'); yield 1; }
+function* meet(): Generator<number> { let t = 0; while (player.p.x > 10.75) { if (chief.mode !== 'prowl') chief.set('prowl'); yield 0.1; } while (t < 7 && !(sees({ x: chief.x, y: 1.2, z: chief.z }, cam.position) && Math.hypot(chief.x - player.p.x, chief.z - player.p.z) < 6.5)) { t += 0.1; yield 0.1; } if (bossAt > 1) { goal(bossAt > 2 ? '和桓組長對決' : '打倒站起來的桓組長'); banner(...BANNER[bossAt]); if (bossAt > 2) { yield 0.4; yield* lineUp(); yield 0.6; } else yield 1.5; hold = null; if (chief.mode === 'prowl') chief.begin(); return; } goal('打倒桓組長'); banner('打倒桓組長', '讓他撞上柱子，趁他卡住的時候開槍'); chief.begin(); au.play('creak1', { v: 1.3, r: 0.6, at: stickTo(chief, 1) }); yield 0.8; line('c1', '桓組長', '你走了……誰來做？'); yield 1; }
 function* beaten(): Generator<number> { phase = 25; amb = 1; goal(''); yield 4.3; openOffice(); yield line('c16', '桓組長', '……你比我敢走。', 0.6); goal('把離職單拿給桓組長簽'); auto(); }
 function* signed(): Generator<number> {
   goal(''); au.play('paper', { v: 0.8 }); yield 0.9; for (let i = 0; i < 3; i++) { au.play('pen', { v: 0.9, r: 0.8 + i * 0.05, at: stickTo(chief, 0.9) }); yield 0.55; } line('c4', '桓組長', '交接……完成。'); yield 1.9; chief.set('done'); hasForm = true; phase = 26; signature(); show(FORM(1), '', () => { goal('回到電梯'); auto(); }); au.play('page', { v: 0.7 });
@@ -396,9 +396,13 @@ let bossAt = 1, slowT = 0, tipL = ''; /** 每一段房間的亮度：他站起�
 function bossStage(n: number): void {
   bossAt = n; roomGoal = ROOM[n]; flash(0.25, 1); shake = Math.max(shake, 0.3); dropT = Math.min(dropT, 1.5); auto(); run(n === 3 ? faceOff : standUp);
 }
-const BANNER: [string, string][] = [['', ''], ['', ''], ['他站起來了', '他會躲、會閃。等他舉手要丟東西的時候開槍'], ['對決', '滴答聲一停，他就會衝過來。一槍定勝負']];
+const BANNER: [string, string][] = [['', ''], ['', ''], ['他站起來了', '他會躲、會閃。等他舉手要丟東西的時候開槍'], ['對決', '滴答聲停、他衝過來再開槍。一槍定勝負']];
 function* standUp(): Generator<number> { goal(''); hold = { x: chief.x, z: chief.z, t: 1.3 }; yield 1.7; flash(0.12, 0.6); yield 2.1; hold = null; yield 0.3; goal('打倒站起來的桓組長'); banner(...BANNER[2]); }
-function* faceOff(): Generator<number> { goal(''); yield 1.2; flash(0.12, 0.6); yield 1.6; goal('和桓組長對決'); banner(...BANNER[3]); }
+function* faceOff(): Generator<number> { goal(''); hold = { x: chief.x, z: chief.z, t: 1.2 }; yield 1.2; flash(0.12, 0.6); yield 1.3; yield* lineUp(); goal('和桓組長對決'); banner(...BANNER[3]); yield 0.5; hold = null; }
+/** 對決：畫面黑一下，兩個人面對面站在走道兩頭。之後只能在原地附近左右移動（見 tick） */
+function* lineUp(): Generator<number> {
+  hold = { x: HOME.x, z: HOME.z, t: 0 }; const b = $('black'); b.style.transition = 'opacity .3s'; b.style.opacity = '1'; yield 0.38; chief.mark(HOME.x, HOME.z, Math.PI / 2); player.p.set(MARK.x, 0, MARK.z); player.v.set(0, 0, 0); crouchTog = false; yaw = Math.PI / 2; pitch = -0.03; if (nails < 6) nails = 6; fillMag(); rl = 0; yield 0.25; b.style.transition = 'opacity .5s'; b.style.opacity = '0'; yield 0.3;
+}
 /** 頭頂的燈：借電梯廳那盞過來用。站起來的時候閃、對決的時候亮在他頭上（衝出來就跑進黑暗裡）、倒下以後照著他 */
 let topI = 0, topOn = false, topT = 0;
 function topLamp(dt: number): void {
@@ -695,7 +699,10 @@ function tick(dt: number): void {
   const p = player, black = phase === 0 && T < 2.5; { const t = under(p.p.x, p.p.z); if (t >= 0) crouchTog = true; if (t !== tabU) { if (playing && !gone && (t >= 0) !== (tabU >= 0)) au.play('cloth', { v: 0.9, r: rnd(0.7, 0.85) }); tabU = t; } } p.crouch = crouchTog; p.eye = lerp(p.eye, dream ? 1.17 : p.crouch ? (tabU >= 0 || dip ? 0.47 : 0.98) : 1.58, 1 - Math.exp(-dt * 8));
   let mx = (key.KeyD ? 1 : 0) - (key.KeyA ? 1 : 0) + jx.x + inp.mx, mz = (key.KeyS ? 1 : 0) - (key.KeyW ? 1 : 0) + jx.y + inp.my; const ml = Math.hypot(mx, mz); if (ml > 1) { mx /= ml; mz /= ml; } if (gone || black || doc.open || hide || hold) mx = mz = 0; if (hold && !gone) { crouchTog = false; if ((hold.t -= dt) > 0) { const w = Math.atan2(-(hold.x - p.p.x), -(hold.z - p.p.z)), k = 1 - Math.exp(-dt * 4.5); yaw += Math.atan2(Math.sin(w - yaw), Math.cos(w - yaw)) * k; pitch = lerp(pitch, -0.03, k); } } if (hide) { p.v.set(0, 0, 0); p.p.x = lerp(p.p.x, hide.x, 1 - Math.exp(-dt * 9)); p.p.z = lerp(p.p.z, hide.z, 1 - Math.exp(-dt * 9)); const q = Math.atan2(Math.sin(yaw - hide.yaw), Math.cos(yaw - hide.yaw)); hideT -= dt; if (hideT > 0) pitch = lerp(pitch, 0, 1 - Math.exp(-dt * 9)); yaw = hide.yaw + (hideT > 0 ? q * Math.exp(-dt * 9) : Math.abs(q) > 0.5 ? lerp(q, Math.sign(q) * 0.5, 1 - Math.exp(-dt * 10)) : q); pitch = clamp(pitch, -0.35, 0.25); }
   const fast = (key.ShiftLeft || inp.run || (inp.dev === 'touch' && ml > 0.96)) && !p.crouch && ads < 0.3, top = tabU >= 0 ? 0.95 : p.crouch ? 1.05 : dash ? (fast ? 3.75 : 3.0) : fast ? 3.3 : 1.9; dashK = lerp(dashK, dash && Math.hypot(p.v.x, p.v.z) > 2 ? 1 : 0, 1 - Math.exp(-dt * 6)); const sn = Math.sin(yaw), cs = Math.cos(yaw);
-  p.v.lerp(new V((mx * cs + mz * sn) * top, 0, (-mx * sn + mz * cs) * top), 1 - Math.exp(-dt * 9)); { const n = Math.max(1, Math.ceil((p.v.length() * dt) / 0.05)); if (!hide && !dream && !grip) for (let i = 0; i < n; i++) { p.p.addScaledVector(p.v, dt / n); push(p.p, 0.24, p.crouch && p.eye < 0.62); } } dip = p.crouch && !gone && tabU < 0 && ml > 0.1 && [0.3, 0.55].some((k) => under(p.p.x + (mx * cs + mz * sn) * k, p.p.z + (-mx * sn + mz * cs) * k, 0.14) >= 0);   /* 蹲著往桌子走：先壓低，再鑽進去 */   /* 被撞飛時分小步走，才不會穿牆 */ const spd = Math.hypot(p.v.x, p.v.z); p.noise = Math.max(0, p.noise - dt * 12); if (fast && spd > 2.4) p.noise = Math.max(p.noise, 7);
+  p.v.lerp(new V((mx * cs + mz * sn) * top, 0, (-mx * sn + mz * cs) * top), 1 - Math.exp(-dt * 9)); { const n = Math.max(1, Math.ceil((p.v.length() * dt) / 0.05)); if (!hide && !dream && !grip) for (let i = 0; i < n; i++) { p.p.addScaledVector(p.v, dt / n); push(p.p, 0.24, p.crouch && p.eye < 0.62); } } if (phase === 24 && chief.stage === 3 && chief.fighting && !gone && !dream) {   // 對決：只能在走道中間這一小塊移動；被撞開會走回來
+    const k = 1 - Math.exp(-dt * (safe > 0.3 ? 1.2 : 9)); p.p.x = lerp(p.p.x, clamp(p.p.x, MARK.x - 0.5, MARK.x + 0.7), k); p.p.z = lerp(p.p.z, clamp(p.p.z, MARK.z - 0.8, MARK.z + 0.8), k); if (nails < 1) { nails = 4; toast('腳邊還有幾根釘子', 1.6); } dropT = 9;
+  }
+  dip = p.crouch && !gone && tabU < 0 && ml > 0.1 && [0.3, 0.55].some((k) => under(p.p.x + (mx * cs + mz * sn) * k, p.p.z + (-mx * sn + mz * cs) * k, 0.14) >= 0);   /* 蹲著往桌子走：先壓低，再鑽進去 */   /* 被撞飛時分小步走，才不會穿牆 */ const spd = Math.hypot(p.v.x, p.v.z); p.noise = Math.max(0, p.noise - dt * 12); if (fast && spd > 2.4) p.noise = Math.max(p.noise, 7);
   p.bob += spd * dt * (p.crouch ? 4.4 : 3.9); if (spd > 0.35 && Math.floor(p.bob / Math.PI) !== p.step) { p.step = Math.floor(p.bob / Math.PI); au.play('step' + Math.floor(rnd(0, 5)), { v: p.crouch ? 0.13 : fast ? 0.75 : 0.36, r: rnd(0.9, 1.1), wet: 0.35 }); }
   // 鏡頭
   if (shake > shk + 0.08 && cool < 0.3) rumble(Math.min(1, shake * 1.5), 0.5, 140 + shake * 260, true); shk = Math.max(0, shake - dt * 1.1); shake = Math.max(0, shake - dt * 1.1); if (!set.shake) shake = 0; const am = Math.min(1, spd / 2) * (p.crouch ? 0.6 : 1) * (1 - ads * 0.7) * (1 + dashK * 1.3), br = Math.sin(T * 1.25) * 0.004;
